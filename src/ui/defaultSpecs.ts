@@ -305,6 +305,7 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     title: "Fitness",
     subtitle: "Push · pull · legs",
     blocks: [
+      { type: "exerciselookup", title: "How to do it: any exercise", span: 12 },
       tile("Log", "/s/fitness/log", { table: "sets", days: 7, agg: { fn: "count" } }, "sets this week"),
       tile("Progress", "/s/fitness/progress", { table: "sets", days: 7, agg: { fn: "sum", field: "volume" } }, "kg volume this week", "kg"),
       tile("Routines", "/s/fitness/routines", { table: "routines", agg: { fn: "count" } }, "saved"),

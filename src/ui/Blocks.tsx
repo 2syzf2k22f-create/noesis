@@ -11,6 +11,7 @@ import { Agenda, CardMemory, Countdown, InboxList, Insights, ScoreHistory, Strea
 import dynamic from "next/dynamic";
 // Heavy blocks load only on the pages that use them (chess, geography, poker... are no longer in every page's download).
 const PracticeGames = dynamic(() => import("./StudyTools").then((m) => m.PracticeGames), { loading: () => <div className="label">Loading…</div> });
+const ExerciseLookup = dynamic(() => import("./ExerciseDemo").then((m) => m.ExerciseLookup), { loading: () => <div className="label">Loading…</div> });
 const PastPaperMiner = dynamic(() => import("./StudyTools").then((m) => m.PastPaperMiner), { loading: () => <div className="label">Loading…</div> });
 const HomeworkChecker = dynamic(() => import("./StudyTools").then((m) => m.HomeworkChecker), { loading: () => <div className="label">Loading…</div> });
 const MasteryMap = dynamic(() => import("./StudyTools").then((m) => m.MasteryMap), { loading: () => <div className="label">Loading…</div> });
@@ -612,6 +613,7 @@ function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "continue": return <ContinueBlock />;
     case "sharemanager": return <ShareManager p={p} />;
     case "practicegames": return <PracticeGames />;
+    case "exerciselookup": return <ExerciseLookup />;
     case "pastpaperminer": return <PastPaperMiner />;
     case "homeworkchecker": return <HomeworkChecker />;
     case "masterymap": return <MasteryMap />;

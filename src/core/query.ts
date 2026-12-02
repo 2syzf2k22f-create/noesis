@@ -53,7 +53,9 @@ export async function runBind(store: Store, b: Bind, opts: { owner?: boolean } =
     limit: b.agg ? 5000 : b.table === "inbox_items" ? 1000 : (b.limit ?? 50),
   });
   // timed reminders stay invisible (lists, counts, badge, Apollo panel) until their deliver_at arrives
-  if (b.table === "inbox_items") { const now = new Date().toISOString(); rows = rows.filter((r) => !r.deliver_at || String(r.deliver_at) <= now); if (!b.agg) rows = rows.slice(0, b.limit ?? 50); }
+  if (b.table === "inbox_items") { const now = new Date().toISOString(); rows = rows.filter((r) => (!r.deliver_at || String(r.deliver_at) <= now)
+    // a reminder for something with a start time only matters until 10 minutes after it starts
+    && !(r.due_at && Date.parse(r.due_at) + 10 * 60e3 < Date.now() && /reminder/i.test(String(r.source ?? "")))); if (!b.agg) rows = rows.slice(0, b.limit ?? 50); }
   // Date-only values ("2026-11-12") compare by calendar day; timestamps by instant.
   const today = new Date().toISOString().slice(0, 10);
   if (b.due) {

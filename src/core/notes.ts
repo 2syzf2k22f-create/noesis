@@ -92,7 +92,7 @@ async function keywordSearch(store: Store, query: string, subject?: string, limi
   const chunks = await store.list("note_chunks", { eq: subject ? { subject } : undefined, limit: 20000 });
   // Reg's own lesson/topic notes are searched too
   const own = (await store.list("notes", { eq: subject ? { subject } : undefined, isNull: ["deleted_at"], limit: 5000 }).catch(() => []))
-    .map((n) => ({ ...n, text: `${n.title ?? ""}\n${n.body ?? ""}`, source_title: `My ${n.kind ?? "topic"} notes: ${n.title ?? n.topic ?? ""}` }));
+    .map((n) => ({ ...n, text: `${n.title ?? ""}\n${n.body ?? ""}`, source_title: n.source === "onenote" ? `Teacher's OneNote (Content Library): ${n.title ?? ""}` : `My ${n.kind ?? "topic"} notes: ${n.title ?? n.topic ?? ""}` }));
   const rows: Row[] = [...own, ...chunks];
   return rows
     .map((r) => {

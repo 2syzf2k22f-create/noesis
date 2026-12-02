@@ -20,7 +20,7 @@ export const DEFAULT_REVISION: RevisionSettings = {
   availability: { "1": [{ start: "16:45", end: "18:15" }, { start: "19:15", end: "20:45" }], "2": [{ start: "17:30", end: "18:30" }, { start: "19:30", end: "20:45" }], "3": [{ start: "17:45", end: "19:15" }, { start: "19:45", end: "20:45" }], "4": [{ start: "17:30", end: "18:30" }, { start: "19:30", end: "20:45" }], "5": [{ start: "16:45", end: "18:00" }], "6": [{ start: "10:00", end: "12:30" }, { start: "15:00", end: "17:30" }], "7": [{ start: "10:30", end: "12:30" }, { start: "13:00", end: "15:00" }] },
   session_min: 45, break_min: 10, max_per_day_min: 180, rest_days: [], strategy: "balanced",
   subject_weights: { Maths: 1, "Further Maths": 1, Physics: 1, Economics: 1 },
-  methods: ["lesson", "questions", "exam", "flashcards", "blurt", "past paper"], include_sr: true, include_homework: true, days_ahead: 14, earliest: "07:00", latest: "21:30",
+  methods: ["lesson", "questions", "games", "exam", "flashcards", "blurt", "past paper"], include_sr: true, include_homework: true, days_ahead: 14, earliest: "07:00", latest: "21:30",
 };
 export async function revisionSettings(store: Store): Promise<RevisionSettings> {
   const d = (await store.get("settings", "main").catch(() => null))?.data ?? {};
@@ -123,7 +123,10 @@ export async function candidates(store: Store, s: RevisionSettings) {
   }
   return out.sort((a, b) => b.score - a.score);
 }
+let gameTurn = 0;
 const methodFor = (c: Cand, s: RevisionSettings) => {
+  // every other practice session becomes practice games (matching, ordering, fill the gaps, labelling)
+  if ((c.confidence ?? 3) > 2.2 && (c.confidence ?? 3) <= 3.5 && s.methods.includes("games") && gameTurn++ % 2 === 1) return "games";
   const m = (c.confidence ?? 2) <= 2.2 ? "lesson" : (c.confidence ?? 3) <= 3.5 ? "questions" : c.test && c.test.days <= 7 ? "exam" : "past paper";
   return s.methods.includes(m) ? m : s.methods[0] ?? "questions";
 };
@@ -168,7 +171,8 @@ export async function generateRevision(store: Store, over: Partial<RevisionSetti
       if (!pick) break;
       heat.set(`${pick.subject}|${pick.code}`, (heat.get(`${pick.subject}|${pick.code}`) ?? 0) + 1.2);
       lastSubject = pick.subject;
-      rows.push({ date: d, start_time: hm(sl[0]), end_time: hm(sl[1]), minutes: s.session_min, subject: pick.subject, topic: pick.topic, spec_code: pick.code, method: methodFor(pick, s), kind: methodFor(pick, s) === "lesson" ? "learn" : "practice", priority: Math.round(pick.score * 100) / 100, reason: pick.why.join(" · ") || "keeps everything ticking over", source: "generated", status: "planned", done: false });
+      const meth = methodFor(pick, s);
+      rows.push({ date: d, start_time: hm(sl[0]), end_time: hm(sl[1]), minutes: s.session_min, subject: pick.subject, topic: pick.topic, spec_code: pick.code, method: meth, kind: meth === "lesson" ? "learn" : "practice", priority: Math.round(pick.score * 100) / 100, reason: pick.why.join(" · ") || "keeps everything ticking over", source: "generated", status: "planned", done: false });
       busy.set(d, [...(busy.get(d) ?? []), [sl[0], sl[1], "session"]]);
       used.set(d, (used.get(d) ?? 0) + s.session_min);
     }
@@ -181,6 +185,7 @@ export async function generateRevision(store: Store, over: Partial<RevisionSetti
 
 /** Keep the plan true to what happened: tick off what's done, move what's missed, thin out what you're ahead on. */
 export async function rebalance(store: Store) {
+  await resolveClashes(store).catch(() => null);
   const s = await revisionSettings(store);
   const t0 = today(), nm = nowMin();
   const [plan, sess, lessons, attempts] = await Promise.all([
@@ -263,6 +268,8 @@ export { ukTime };
 
 /** Morning briefing (inbox + phone push if on): today's sessions, tests in the next 3 days, reviews due. */
 export async function dailyBrief(store: Store) {
+  // off unless switched on (settings.data.revision.daily_brief = true): urgent things only in the inbox
+  if ((await store.get("settings", "main").catch(() => null))?.data?.revision?.daily_brief !== true) return 0;
   const d = today();
   const id = `brief:${d}`;
   if ((await store.list("inbox_items", { eq: { external_id: id }, limit: 1 })).length) return 0;
@@ -276,7 +283,7 @@ export async function dailyBrief(store: Store) {
   await store.insert("inbox_items", {
     external_id: id, source: "Apollo", link: "/s/school/planner", deliver_at: new Date(Math.max(Date.now(), at.getTime())).toISOString(), read_at: null, deleted_at: null,
     title: `Today: ${plan.length} session${plan.length === 1 ? "" : "s"}${mins ? ` (${Math.round(mins / 6) / 10} h)` : ""}${tests.length ? ` · ${tests.length} test${tests.length > 1 ? "s" : ""} soon` : ""}${due ? ` · ${due} reviews` : ""}`,
-    body: [...plan.map((p) => `${p.start_time ?? "any time"} ${p.subject ? `${p.subject}: ` : ""}${p.topic} (${p.method ?? "revise"}, ${p.minutes} min)`), ...tests.map((t) => `📝 ${t.title} on ${new Date(`${String(t.date).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long" })}${t.start_time ? ` at ${t.start_time}` : ""}`), due ? `🔁 ${due} reviews due` : ""].filter(Boolean).join("\n"),
+    body: [...plan.map((p) => `${p.start_time ?? "any time"} ${p.subject ? `${p.subject}: ` : ""}${p.topic} (${p.method ?? "revise"}, ${p.minutes} min)`), ...tests.map((t) => `📝 ${t.title} on ${new Date(`${String(t.date).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long" })}${t.start_time ? ` at ${t.start_time}` : ""}`), ""].filter(Boolean).join("\n"),
   });
   return 1;
 }
@@ -345,4 +352,29 @@ export async function whatNow(store: Store, minutes: number) {
   const c = (await candidates(store, await revisionSettings(store)))[0];
   if (!c) return { kind: "reviews", label: "Due reviews", why: "nothing else stands out", href: "/s/review?review=all" };
   return { kind: "lesson", label: `${c.subject}: ${c.topic}`, why: c.why.join(" · ") || "highest priority", href: `/s/school/tutor?new=${encodeURIComponent(`${c.subject}|${c.code ?? c.topic}|${(c.confidence ?? 3) <= 2.2 ? "teach" : "revise"}`)}` };
+}
+
+/** Knock-on effects: planned sessions that now clash with something (a new event, a meeting, a changed lesson or
+ *  workout) move to the next free slot. Returns what moved, so Apollo can say so in one line. */
+export async function resolveClashes(store: Store) {
+  const s = await revisionSettings(store);
+  const t0 = today(), to = addDays(t0, 14);
+  const plan = (await store.list("plan_items", { limit: 3000 })).filter((p) => p.status === "planned" && p.start_time && String(p.date) >= t0 && String(p.date) <= to);
+  const moved: string[] = [];
+  for (const p of plan) {
+    const busy = await busyMap(store, String(p.date).slice(0, 10), String(p.date).slice(0, 10), new Set([p.id]));
+    const a = mins(p.start_time), b = p.end_time ? mins(p.end_time) : a + Number(p.minutes ?? 45);
+    const clash = (busy.get(String(p.date).slice(0, 10)) ?? []).find(([x, y, why]) => why !== "session" && a < y && b > x);
+    if (!clash) continue;
+    const all = await busyMap(store, t0, to, new Set([p.id]));
+    let done = false;
+    for (let d = String(p.date).slice(0, 10); d <= to && !done; d = addDays(d, 1)) {
+      const sl = slotsOn(d, s, all.get(d) ?? [], Number(p.minutes ?? s.session_min))[0];
+      if (!sl) continue;
+      await store.update("plan_items", p.id, { date: d, start_time: hm(sl[0]), end_time: hm(sl[1]), moved_from: String(p.date).slice(0, 10), reason: `moved: clashed with ${clash[2]}` });
+      moved.push(`${p.subject ?? ""} ${p.topic} → ${d} ${hm(sl[0])} (clashed with ${clash[2]})`.trim());
+      done = true;
+    }
+  }
+  return moved;
 }

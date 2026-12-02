@@ -46,6 +46,38 @@ export const TOOLS2: Def[] = [
     },
   },
   {
+    name: "apply_knock_on",
+    description: "After ANY change to Reg's schedule or life (a new event or meeting, a cancelled lesson, illness, a trip, a moved workout, a new test or deadline), run this: it moves revision sessions that now clash, then you handle the rest yourself (reminders, workouts, meals, homework, test revision) where it helps him. Returns what moved.",
+    input: {},
+    async run(ctx) { const { resolveClashes } = await import("./revision"); const moved = await resolveClashes(ctx.store); if (moved.length) await ui(ctx, { type: "reload" }); return { moved }; },
+  },
+  {
+    name: "add_to_note",
+    description: "Add something to one of Reg's note pages (OneNote-style): a box of Markdown that can contain a diagram (```svg drawn by you: clean, labelled axes and curves, equilibrium points marked unless told otherwise), a graph (```plot), a chart, a mermaid diagram, a table, a worked example, or a picture (image_url, e.g. from find_images). Placed below what's there unless x,y are given (page is 1100 wide).",
+    input: { note_id: z.string(), content: z.string().max(40000).optional(), image_url: z.string().max(3000).optional(), x: z.number().min(0).max(1100).optional(), y: z.number().min(0).optional(), width: z.number().min(80).max(1100).optional() },
+    async run(ctx, a) {
+      const n = await ctx.store.get("notes", a.note_id);
+      if (!n) return { error: "no such note" };
+      const { canvasText, emptyCanvas } = await import("../ui/noteCanvasModel");
+      const cv = (n.canvas as { elements: { id: string; type: string; x: number; y: number; w: number; h?: number; content?: string; src?: string }[]; strokes: { pts: [number, number][] }[]; height: number }) ?? emptyCanvas(n.body ?? "");
+      const bottom = Math.max(40, ...cv.elements.map((e) => e.y + (e.h ?? Math.max(64, String(e.content ?? "").split("\n").length * 32))), ...cv.strokes.flatMap((s) => s.pts.map((p) => p[1]))) + 30;
+      const el = a.image_url ? { id: Math.random().toString(36).slice(2, 10), type: "image", x: a.x ?? 40, y: a.y ?? bottom, w: a.width ?? 600, h: Math.round((a.width ?? 600) * 0.66), src: a.image_url } : { id: Math.random().toString(36).slice(2, 10), type: "text", x: a.x ?? 40, y: a.y ?? bottom, w: a.width ?? 760, content: a.content ?? "" };
+      const next = { ...cv, elements: [...cv.elements, el], height: Math.max(cv.height, (a.y ?? bottom) + 900) };
+      await ctx.store.update("notes", a.note_id, { canvas: next, body: canvasText(next as never), updated_at: nowIso() });
+      await ui(ctx, { type: "reload" });
+      return { added: true, at: { x: el.x, y: el.y } };
+    },
+  },
+  {
+    name: "propose_note_allocation",
+    description: "Propose where the parts of one of Reg's notes belong: items [{excerpt (clean, self-contained), codes [{subject, code}] (one or more spec statements), reason}]. Shown to him to confirm; nothing is filed until he does.",
+    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional() })).min(1).max(30) },
+    async run(ctx, a) {
+      await ctx.store.update("notes", a.note_id, { allocation: { status: "proposed", items: a.items, at: nowIso() }, analysed_at: nowIso() });
+      return { proposed: a.items.length };
+    },
+  },
+  {
     name: "onenote_known_pages",
     description: "The OneNote pages already pulled into his notes (notebook / section / page, when last pulled, a fingerprint of the text). Call before a OneNote pull so you can skip pages you've already got.",
     input: { notebook: z.string().max(200).optional() },

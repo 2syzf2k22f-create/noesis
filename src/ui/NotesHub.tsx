@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApollo } from "@/shell/apollo";
 import { RichText } from "./RichText";
 import { RoomChat } from "./RoomChat";
+import { NoteCanvas, canvasText, emptyCanvas, type Canvas } from "./NoteCanvas";
+import { useApollo as useApolloN } from "@/shell/apollo";
 import u from "./ui.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -117,7 +119,11 @@ const NoteRow = ({ n, active, onClick }: { n: A; active: boolean; onClick: () =>
 
 function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChanged: () => void; onDeleted: () => void; submit: (t: string, o?: A) => void }) {
   const [n, setN] = useState<A>(null);
-  const [mode, setMode] = useState<"split" | "edit" | "read">("split");
+  const [mode, setMode] = useState<"page" | "split" | "edit" | "read">("page");
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const { changes } = useApolloN();
+  const lastEdit = useRef(0);
+  const [auto, setAuto] = useState(true);
   const [saved, setSaved] = useState("");
   const [vers, setVers] = useState<A[] | null>(null);
   const [chat, setChat] = useState<string | null>(null);
@@ -125,12 +131,28 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
   const [chatOpen, setChatOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { fetch(`/api/notes?id=${id}`).then((r) => r.json()).then((j) => { setN(j); setMode(j.body ? "read" : "split"); }).catch(() => {}); fetch(`/api/chats?space=notes:${id}`).then((r) => r.json()).then((j) => { if (Array.isArray(j) && j[0]) setChat(j[0].id); }).catch(() => {}); }, [id]);
+  useEffect(() => { fetch(`/api/notes?id=${id}`).then((r) => r.json()).then((j) => { setN(j); setMode(j.canvas || !j.body ? "page" : "read"); }).catch(() => {}); fetch(`/api/chats?space=notes:${id}`).then((r) => r.json()).then((j) => { if (Array.isArray(j) && j[0]) setChat(j[0].id); }).catch(() => {}); }, [id]);
   const save = useCallback((patch: A) => {
+    lastEdit.current = Date.now();
     setN((x: A) => ({ ...x, ...patch })); setSaved("Saving…");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => { await api({ action: "update", id, ...patch }); setSaved("Saved"); onChanged(); }, 700);
   }, [id, onChanged]);
+  // Apollo edited the note (e.g. added a diagram from the side chat): pick it up unless you're mid-edit
+  useEffect(() => { if (Date.now() - lastEdit.current < 4000) return; fetch(`/api/notes?id=${id}`).then((r) => r.json()).then((j) => { if (!j.error) setN((x: A) => ({ ...x, canvas: j.canvas, body: j.body, allocation: j.allocation })); }).catch(() => {}); }, [changes, id]);
+  useEffect(() => { queueMicrotask(() => { try { setAuto(localStorage.getItem("noesis.autoFile") !== "0"); } catch {} }); }, []);
+  // filing: 90 s after you stop editing, Apollo reads the whole page (a picture of it too) and proposes where each part belongs
+  useEffect(() => {
+    if (!auto || !n) return;
+    const t = setInterval(async () => {
+      if (!lastEdit.current || Date.now() - lastEdit.current < 90_000) return;
+      lastEdit.current = 0;
+      let snapshot: string | undefined;
+      try { if (pageRef.current) { const { toJpeg } = await import("html-to-image"); snapshot = await toJpeg(pageRef.current, { quality: 0.7, pixelRatio: 0.8, backgroundColor: "#fffef9" }); } } catch {}
+      void api({ action: "analyse", id, snapshot });
+    }, 15_000);
+    return () => clearInterval(t);
+  }, [auto, id, n]);
   if (!n) return <div className="label">Loading…</div>;
   const wrap = (a: string, b = a) => { const t = area.current; if (!t) return; const s = t.selectionStart, e = t.selectionEnd; const body = n.body.slice(0, s) + a + n.body.slice(s, e) + b + n.body.slice(e); save({ body }); setTimeout(() => { t.focus(); t.setSelectionRange(s + a.length, e + a.length); }, 0); };
   const pasteImg = async (f: File) => {
@@ -138,7 +160,7 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
     const img = await createImageBitmap(f); const k = Math.min(1, 1100 / img.width); const c = document.createElement("canvas"); c.width = img.width * k; c.height = img.height * k; c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
     wrap(`\n![image](${c.toDataURL("image/jpeg", 0.8)})\n`, "");
   };
-  const ctx = `The note Reg has open (id ${n.id}, ${n.subject ?? ""} ${n.topic ?? ""}${n.spec_code ? ` spec ${n.spec_code}` : ""}):\n<note title="${String(n.title).replace(/"/g, "'")}">\n${String(n.body).replace(/!\[[^\]]*\]\(data:[^)]+\)/g, "[image]").slice(0, 9000)}\n</note>\nTo change the note use the update tool on notes with this id (keep his wording unless asked).`;
+  const ctx = `The note Reg has open (id ${n.id}, ${n.subject ?? ""} ${n.topic ?? ""}${n.spec_code ? ` spec ${n.spec_code}` : ""}):\n<note title="${String(n.title).replace(/"/g, "'")}">\n${String(n.body).replace(/!\[[^\]]*\]\(data:[^)]+\)/g, "[image]").slice(0, 9000)}\n</note>\nTo ADD something to his page (a diagram, graph, worked example, table...) use add_to_note with this note id: draw diagrams as \`\`\`svg (clean, labelled axes and curves, equilibrium points marked, unless he says otherwise) or \`\`\`plot / \`\`\`chart / \`\`\`mermaid. To change the text use the update tool on notes (keep his wording unless asked).`;
   const ask = (t: string) => { setChatOpen(true); setTimeout(() => document.getElementById(`note-chat-${n.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 100); return submit(t, { mode: "tutor", space: `notes:${n.id}`, conversationId: chat, context: ctx }); };
   const words = String(n.body).split(/\s+/).filter(Boolean).length;
   return (
@@ -158,8 +180,10 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
         <input value={(n.tags ?? []).join(", ")} onChange={(e) => save({ tags: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="tags, comma separated" style={{ ...field, width: 180 }} />
       </div>
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
-        {[["edit", "Edit"], ["split", "Split"], ["read", "Read"]].map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k as "edit")}>{l}</button>)}
-        {mode !== "read" && <>
+        {[["page", "✒ Page"], ["edit", "Text"], ["split", "Split"], ["read", "Read"]].map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k as "edit")}>{l}</button>)}
+        <label className="label" style={{ display: "inline-flex", gap: 4, alignItems: "center", marginLeft: 8 }} title="After you finish editing, Apollo suggests which spec statements each part of the note belongs to. You confirm first."><input type="checkbox" checked={auto} onChange={(e) => { setAuto(e.target.checked); try { localStorage.setItem("noesis.autoFile", e.target.checked ? "1" : "0"); } catch {} }} />Auto-file into the spec</label>
+        <button className="pill" onClick={async () => { let snapshot: string | undefined; try { if (pageRef.current) { const { toJpeg } = await import("html-to-image"); snapshot = await toJpeg(pageRef.current, { quality: 0.7, pixelRatio: 0.8, backgroundColor: "#fffef9" }); } } catch {} await api({ action: "analyse", id, snapshot }); alert("Apollo is reading this note and will suggest where each part belongs (shown here to confirm)."); }}>📌 File it now</button>
+        {mode !== "read" && mode !== "page" && <>
           <span style={{ width: 8 }} />
           <button className="pill" onClick={() => wrap("**")}><b>B</b></button>
           <button className="pill" onClick={() => wrap("*")}><i>I</i></button>
@@ -173,11 +197,14 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
           <button className="pill" onClick={() => wrap("\n- [ ] ", "")}>☐</button>
         </>}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: mode === "split" ? "1fr 1fr" : "1fr", gap: 10 }}>
+      <Allocation n={n} onDone={async () => { const j = await fetch(`/api/notes?id=${id}`).then((r) => r.json()); setN(j); }} />
+      {mode === "page" && <NoteCanvas pageRef={pageRef} value={(n.canvas as Canvas) ?? emptyCanvas(n.body)} onChange={(cv) => save({ canvas: cv, body: canvasText(cv) })}
+        side={<RoomChat space={`notes:${n.id}`} conversationId={chat} onConversation={setChat} mode="tutor" height="calc(100vh - 90px)" context={ctx} placeholder="Ask Apollo to add to this page, e.g. a labelled Keynesian LRAS and AD diagram…" />} />}
+      {mode !== "page" && <div style={{ display: "grid", gridTemplateColumns: mode === "split" ? "1fr 1fr" : "1fr", gap: 10 }}>
         {mode !== "read" && <textarea ref={area} value={n.body} onChange={(e) => save({ body: e.target.value })} onPaste={(e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); void pasteImg(f); } }}
           placeholder="Write here. Markdown and LaTeX work. Paste images straight in." style={{ minHeight: 440, padding: 12, borderRadius: 12, background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)", font: "14px/1.55 var(--font-mono, ui-monospace)", resize: "vertical" }} />}
         {mode !== "edit" && <div style={{ minHeight: 200, padding: 14, borderRadius: 12, background: "var(--surface)", overflowX: "auto" }} className="note-print"><RichText text={n.body || "_Empty note_"} /></div>}
-      </div>
+      </div>}
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
         <button className="pill" data-active="true" onClick={() => ask("Turn this note into flashcards following my flashcard instructions (settings.data.flashcard_instructions if set: read it with list_records on settings). Save them with create on flashcards (deck = the note's subject, topic, spec_code), then tell me how many you made.")}>⚡ Flashcards</button>
         <button className="pill" onClick={() => ask("Quiz me on this note: 5 questions, one at a time, mark each answer.")}>Quiz me</button>
@@ -210,5 +237,38 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
         <div style={{ marginTop: 8 }}><RoomChat space={`notes:${n.id}`} conversationId={chat} onConversation={setChat} mode="tutor" context={ctx} height={380} /></div>
       </details>
     </div>
+  );
+}
+
+/** Apollo's suggestion for filing parts of the note under spec statements: confirm (all or some), or dismiss. */
+function Allocation({ n, onDone }: { n: A; onDone: () => void }) {
+  const al = n.allocation;
+  const [pick, setPick] = useState<Record<string, boolean>>({});
+  const [links, setLinks] = useState<A[]>([]);
+  useEffect(() => { void api({ action: "links", id: n.id }).then((j) => setLinks(Array.isArray(j) ? j : [])); }, [n.id, al?.status]);
+  const items: A[] = al?.status === "proposed" ? al.items ?? [] : [];
+  const key = (i: number, c: A) => `${i}|${c.subject}|${c.code}`;
+  const on = (i: number, c: A) => pick[key(i, c)] !== false;
+  return (
+    <>
+      {items.length > 0 && (
+        <div style={{ padding: 12, borderRadius: 12, background: "color-mix(in srgb, var(--accent) 12%, var(--surface))", display: "grid", gap: 8 }}>
+          <b>Apollo suggests filing parts of this note under these spec statements</b>
+          <small className="label">Untick anything you don&apos;t want. Nothing is filed until you confirm. A part can go under several statements.</small>
+          {items.map((it, i) => (
+            <div key={i} style={{ padding: 8, borderRadius: 8, background: "var(--surface)", display: "grid", gap: 4 }}>
+              <div style={{ fontSize: 13, maxHeight: 110, overflow: "auto" }}><RichText text={it.excerpt} /></div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{(it.codes ?? []).map((c: A) => <label key={key(i, c)} className="label" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}><input type="checkbox" checked={on(i, c)} onChange={(e) => setPick({ ...pick, [key(i, c)]: e.target.checked })} />→ {c.subject} {c.code}</label>)}</div>
+              {it.reason && <small className="label">{it.reason}</small>}
+            </div>
+          ))}
+          <div className={u.row} style={{ gap: 6 }}>
+            <button className="pill" data-active="true" onClick={async () => { await api({ action: "allocate", id: n.id, items: items.map((it, i) => ({ excerpt: it.excerpt, codes: (it.codes ?? []).filter((c: A) => on(i, c)) })).filter((x) => x.codes.length) }); onDone(); }}>Confirm and file</button>
+            <button className="pill" onClick={async () => { await api({ action: "allocation_dismiss", id: n.id }); onDone(); }}>Dismiss</button>
+          </div>
+        </div>
+      )}
+      {links.length > 0 && <small className="label">Filed under: {[...new Set(links.map((l) => `${l.subject} ${l.spec_code}`))].join(" · ")}</small>}
+    </>
   );
 }

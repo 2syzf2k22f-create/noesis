@@ -26,7 +26,8 @@ const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i
 type Run = { mode: "practice" | "test"; qs: Row[]; i: number; answers: Record<string, string>; marks: Record<string, number>; revealed: boolean; testId: string | null; started: number; limit: number; done: boolean; attemptIds: Record<string, string> };
 
 export function QuestionBank({ ctx }: { ctx: BlockCtx }) {
-  const { submit, changes } = useApollo();
+  const { submit, changes, reply } = useApollo();
+  const markReply = reply && reply.origin === "school:marking" && (reply.pending || reply.text) ? reply : null;
   const [qs, setQs] = useState<Row[]>([]);
   const [atts, setAtts] = useState<Row[]>([]);
   const [f, setF] = usePersist("qbank.filter", { subject: "", topic: "", subtopic: "", source: "" });
@@ -84,10 +85,15 @@ export function QuestionBank({ ctx }: { ctx: BlockCtx }) {
     if (row?.id) setRun((r) => (r ? { ...r, attemptIds: { ...r.attemptIds, [q.id]: row.id } } : r));
     return row;
   };
-  const askMark = async (q: Row) => {
+  const askMark = async (q: Row, images: string[] = []) => {
     const row = run?.attemptIds[q.id] ? { id: run.attemptIds[q.id] } : await saveAttempt(q, null, "apollo");
     if (!row) return;
-    submit(`Mark my answer strictly against the mark scheme, then call mark_attempt with attempt_id ${row.id}. Explain which marking points I got and missed, and what a full-mark answer needs.\nQuestion (${q.marks} marks, ${q.subject} ${q.board ?? ""} ${q.topic ?? ""}): ${q.question}\nMark scheme: ${q.mark_scheme ?? "(none stored: use the board's standard)"}\nMy answer: ${run?.answers[q.id] ?? ""}`, { thread: "school:marking" });
+    submit(`${images.length ? `My working is in the attached photo${images.length > 1 ? "s" : ""}: read it carefully (handwriting, diagrams) and mark it LINE BY LINE (M1/A1/B1 style), showing exactly where marks were gained and lost. ` : ""}Mark my answer strictly against the mark scheme, then call mark_attempt with attempt_id ${row.id}. Explain which marking points I got and missed, and what a full-mark answer needs.\nQuestion (${q.marks} marks, ${q.subject} ${q.board ?? ""} ${q.topic ?? ""}): ${q.question}\nMark scheme: ${q.mark_scheme ?? "(none stored: use the board's standard)"}\nMy answer: ${run?.answers[q.id] || (images.length ? "(see photo)" : "")}`, { thread: "school:marking", quiet: "school:marking", images });
+  };
+  const photo = async (q: Row, files: FileList | null) => {
+    const imgs: string[] = [];
+    for (const f of [...(files ?? [])].slice(0, 4)) { const im = await createImageBitmap(f); const k = Math.min(1, 1600 / Math.max(im.width, im.height)); const c = document.createElement("canvas"); c.width = im.width * k; c.height = im.height * k; c.getContext("2d")!.drawImage(im, 0, 0, c.width, c.height); imgs.push(c.toDataURL("image/jpeg", 0.82)); }
+    if (imgs.length) void askMark(q, imgs);
   };
   const finishTest = async () => {
     if (!run) return;
@@ -139,14 +145,17 @@ export function QuestionBank({ ctx }: { ctx: BlockCtx }) {
                 }}>{m}</button>
               ))}
               <button className="pill" onClick={() => askMark(cur)}>Have Apollo mark it</button>
+              <label className="pill" style={{ cursor: "pointer" }} title="Take or choose photos of your written working: marked line by line">📷 Mark my working<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void photo(cur, e.target.files); e.target.value = ""; }} /></label>
             </div>
           </div>
         ) : (
           <div className={s.row}>
             {run.mode === "practice" && <button className="pill" data-active="true" onClick={() => setRun({ ...run, revealed: true })}>Check against mark scheme</button>}
-            <button className="pill" onClick={() => submit(`Give me a hint (not the answer) for this ${cur.subject} question: ${cur.question}`, { thread: "school:marking" })}>Hint</button>
+            <button className="pill" onClick={() => submit(`Give me a hint (not the answer) for this ${cur.subject} question: ${cur.question}`, { thread: "school:marking", quiet: "school:marking" })}>Hint</button>
+            <label className="pill" style={{ cursor: "pointer" }} title="Photos of your written working: marked line by line against the mark scheme">📷 Mark my working<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void photo(cur, e.target.files); e.target.value = ""; }} /></label>
           </div>
         )}
+        {markReply && <div style={{ padding: 12, borderRadius: 10, background: "var(--surface-2)" }}><span className="label">Apollo</span>{markReply.text ? <RichText text={markReply.text} /> : <span className="label"> marking…</span>}</div>}
         <div className={s.row}>
           <button className="pill" disabled={run.i === 0} onClick={() => setRun({ ...run, i: run.i - 1, revealed: false })}>◀ Previous</button>
           {run.i < run.qs.length - 1 && <button className="pill" onClick={() => setRun({ ...run, i: run.i + 1, revealed: false })}>Next ▶</button>}

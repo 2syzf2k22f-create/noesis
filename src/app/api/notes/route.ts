@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   const s = storeOr503();
   if (s instanceof Response) return s;
   const b = await req.json().catch(() => ({}));
-  const fields = ["title", "body", "subject", "topic", "kind", "spec_code", "tags", "pinned", "links", "template", "lesson_date", "color"];
+  const fields = ["title", "body", "subject", "topic", "kind", "spec_code", "tags", "pinned", "links", "template", "lesson_date", "color", "canvas"];
   const pick = (o: Record<string, unknown>) => Object.fromEntries(fields.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
   switch (b.action) {
     case "create": { const n = await s.insert("notes", { title: "Untitled note", body: "", kind: "topic", tags: [], links: [], versions: [], ...pick(b), source: "noesis", updated_at: nowIso() }); return Response.json(n); }
@@ -43,6 +43,26 @@ export async function POST(req: Request) {
     }
     case "versions": { const n = await s.get("notes", b.id); return Response.json({ versions: (n?.versions ?? []).map((v: Row, i: number) => ({ i, at: v.at, preview: String(v.body ?? "").slice(0, 140), words: String(v.body ?? "").split(/\s+/).length })).reverse() }); }
     case "restore_version": { const n = await s.get("notes", b.id); const v = n?.versions?.[b.i]; if (!v) return Response.json({ error: "no such version" }, { status: 400 }); await s.update("notes", b.id, { body: v.body, versions: [...n!.versions, { at: nowIso(), title: n!.title, body: n!.body }].slice(-25), updated_at: nowIso() }); return Response.json({ ok: true }); }
+    case "analyse": { // Apollo proposes where each part of the note belongs (shown to Reg to confirm before filing)
+      const n = await s.get("notes", b.id);
+      if (!n) return Response.json({ error: "not found" }, { status: 404 });
+      const busy = (await s.list("jobs", { order: { col: "created_at", asc: false }, limit: 50 })).some((j) => j.input?.analyse_note === b.id && ["queued", "running"].includes(j.status));
+      if (busy) return Response.json({ queued: false });
+      const img = typeof b.snapshot === "string" && /^data:image\/(png|jpeg);base64,/.test(b.snapshot) && b.snapshot.length < 2_800_000 ? [b.snapshot] : [];
+      const conv = await s.insert("conversations", { title: `Filing note: ${n.title}`, space: "study:filing", pinned: false, deleted_at: null, updated_at: nowIso() });
+      await s.insert("jobs", { kind: "apollo_bg", status: "queued", ui_actions: [], output: null, conversation_id: conv.id, input: { conversation_id: conv.id, model_pref: "sonnet", mode: "chat", analyse_note: n.id, images: img,
+        text: `[Background task, not typed by Reg] Analyse his note ${n.id} ("${n.title}", ${n.subject ?? "no subject"}${n.topic ? `, topic ${n.topic}` : ""})${img.length ? " and the attached picture of the whole page (handwriting, drawings, diagrams, pasted images)" : ""}. Text:\n<note>\n${String(n.body ?? "").replace(/!\[[^\]]*\]\(data:[^)]+\)/g, "[image]").slice(0, 12000)}\n</note>\nSplit it into the parts that belong to different spec statements (use get_spec on his board's spec; a part can belong to several statements). Write each part as a clean self-contained excerpt (transcribe handwriting and describe diagrams in words/LaTeX). Then call propose_note_allocation ONCE with all parts. Don't file anything else: he confirms first.` } });
+      return Response.json({ queued: true });
+    }
+    case "allocate": { // Reg confirmed (some of) the proposal: file each excerpt under each chosen statement
+      const n = await s.get("notes", b.id);
+      for (const it of (b.items ?? []) as { excerpt: string; codes: { subject: string; code: string }[] }[]) for (const c of it.codes ?? []) await s.insert("note_links", { note_id: b.id, subject: c.subject, spec_code: c.code, excerpt: String(it.excerpt).slice(0, 6000), source: b.auto ? "auto" : "confirmed" });
+      await s.update("notes", b.id, { allocation: { ...(n?.allocation ?? {}), status: "filed", filed_at: nowIso() } });
+      return Response.json({ ok: true });
+    }
+    case "allocation_dismiss": { const n = await s.get("notes", b.id); await s.update("notes", b.id, { allocation: { ...(n?.allocation ?? {}), status: "dismissed" } }); return Response.json({ ok: true }); }
+    case "links": return Response.json((await s.list("note_links", { eq: { note_id: b.id }, limit: 200 })));
+    case "unlink": await s.remove("note_links", b.link_id); return Response.json({ ok: true });
     case "pull_onenote": { // manual refresh: same task as the scheduled pull, now
       const sched = (await s.list("pc_schedules", { limit: 50 })).find((x) => String(x.title).startsWith("Pull OneNote"));
       const running = (await s.list("jobs", { order: { col: "created_at", asc: false }, limit: 50 })).some((j) => j.input?.onenote_pull && ["queued", "running"].includes(j.status));

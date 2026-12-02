@@ -16,6 +16,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import u from "./ui.module.css";
 import { splitMath } from "@/core/mathText";
+import dynamic from "next/dynamic";
+const ExerciseDemo = dynamic(() => import("./ExerciseDemo").then((m) => m.ExerciseDemo), { ssr: false, loading: () => <div className="label">Loading the demo…</div> });
+function ExerciseFence({ names }: { names: string }) { return <>{names.split("\n").map((n) => n.trim()).filter(Boolean).slice(0, 6).map((n) => <ExerciseDemo key={n} name={n} />)}</>; }
 export { hasMath, splitMath } from "@/core/mathText";
 
 /* ---------------- KaTeX, loaded only when there's maths ---------------- */
@@ -165,6 +168,7 @@ function Fence({ lang, code }: { lang: string; code: string }) {
   if (lang === "quiz") return <Quiz code={code} />;
   if (lang === "steps") return <Steps code={code} />;
   if (lang === "match") return <Match code={code} />;
+  if (lang === "exercise") return <ExerciseFence names={code} />;
   if (lang === "order") return <Order code={code} />;
   if (lang === "cloze") return <Cloze code={code} />;
   if (lang === "label") return <LabelDiagram code={code} />;

@@ -129,3 +129,7 @@ option:checked, option:hover {
   .doc-print-root, .doc-print-root *, .note-print, .note-print * { visibility: visible; }
   .doc-print-root, .note-print { position: absolute; left: 0; top: 0; width: 100%; background: #fff !important; color: #111 !important; }
 }
+
+/* note pages are paper: text on them is ink-dark whatever the site theme */
+.note-ink-text, .note-ink-text * { color: #1a1a1a !important; }
+.note-ink-text code { background: #eef1f6 !important; }

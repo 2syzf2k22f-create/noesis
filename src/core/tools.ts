@@ -422,7 +422,8 @@ export const TOOLS: ToolDef[] = [
       rows = rows.filter((r) => !(r.optional && !r.chosen));
       if (a.weakest) rows = rows.filter((r) => r.level === 4).sort((x, y) => priority(y) - priority(x));
       else rows.sort((x, y) => (x.sort_order ?? 0) - (y.sort_order ?? 0) || x.code.localeCompare(y.code, undefined, { numeric: true }));
-      const out = rows.slice(0, a.limit ?? 120).map((r) => ({ code: r.code, level: r.level, title: r.title, text: r.text, notes: r.notes, examples: r.examples, paper: r.paper, optional: r.optional, verified: r.verified, source: r.source_version ? `${r.source_version} p.${r.source_page ?? "?"}` : null, confidence: r.confidence, evidence: r.evidence, exam_scope: r.exam_scope ?? null }));
+      const links = await ctx.store.list("note_links", { limit: 3000 }).catch(() => [] as Row[]);
+      const out = rows.slice(0, a.limit ?? 120).map((r) => ({ code: r.code, level: r.level, title: r.title, text: r.text, notes: r.notes, examples: r.examples, paper: r.paper, optional: r.optional, verified: r.verified, source: r.source_version ? `${r.source_version} p.${r.source_page ?? "?"}` : null, confidence: r.confidence, evidence: r.evidence, exam_scope: r.exam_scope ?? null, his_notes: links.filter((l) => l.subject === r.subject && String(l.spec_code) === String(r.code)).slice(0, 3).map((l) => String(l.excerpt).slice(0, 500)) }));
       return { subject: a.subject, count: rows.length, statements: out, note: rows.some((r) => !r.verified) ? "Some rows are UNVERIFIED (not yet checked against the official PDF): say so if you rely on them." : undefined };
     },
   },

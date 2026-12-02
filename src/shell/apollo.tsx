@@ -35,7 +35,9 @@ export type Reply = {
 };
 export type SubmitOpts = { model?: ModelPref; spoken?: boolean; mode?: string; thread?: string; images?: string[]; files?: { name: string; kind: string; text: string }[];
   /** A page's own conversation (tutor room session etc.): answered there, never in the floating chat. */
-  conversationId?: string | null; space?: string; context?: string };
+  conversationId?: string | null; space?: string; context?: string;
+  /** The page shows the answer itself (ask boxes, question marking): don't open the floating chat. */
+  quiet?: string };
 
 export type Status = {
   configured: boolean;
@@ -412,9 +414,9 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     settle({ text: a.done }, 4200);
   }, [clearTimers, micOn, settle, stopMic]);
 
-  const ask = useCallback(async (text: string, m: ModelPref, speak: boolean, mode?: string, thread?: string, images: string[] = [], files: { name: string; kind: string; text: string }[] = [], room?: { conversationId?: string | null; space?: string; context?: string }) => {
+  const ask = useCallback(async (text: string, m: ModelPref, speak: boolean, mode?: string, thread?: string, images: string[] = [], files: { name: string; kind: string; text: string }[] = [], room?: { conversationId?: string | null; space?: string; context?: string; quiet?: string }) => {
     const my = ++runId.current;
-    originRef.current = room?.space ?? thread ?? null;
+    originRef.current = room?.space ?? room?.quiet ?? null;
     clearTimers();
     if (micOn) stopMic();
     speaker.current?.cancel();
@@ -526,7 +528,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     setPaletteOpen(false);
     // language practice is always spoken (unless voice is set to never)
     const speak = speakPref === "always" || (speakPref === "voice" && (!!opts?.spoken || opts?.mode === "conversation"));
-    void ask(text.trim() || "What do you make of this?", opts?.model ?? model, speak, opts?.mode, opts?.thread, opts?.images ?? [], opts?.files ?? [], opts?.space ? { conversationId: opts.conversationId, space: opts.space, context: opts.context } : undefined);
+    void ask(text.trim() || "What do you make of this?", opts?.model ?? model, speak, opts?.mode, opts?.thread, opts?.images ?? [], opts?.files ?? [], opts?.space || opts?.quiet ? { conversationId: opts.conversationId, space: opts.space, context: opts.context, quiet: opts.quiet } : undefined);
   }, [actions, ask, model, runAction, speakPref, router, settle]);
   useEffect(() => { submitRef.current = submit; }, [submit]);
 

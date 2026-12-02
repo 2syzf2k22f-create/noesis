@@ -129,7 +129,7 @@ export function AskBlock({ p }: { p: P }) {
         text = text.replaceAll(`{${f.name}}`, v);
         thread = thread?.replaceAll(`{${f.name}}`, v);
       }
-      submit(text, { mode: p.mode, model: p.model, thread });
+      submit(text, { mode: p.mode, model: p.model, thread, quiet: `ask:${thread ?? p.mode ?? "box"}` });
       setSent(true);
       (e.target as HTMLFormElement).reset();
     }}>

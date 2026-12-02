@@ -13,7 +13,7 @@ import u from "./ui.module.css";
 type A = any;
 const SUBJ = ["Maths", "Further Maths", "Physics", "Economics"];
 const COLOR: Record<string, string> = { Maths: "#3ee0ff", "Further Maths": "#9b8cff", Physics: "#f5a524", Economics: "#30a46c" };
-const METHODS: [string, string][] = [["lesson", "Learn (lesson)"], ["questions", "Practice questions"], ["exam", "Exam questions"], ["past paper", "Past paper"], ["flashcards", "Flashcards"], ["blurt", "Blurt"], ["reviews", "Due reviews"], ["homework", "Homework"], ["notes", "Make notes"], ["reading", "Reading"]];
+const METHODS: [string, string][] = [["lesson", "Learn (lesson)"], ["questions", "Practice questions"], ["games", "Practice games (match, order, gaps, label)"], ["exam", "Exam questions"], ["past paper", "Past paper"], ["flashcards", "Flashcards"], ["blurt", "Blurt"], ["reviews", "Due reviews"], ["homework", "Homework"], ["notes", "Make notes"], ["reading", "Reading"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const H0 = 7, H1 = 22, PX = 46; // 07:00-22:00, px per hour
 const api = (b: object) => fetch("/api/revision", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
@@ -52,7 +52,7 @@ export function RevisionTimetable() {
       questions: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|exam`)}&plan=${p.id}`,
       exam: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|exam`)}&plan=${p.id}`,
       blurt: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|revise`)}&plan=${p.id}`,
-      "past paper": "/s/school/papers", flashcards: `/s/review?review=${enc(`school::${p.subject ?? ""}`)}`, reviews: "/s/review?review=all", homework: "/s/school/homework", notes: "/s/school/notes",
+      games: "/s/school/questions", "past paper": "/s/school/papers", flashcards: `/s/review?review=${enc(`school::${p.subject ?? ""}`)}`, reviews: "/s/review?review=all", homework: "/s/school/homework", notes: "/s/school/notes",
     }[String(p.method) as "lesson"] ?? `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|revise`)}&plan=${p.id}`;
     router.push(go);
   };

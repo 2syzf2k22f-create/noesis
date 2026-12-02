@@ -136,7 +136,7 @@ async function runApollo(s: Store, job: Row) {
   // name direct chats from their first messages (same reply, so almost no extra tokens); your own renames stick
   const conv = await s.get("conversations", convId);
   const needsTitle = !!conv && !conv.space && conv.title_set_by !== "user" && (await s.count("messages", { eq: { conversation_id: convId } })) <= 3;
-  let prompt = (await buildUserPrompt(s, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined)) + (needsTitle ? "\n\n<needs_title/>" : "");
+  let prompt = (await buildUserPrompt(s, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode)) + (needsTitle ? "\n\n<needs_title/>" : "");
   const mcp = mcpConfigFor(job.id);
   const stripTitle = (t: string) => t.replace(/\n*\s*TITLE:[^\n]*\s*$/i, "").replace(/\n+TITLE:?\s*$/i, "").trimEnd();
 

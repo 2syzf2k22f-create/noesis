@@ -293,6 +293,9 @@ export { AREA_OF as areas };
 
 /** Daily: a morning nudge with the due count (moved out of lesson time), plus a pile-up warning over 50. */
 export async function srNudge(store: Store) {
+  // Review and game nudges are off unless Reg turns them back on (settings.data.review_nudges = true):
+  // the inbox is for urgent things.
+  if ((await store.get("settings", "main").catch(() => null))?.data?.review_nudges !== true) return 0;
   const st = await srSettings(store);
   const status = await srStatus(store);
   const due = Object.values(status.counts).reduce((a, c) => a + c.due, 0);
