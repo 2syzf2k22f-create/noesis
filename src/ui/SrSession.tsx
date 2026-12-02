@@ -133,6 +133,15 @@ export function SrSession({ filter, onClose }: { filter: SrFilter; onClose: () =
     return () => window.removeEventListener("keydown", k);
   });
 
+  // geography goes at speed: a right answer moves on by itself after 0.6 s, a wrong one after 2 s (Enter skips the wait)
+  const resultRef = useRef(result); resultRef.current = result; // eslint-disable-line react-hooks/refs
+  useEffect(() => {
+    if (!result || cur?.kind !== "geo") return;
+    const t = setTimeout(() => { if (resultRef.current === result) void grade(result.ok ? 3 : 1, { correct: result.ok, answer: typed, confused_with: result.ok ? null : typed }); }, result.ok ? 600 : 2000);
+    return () => clearTimeout(t);
+  }, [result]); // eslint-disable-line react-hooks/exhaustive-deps
+  // preload the next few flags so there's no wait for the picture
+  useEffect(() => { for (const x of (queue ?? []).slice(i + 1, i + 4)) if (x.kind === "geo" && x.payload?.mode === "flag") { const im = new Image(); im.src = `https://flagcdn.com/w320/${x.payload.code}.png`; } }, [i, queue]);
   const shell = (body: React.ReactNode) => (
     <Portal>
       <div role="dialog" aria-label="Review session" style={{ position: "fixed", inset: 0, zIndex: 320, background: "var(--bg)", display: "grid", gridTemplateRows: "auto 1fr", overflow: "hidden" }}>

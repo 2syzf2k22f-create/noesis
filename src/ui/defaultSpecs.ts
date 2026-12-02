@@ -162,6 +162,7 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     title: "Questions",
     subtitle: "Real past-paper questions and exam-style ones by topic and subtopic, with mark schemes. Practise, sit timed tests, self-mark or let Apollo mark.",
     blocks: [
+      { type: "practicegames", title: "Practice games: match, order, fill the gaps, label", span: 12 },
       { type: "srbadge", title: "Questions to retry", span: 12, props: { area: "school", kind: "question", title: "Questions to retry" } },
       { type: "questionbank", span: 12 },
       { type: "stat", title: "Average score %", span: 3, bind: { table: "question_attempts", agg: { fn: "avg", field: "pct" } } },

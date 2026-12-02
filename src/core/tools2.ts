@@ -46,6 +46,30 @@ export const TOOLS2: Def[] = [
     },
   },
   {
+    name: "onenote_known_pages",
+    description: "The OneNote pages already pulled into his notes (notebook / section / page, when last pulled, a fingerprint of the text). Call before a OneNote pull so you can skip pages you've already got.",
+    input: { notebook: z.string().max(200).optional() },
+    async run(ctx, a) {
+      const rows = (await ctx.store.list("notes", { limit: 3000 })).filter((n) => String(n.external_id ?? "").startsWith("onenote-screen:") && !n.deleted_at && (!a.notebook || String(n.external_id).includes(`:${a.notebook}/`)));
+      return { pages: rows.map((n) => ({ key: String(n.external_id).slice(15), title: n.title, pulled: n.updated_at ?? n.created_at, words: String(n.body ?? "").split(/\s+/).length })) };
+    },
+  },
+  {
+    name: "save_onenote_page",
+    description: "Save one OneNote page (e.g. from his class notebook's Content Library) into his notes: notebook, section, page title, the full text you read (keep headings, lists and maths; LaTeX for maths). Only updates when the text changed; returns new | changed | unchanged.",
+    input: { notebook: z.string().max(200), section: z.string().max(200), page: z.string().max(300), text: z.string().min(1).max(200000), subject: z.string().max(60).optional() },
+    async run(ctx, a) {
+      const key = `onenote-screen:${a.notebook}/${a.section}/${a.page}`.slice(0, 500);
+      const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+      const cur = (await ctx.store.list("notes", { eq: { external_id: key }, limit: 1 }))[0];
+      if (cur && norm(String(cur.body)) === norm(a.text)) return { status: "unchanged" };
+      const row = { title: a.page.slice(0, 200), body: a.text, subject: a.subject ?? cur?.subject ?? null, topic: a.section, kind: "topic", source: "onenote", link: null, external_id: key, updated_at: nowIso() };
+      if (cur) { await ctx.store.update("notes", cur.id, { ...row, versions: [...(Array.isArray(cur.versions) ? cur.versions : []), { at: nowIso(), title: cur.title, body: cur.body }].slice(-10) }); return { status: "changed", id: cur.id }; }
+      const n = await ctx.store.insert("notes", { ...row, tags: ["onenote", a.notebook.slice(0, 40)], links: [], versions: [] });
+      return { status: "new", id: n.id };
+    },
+  },
+  {
     name: "lesson_set_chunks",
     description: "Set the chunks of a lesson (when the spec had none, or to re-order/split): ordered small ideas, each {title, text (what he must know/do), code?}.",
     input: { lesson_id: z.string(), chunks: z.array(z.object({ title: z.string().max(200), text: z.string().max(1500), code: z.string().max(30).optional() })).min(1).max(40) },

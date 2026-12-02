@@ -109,18 +109,18 @@ export function PokerTable({ ctx }: { ctx: BlockCtx }) {
     <div className={k.wrap}>
       <div className={k.table}>
         <div className={k.felt}>
-          <div className={k.board}>{[0, 1, 2, 3, 4].map((i) => <CardV key={i} c={s.board[i]} hidden={!s.board[i]} />)}</div>
-          <div className={k.pot}>Pot {P}</div>
+          <div className={k.board}>{[0, 1, 2, 3, 4].map((i) => <span key={`${s.handNo}-${i}-${s.board[i] ?? "x"}`} className={s.board[i] ? k.dealt : undefined} style={{ animationDelay: `${s.board[i] && i < 3 && s.board.length === 3 ? i * 140 : 0}ms` }}><CardV c={s.board[i]} hidden={!s.board[i]} /></span>)}</div>
+          <div key={`pot-${P}`} className={`${k.pot} ${k.potPulse}`}>Pot {P}</div>
           {s.result && <div className={k.result}>{s.result.winners.map((w) => `${s.seats[w.seat].name} ${w.seat === 0 ? "win" : "wins"} ${w.amount}${w.hand ? ` (${w.hand})` : ""}`).join(" · ")}</div>}
         </div>
         {s.seats.map((x, i) => (
           <div key={i} className={k.seat} style={{ left: `${seatsPos[i].left}%`, top: `${seatsPos[i].top}%` }}
-            data-active={s.street !== "showdown" && s.toAct === i} data-folded={x.folded} data-out={x.out} data-me={i === 0}>
-            <div className={k.hole}>{x.hole.map((c, j) => <CardV key={j} c={c} small={i !== 0} hidden={i !== 0 && !(showAll && !x.folded)} />)}</div>
+            data-active={s.street !== "showdown" && s.toAct === i} data-folded={x.folded} data-out={x.out} data-me={i === 0} data-win={!!s.result?.winners.some((w) => w.seat === i)}>
+            <div className={k.hole}>{x.hole.map((c, j) => <span key={`${s.handNo}-${j}-${i !== 0 && !(showAll && !x.folded) ? "back" : c}`} className={k.dealt} style={{ animationDelay: `${(i * 2 + j) * 70}ms` }}><CardV c={c} small={i !== 0} hidden={i !== 0 && !(showAll && !x.folded)} /></span>)}</div>
             <b>{x.name}{i === s.dealer && <span className={k.dealer}>D</span>}</b>
             <small>{x.out ? "out" : x.allIn ? "all-in" : `${x.chips}`}{x.persona ? ` · ${x.persona.style}` : ""}</small>
             {thinking === i && <em className={k.think}>thinking…</em>}
-            {x.bet > 0 && <span className={k.bet}>{x.bet}</span>}
+            {x.bet > 0 && <span key={`${s.handNo}-${s.street}-${x.bet}`} className={`${k.bet} ${k.chipIn}`}>{x.bet}</span>}
           </div>
         ))}
       </div>

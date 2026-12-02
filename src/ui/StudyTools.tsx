@@ -129,3 +129,32 @@ export function OfflinePack() {
   };
   return <div className={u.row} style={{ gap: 8, flexWrap: "wrap" }}><button className="pill" data-active="true" onClick={() => void go()}>⬇ Make today available offline</button><small className="label">{msg}</small></div>;
 }
+
+/** Different ways to practise a topic: matching (incl. graphs to what they show), ordering, fill the gaps, labelling. */
+export function PracticeGames() {
+  const [conv, setConv] = useState<string | null>(null);
+  const [subject, setSubject] = useState("Maths");
+  const [topic, setTopic] = useState("");
+  useEffect(() => { fetch("/api/chats?space=study:practice").then((r) => r.json()).then((j) => { if (Array.isArray(j) && j[0]) setConv(j[0].id); }).catch(() => {}); }, []);
+  const t = topic.trim() || "my weakest topic (get_spec / school analysis)";
+  const make = (kind: string) => `${subject}, ${t}: make a ${kind}. Stay on the spec and its exam scope (get_spec). Use the exact fenced format and nothing else but a one-line intro.`;
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+        <select value={subject} onChange={(e) => setSubject(e.target.value)} style={field}>{SUBJ.map((s) => <option key={s}>{s}</option>)}</select>
+        <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Topic or spec code (blank = your weakest)" style={{ ...field, flex: 1, minWidth: 200 }} />
+      </div>
+      <RoomChat space="study:practice" conversationId={conv} onConversation={setConv} mode="tutor" height={520}
+        context={"Practice games. Produce the requested activity as a live block: ```match {\"title\",\"pairs\":[{\"left\",\"right\"}]} (a side may be \"plot: y = ...\" to show a graph, or \"img: url\"), ```order {\"title\",\"items\":[in the correct order]}, ```cloze text with [[answer|alternative]] gaps, ```label {\"image\": url from find_images, \"labels\":[{\"x\",\"y\",\"answer\"}]} (x,y in % of the picture), ```quiz for multiple choice. 5-8 items, exam-relevant, LaTeX for maths. After he checks, if he asks, explain the ones he got wrong."}
+        quick={[
+          { label: "🔗 Match graphs", text: make("matching activity: graphs (plot: ...) to what they show (equation, feature, or description)") },
+          { label: "🔗 Match terms", text: make("matching activity: key terms to definitions/examples") },
+          { label: "↕ Put in order", text: make("ordering activity: the steps of a method or process") },
+          { label: "✎ Fill the gaps", text: make("fill-the-gaps (cloze) paragraph on the key ideas") },
+          { label: "🏷 Label a diagram", text: make("label-the-diagram activity using a real diagram found with find_images") },
+          { label: "✓ Quick quiz", text: make("6-question multiple-choice quiz (```quiz)") },
+        ]}
+        empty={<p className="label">Pick a subject and topic, then a game. Matching works for graphs and their equations, sketches and descriptions, terms and definitions, diagrams and labels.</p>} />
+    </div>
+  );
+}

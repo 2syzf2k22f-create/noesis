@@ -1099,3 +1099,28 @@
 :global(html[data-nav="top"]) .shell[data-home="false"] .content {
   padding-top: 88px;
 }
+
+/* Top-menu themes on laptop-sized screens: the menu gets its own row under the top bar (no more running
+   under the chips on the right), scrolls sideways if it doesn't fit, and shows labels only when there's room. */
+@media (min-width: 821px) {
+  :global(html[data-nav="top"]) .nav {
+    top: 72px;
+    left: 100px;
+    right: 16px;
+    height: 44px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-radius: 12px;
+    z-index: 30;
+  }
+  :global(html[data-nav="top"]) .shell[data-home="false"] .content { padding: 124px 0 0; }
+}
+@media (min-width: 821px) and (max-width: 1599px) {
+  :global(html[data-nav="top"]) .navItem span { display: none; }
+}
+@media (min-width: 1600px) {
+  :global(html[data-nav="top"]) .navItem span { display: inline; }
+}

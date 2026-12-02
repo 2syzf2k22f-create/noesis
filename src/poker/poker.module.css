@@ -245,3 +245,18 @@
     padding: 4px 6px;
   }
 }
+
+/* animations: cards are dealt and flipped, chips pop onto the table, the pot pulses, winners glow, folds fade */
+.dealt { display: inline-block; animation: deal .38s cubic-bezier(.2,.9,.3,1.2) both; }
+@keyframes deal { from { opacity: 0; transform: translateY(-38px) rotateY(90deg) scale(.7); } to { opacity: 1; transform: none; } }
+.chipIn { animation: chip .32s ease-out both; }
+@keyframes chip { from { opacity: 0; transform: translateY(14px) scale(.4); } 70% { transform: scale(1.15); } to { opacity: 1; transform: none; } }
+.potPulse { animation: pot .45s ease-out; }
+@keyframes pot { 0% { transform: scale(1); } 40% { transform: scale(1.12); color: #ffd25a; } 100% { transform: scale(1); } }
+.seat { transition: opacity .35s, transform .35s, box-shadow .35s; }
+.seat[data-folded="true"] { opacity: .45; transform: scale(.96); }
+.seat[data-active="true"] { animation: turn 1.4s ease-in-out infinite; }
+@keyframes turn { 0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 50% { box-shadow: 0 0 0 8px transparent; } }
+.seat[data-win="true"] { animation: win .9s ease-in-out 3; box-shadow: 0 0 24px #ffd25a; }
+@keyframes win { 0%,100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+@media (prefers-reduced-motion: reduce) { .dealt, .chipIn, .potPulse, .seat { animation: none !important; } }

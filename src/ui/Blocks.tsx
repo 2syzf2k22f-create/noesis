@@ -2,7 +2,7 @@
 
 import { MathArea } from "./MathTools";
 import { hasMath, RichText } from "./RichText";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Component, Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { QueryResult, Series } from "@/core/query";
 import type { Block } from "./spec";
 import u from "./ui.module.css";
@@ -10,6 +10,7 @@ import { useOptions } from "./useOptions";
 import { Agenda, CardMemory, Countdown, InboxList, Insights, ScoreHistory, Streaks, Tile, Timetable } from "./Blocks3";
 import dynamic from "next/dynamic";
 // Heavy blocks load only on the pages that use them (chess, geography, poker... are no longer in every page's download).
+const PracticeGames = dynamic(() => import("./StudyTools").then((m) => m.PracticeGames), { loading: () => <div className="label">Loading…</div> });
 const PastPaperMiner = dynamic(() => import("./StudyTools").then((m) => m.PastPaperMiner), { loading: () => <div className="label">Loading…</div> });
 const HomeworkChecker = dynamic(() => import("./StudyTools").then((m) => m.HomeworkChecker), { loading: () => <div className="label">Loading…</div> });
 const MasteryMap = dynamic(() => import("./StudyTools").then((m) => m.MasteryMap), { loading: () => <div className="label">Loading…</div> });
@@ -321,24 +322,61 @@ function Kanban({ p, rows, ctx, table }: { p: P; rows: Row[]; ctx: BlockCtx; tab
   const field = p.statusField ?? "status";
   const cols: string[] = p.columns ?? [...new Set(rows.map((r) => String(r[field] ?? "")))];
   const prim = p.primary ?? "name";
+  const [open, setOpen] = useState<Row | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const sec: string[] = p.secondary ?? (table === "books" ? ["author", "pages", "rating"] : table === "projects" ? ["link", "notes"] : []);
+  const move = (r: Row, c: string) => { if (String(r[field]) !== c) void ctx.write("update", table!, { [field]: c }, r.id); };
   return (
-    <div className={u.kanban} style={{ gridTemplateColumns: `repeat(${cols.length || 1}, minmax(140px, 1fr))` }}>
-      {cols.map((c, ci) => (
-        <div key={c}>
-          <div className="label">{c}</div>
-          {rows.filter((r) => String(r[field]) === c).map((r) => (
-            <div key={r.id} className={u.card}>
-              {p.link ? (
-              <a href={String(p.link).replace(/\{(\w+)\}/g, (_: string, k: string) => encodeURIComponent(String(r[k] ?? "")))} target={String(p.link).startsWith("/") ? undefined : "_blank"} rel="noreferrer">{cell(r[prim])}</a>
-            ) : <span>{cell(r[prim])}</span>}
-              <span className={u.moves}>
-                {ci > 0 && <button aria-label="Move left" onClick={() => ctx.write("update", table!, { [field]: cols[ci - 1] }, r.id)}>‹</button>}
-                {ci < cols.length - 1 && <button aria-label="Move right" onClick={() => ctx.write("update", table!, { [field]: cols[ci + 1] }, r.id)}>›</button>}
-              </span>
-            </div>
-          ))}
+    <>
+      <div className={u.kanban} style={{ gridTemplateColumns: `repeat(${cols.length || 1}, minmax(140px, 1fr))` }}>
+        {cols.map((c, ci) => (
+          <div key={c} onDragOver={(e) => { e.preventDefault(); setOver(c); }} onDragLeave={() => setOver(null)}
+            onDrop={(e) => { e.preventDefault(); setOver(null); const r = rows.find((x) => x.id === e.dataTransfer.getData("text/plain")); if (r) move(r, c); }}
+            style={{ minHeight: 60, borderRadius: 10, padding: 4, outline: over === c ? "2px dashed var(--accent)" : undefined }}>
+            <div className="label">{c} <small>({rows.filter((r) => String(r[field]) === c).length})</small></div>
+            {rows.filter((r) => String(r[field]) === c).map((r) => (
+              <div key={r.id} className={u.card} draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", r.id)} onClick={() => setOpen(r)} style={{ cursor: "pointer", display: "grid", gap: 4 }} title="Click to open · drag to move">
+                <b style={{ fontSize: 13 }}>{cell(r[prim])}</b>
+                {sec.filter((k) => r[k] != null && r[k] !== "").map((k) => <small key={k} className="label" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{k}: {String(r[k]).slice(0, 60)}</small>)}
+                <span className={u.moves} onClick={(e) => e.stopPropagation()} style={{ display: "flex", gap: 4 }}>
+                  {ci > 0 && <button className="pill" style={{ height: 22, padding: "0 8px" }} aria-label={`Move to ${cols[ci - 1]}`} title={`Move to ${cols[ci - 1]}`} onClick={() => move(r, cols[ci - 1])}>‹ {cols[ci - 1]}</button>}
+                  {ci < cols.length - 1 && <button className="pill" style={{ height: 22, padding: "0 8px" }} aria-label={`Move to ${cols[ci + 1]}`} title={`Move to ${cols[ci + 1]}`} onClick={() => move(r, cols[ci + 1])}>{cols[ci + 1]} ›</button>}
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      {open && <RecordEditor row={open} table={table!} cols={cols} field={field} ctx={ctx} link={p.link ? String(p.link).replace(/\{(\w+)\}/g, (_: string, k: string) => encodeURIComponent(String(open[k] ?? ""))) : table === "projects" ? `/s/projects/chat?project=${encodeURIComponent(String(open.name ?? ""))}` : null} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+/** Open a board card: every field editable, status, open its page, delete. */
+function RecordEditor({ row, table, cols, field, ctx, link, onClose }: { row: Row; table: string; cols: string[]; field: string; ctx: BlockCtx; link: string | null; onClose: () => void }) {
+  const skip = new Set(["id", "created_at", "updated_at", "deleted_at", "embedding", "versions", "external_id"]);
+  const [d, setD] = useState<Row>({ ...row });
+  const keys = Object.keys(row).filter((k) => !skip.has(k) && (typeof row[k] !== "object" || row[k] === null));
+  const inp: React.CSSProperties = { height: 32, padding: "0 8px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", color: "var(--text)", width: "100%" };
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,.5)", display: "grid", placeItems: "center" }}>
+      <div onClick={(e) => e.stopPropagation()} className="panel" style={{ background: "var(--bg)", padding: 16, display: "grid", gap: 8, width: "min(520px, 94vw)", maxHeight: "88vh", overflowY: "auto" }}>
+        <b style={{ fontSize: 17 }}>{String(row.name ?? row.title ?? "Item")}</b>
+        <label className="label">{field}<select value={String(d[field] ?? "")} onChange={(e) => setD({ ...d, [field]: e.target.value })} style={inp}>{cols.map((c) => <option key={c}>{c}</option>)}</select></label>
+        {keys.filter((k) => k !== field).map((k) => (
+          <label key={k} className="label" style={{ display: "grid", gap: 2 }}>{k.replace(/_/g, " ")}
+            {typeof row[k] === "boolean" ? <input type="checkbox" checked={!!d[k]} onChange={(e) => setD({ ...d, [k]: e.target.checked })} />
+              : String(row[k] ?? "").length > 60 || /notes|description|summary/.test(k) ? <textarea value={String(d[k] ?? "")} onChange={(e) => setD({ ...d, [k]: e.target.value })} rows={3} style={{ ...inp, height: "auto", padding: 8 }} />
+                : <input value={d[k] == null ? "" : String(d[k])} type={typeof row[k] === "number" ? "number" : "text"} onChange={(e) => setD({ ...d, [k]: typeof row[k] === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value })} style={inp} />}
+          </label>
+        ))}
+        <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+          <button className="pill" data-active="true" onClick={async () => { const patch = Object.fromEntries(Object.entries(d).filter(([k, v]) => !skip.has(k) && v !== row[k])); if (Object.keys(patch).length) await ctx.write("update", table, patch, row.id); onClose(); }}>Save</button>
+          {link && <a className="pill" href={link}>Open</a>}
+          <button className="pill" onClick={async () => { if (confirm("Delete this? (it goes to the bin for 30 days)")) { await ctx.write("delete", table, undefined, row.id); onClose(); } }}>Delete</button>
+          <button className="pill" onClick={onClose}>Close</button>
         </div>
-      ))}
+      </div>
     </div>
   );
 }
@@ -489,7 +527,21 @@ export function Markdown({ text }: { text: string }) {
 
 /* ---------- dispatcher ---------- */
 
+/** One block failing (a blocked engine, a site the school network blocks, bad data) never takes the page down:
+ *  it shows a small message with Retry instead. */
+class BlockBoundary extends Component<{ name: string; children: React.ReactNode }, { err: string | null; key: number }> {
+  state = { err: null as string | null, key: 0 };
+  static getDerivedStateFromError(e: Error) { return { err: e?.message ?? "error" }; }
+  componentDidCatch(e: Error) { console.error(`block ${this.props.name} failed:`, e); }
+  render() {
+    if (this.state.err) return <div className={u.nodata}>This part couldn&apos;t load here{/chunk|load|fetch|network/i.test(this.state.err) ? " (the network may be blocking it)" : ""}. <button className="pill" onClick={() => this.setState((s) => ({ err: null, key: s.key + 1 }))}>Retry</button></div>;
+    return <Fragment key={this.state.key}>{this.props.children}</Fragment>;
+  }
+}
 export function BlockView({ block, ctx }: { block: Block; ctx: BlockCtx }) {
+  return <BlockBoundary name={block.type}><BlockViewInner block={block} ctx={ctx} /></BlockBoundary>;
+}
+function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
   const p: P = block.props ?? {};
   const d = ctx.data;
   if (d?.error) return <div className={u.nodata}>{d.error}</div>;
@@ -559,6 +611,7 @@ export function BlockView({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "studyroom": return <StudyRoom />;
     case "continue": return <ContinueBlock />;
     case "sharemanager": return <ShareManager p={p} />;
+    case "practicegames": return <PracticeGames />;
     case "pastpaperminer": return <PastPaperMiner />;
     case "homeworkchecker": return <HomeworkChecker />;
     case "masterymap": return <MasteryMap />;

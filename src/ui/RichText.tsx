@@ -164,6 +164,10 @@ function Fence({ lang, code }: { lang: string; code: string }) {
   if (lang === "html" || lang === "sim" || lang === "demo") return <Sandbox code={code} />;
   if (lang === "quiz") return <Quiz code={code} />;
   if (lang === "steps") return <Steps code={code} />;
+  if (lang === "match") return <Match code={code} />;
+  if (lang === "order") return <Order code={code} />;
+  if (lang === "cloze") return <Cloze code={code} />;
+  if (lang === "label") return <LabelDiagram code={code} />;
   return <CodeBlock lang={lang} code={code} />;
 }
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -345,4 +349,102 @@ export function RichText({ text, className, inline: isInline }: { text: string |
   }, [src, isInline, segs, needsTex && !!katex]); // eslint-disable-line react-hooks/exhaustive-deps
   if (isInline) return <span className={className}>{body}</span>;
   return <div className={`${u.md} ${className ?? ""}`}>{body}</div>;
+}
+
+/* ---------------- practice question types ---------------- */
+const shuffleIdx = (n: number, seed: number) => { const a = Array.from({ length: n }, (_, i) => i); let x = seed || 7; for (let i = n - 1; i > 0; i--) { x = (x * 9301 + 49297) % 233280; const j = Math.floor((x / 233280) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const hash = (t: string) => { let h = 0; for (const c of t) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+/** A matching item can be text/LaTeX, an image ("img: url") or a graph ("plot: y = x^2", several separated by ;). */
+function MatchCell({ v }: { v: string }) {
+  if (/^plot:/i.test(v)) return <div style={{ width: 170 }}><Plot code={v.slice(5).split(";").map((x) => x.trim()).join("\n")} /></div>;
+  if (/^img:/i.test(v)) return <img src={v.slice(4).trim()} alt="" style={{ maxWidth: 170, maxHeight: 120 }} referrerPolicy="no-referrer" />; // eslint-disable-line @next/next/no-img-element
+  return <RichText text={v} inline />;
+}
+/** ```match {"title":"…","pairs":[{"left":"plot: y=x^2","right":"U-shaped, vertex at origin"}]} : click one on each side to pair, then check. */
+function Match({ code }: { code: string }) {
+  let d: { title?: string; pairs: { left: string; right: string }[] };
+  try { d = JSON.parse(code); if (!Array.isArray(d.pairs)) throw 0; } catch { return <CodeBlock lang="match" code={code} />; }
+  return <MatchInner key={code} d={d} code={code} />;
+}
+function MatchInner({ d, code }: { d: { title?: string; pairs: { left: string; right: string }[] }; code: string }) {
+  void code;
+  const order = useMemo(() => shuffleIdx(d.pairs.length, hash(code)), [code, d.pairs.length]);
+  const [sel, setSel] = useState<number | null>(null);
+  const [links, setLinks] = useState<Record<number, number>>({});
+  const [checked, setChecked] = useState(false);
+  const right = Object.entries(links).filter(([l, r]) => Number(l) === r).length;
+  const COLS = ["#3ee0ff", "#f5a524", "#30a46c", "#e5484d", "#9b8cff", "#ff8fd0", "#8fd14f", "#5b8def"];
+  const colorOf = (l: number) => COLS[Object.keys(links).map(Number).indexOf(l) % COLS.length];
+  return (
+    <div className={u.mdQuiz}>
+      <b>{d.title ?? "Match them up"}</b> <small className="label">click one on the left, then its match on the right</small>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+        <div style={{ display: "grid", gap: 6 }}>{d.pairs.map((p, i) => <button key={i} className="pill" onClick={() => { if (!checked) setSel(i); }} style={{ height: "auto", minHeight: 36, padding: 6, justifyContent: "flex-start", borderColor: sel === i ? "var(--accent)" : links[i] != null ? colorOf(i) : undefined, borderWidth: links[i] != null || sel === i ? 2 : 1, background: checked && links[i] != null ? (links[i] === i ? "color-mix(in srgb, var(--good) 20%, transparent)" : "color-mix(in srgb, var(--danger) 20%, transparent)") : undefined }}><MatchCell v={p.left} /></button>)}</div>
+        <div style={{ display: "grid", gap: 6 }}>{order.map((j) => { const by = Object.entries(links).find(([, r]) => r === j)?.[0]; return <button key={j} className="pill" onClick={() => { if (sel == null || checked) return; const nl = Object.fromEntries(Object.entries(links).filter(([, r]) => r !== j)); nl[sel] = j; setLinks(nl); setSel(null); }} style={{ height: "auto", minHeight: 36, padding: 6, justifyContent: "flex-start", borderColor: by != null ? colorOf(Number(by)) : undefined, borderWidth: by != null ? 2 : 1 }}><MatchCell v={d.pairs[j].right} /></button>; })}</div>
+      </div>
+      <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center" }}>
+        {!checked ? <button className="pill" data-active="true" disabled={Object.keys(links).length < d.pairs.length} onClick={() => setChecked(true)}>Check</button> : <b>{right}/{d.pairs.length} right</b>}
+        <button className="pill" onClick={() => { setLinks({}); setChecked(false); setSel(null); }}>Reset</button>
+        {checked && right < d.pairs.length && <button className="pill" onClick={() => setLinks(Object.fromEntries(d.pairs.map((_, i) => [i, i])))}>Show answers</button>}
+      </div>
+    </div>
+  );
+}
+/** ```order {"title":"…","items":["first step","second",…]} (given in the right order; shown shuffled). */
+function Order({ code }: { code: string }) {
+  let d: { title?: string; items: string[] };
+  try { d = JSON.parse(code); if (!Array.isArray(d.items)) throw 0; } catch { return <CodeBlock lang="order" code={code} />; }
+  return <OrderInner key={code} d={d} code={code} />;
+}
+function OrderInner({ d, code }: { d: { title?: string; items: string[] }; code: string }) {
+  void code;
+  const [cur, setCur] = useState<number[]>(() => shuffleIdx(d.items.length, hash(code)));
+  const [checked, setChecked] = useState(false);
+  const mv = (k: number, dir: number) => { const n = [...cur]; const t = k + dir; if (t < 0 || t >= n.length) return; [n[k], n[t]] = [n[t], n[k]]; setCur(n); setChecked(false); };
+  return (
+    <div className={u.mdQuiz}>
+      <b>{d.title ?? "Put these in order"}</b>
+      <div style={{ display: "grid", gap: 4, marginTop: 8 }}>{cur.map((j, k) => <div key={j} style={{ display: "flex", gap: 6, alignItems: "center", padding: "4px 8px", borderRadius: 8, background: checked ? (j === k ? "color-mix(in srgb, var(--good) 20%, transparent)" : "color-mix(in srgb, var(--danger) 18%, transparent)") : "var(--surface)" }}><b style={{ width: 18 }}>{k + 1}</b><span style={{ flex: 1 }}><RichText text={d.items[j]} inline /></span><button className="pill" style={{ height: 24 }} onClick={() => mv(k, -1)}>↑</button><button className="pill" style={{ height: 24 }} onClick={() => mv(k, 1)}>↓</button></div>)}</div>
+      <div style={{ display: "flex", gap: 6, marginTop: 8 }}><button className="pill" data-active="true" onClick={() => setChecked(true)}>Check</button>{checked && <b>{cur.filter((j, k) => j === k).length}/{cur.length} in the right place</b>}{checked && <button className="pill" onClick={() => setCur(d.items.map((_, i) => i))}>Show order</button>}</div>
+    </div>
+  );
+}
+/** ```cloze  text with [[answers]] (alternatives as [[a|b]]); maths allowed. */
+function Cloze({ code }: { code: string }) {
+  const parts = code.split(/(\[\[[^\]]+\]\])/g);
+  const answers = parts.filter((x) => x.startsWith("[[")).map((x) => x.slice(2, -2).split("|").map((a) => a.trim().toLowerCase()));
+  const [vals, setVals] = useState<string[]>(() => answers.map(() => ""));
+  const [checked, setChecked] = useState(false);
+  let k = -1;
+  const ok = (i: number) => answers[i].includes(vals[i].trim().toLowerCase().replace(/\s+/g, " "));
+  return (
+    <div className={u.mdQuiz}>
+      <div style={{ lineHeight: 2.2 }}>{parts.map((x, i) => { if (!x.startsWith("[[")) return <RichText key={i} text={x} inline />; k++; const n = k; return <input key={i} value={vals[n]} onChange={(e) => { const v = [...vals]; v[n] = e.target.value; setVals(v); setChecked(false); }} style={{ width: Math.max(60, answers[n][0].length * 10), margin: "0 4px", padding: "2px 6px", borderRadius: 6, border: `1px solid ${checked ? (ok(n) ? "var(--good)" : "var(--danger)") : "var(--border)"}`, background: "var(--bg)", color: "var(--text)" }} placeholder="…" />; })}</div>
+      <div style={{ display: "flex", gap: 6, marginTop: 6 }}><button className="pill" data-active="true" onClick={() => setChecked(true)}>Check</button>{checked && <b>{answers.filter((_, i) => ok(i)).length}/{answers.length}</b>}{checked && <button className="pill" onClick={() => setVals(answers.map((a) => a[0]))}>Show answers</button>}</div>
+    </div>
+  );
+}
+/** ```label {"image":"url (or a search-found diagram)","labels":[{"x":30,"y":40,"answer":"nucleus"}]}  x,y in % of the picture. */
+function LabelDiagram({ code }: { code: string }) {
+  let d: { image: string; title?: string; labels: { x: number; y: number; answer: string }[] };
+  try { d = JSON.parse(code); if (!d.image || !Array.isArray(d.labels)) throw 0; } catch { return <CodeBlock lang="label" code={code} />; }
+  return <LabelDiagramInner key={code} d={d} code={code} />;
+}
+function LabelDiagramInner({ d, code }: { d: { image: string; title?: string; labels: { x: number; y: number; answer: string }[] }; code: string }) {
+  void code;
+  const [vals, setVals] = useState<string[]>(() => d.labels.map(() => ""));
+  const [checked, setChecked] = useState(false);
+  const ok = (i: number) => vals[i].trim().toLowerCase() === d.labels[i].answer.trim().toLowerCase();
+  return (
+    <div className={u.mdQuiz}>
+      <b>{d.title ?? "Label the diagram"}</b>
+      <div style={{ position: "relative", display: "inline-block", marginTop: 8 }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={d.image} alt="diagram" style={{ maxWidth: "100%", maxHeight: 380, display: "block", borderRadius: 6 }} referrerPolicy="no-referrer" />
+        {d.labels.map((l, i) => <span key={i} style={{ position: "absolute", left: `${l.x}%`, top: `${l.y}%`, transform: "translate(-50%,-50%)", width: 22, height: 22, borderRadius: 99, background: checked ? (ok(i) ? "var(--good)" : "var(--danger)") : "var(--accent)", color: "#111", display: "grid", placeItems: "center", fontSize: 12, fontWeight: 700 }}>{i + 1}</span>)}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 6, marginTop: 8 }}>{d.labels.map((l, i) => <label key={i} style={{ display: "flex", gap: 6, alignItems: "center" }}><b>{i + 1}</b><input value={vals[i]} onChange={(e) => { const v = [...vals]; v[i] = e.target.value; setVals(v); setChecked(false); }} style={{ flex: 1, padding: "4px 6px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />{checked && !ok(i) && <small>{l.answer}</small>}</label>)}</div>
+      <div style={{ display: "flex", gap: 6, marginTop: 6 }}><button className="pill" data-active="true" onClick={() => setChecked(true)}>Check</button>{checked && <b>{d.labels.filter((_, i) => ok(i)).length}/{d.labels.length}</b>}</div>
+    </div>
+  );
 }

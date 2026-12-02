@@ -73,6 +73,7 @@ export function NotesHub() {
           ))}
           {!shown.length && <small className="label">No notes here yet. Start one, or ask Apollo to write notes from a lesson or a tutor session.</small>}
         </div>
+        <button className="pill" title="Pulls new and changed pages from your OneNote class notebooks' Content Library (also runs automatically each weekday morning and after school, while your PC is on)" onClick={async () => { const r = await api({ action: "pull_onenote" }); alert(r.queued ? "Pulling new and changed OneNote pages now: they'll appear here under the OneNote tag in a few minutes." : r.note ?? "Couldn't start."); }}>⟳ Refresh from OneNote</button>
         <button className="pill" onClick={() => setMap(subject === "all" ? "Maths" : subject)}>🧠 Spec mind map{subject !== "all" ? ` (${subject})` : ""}</button>
         <details><summary className="label" style={{ cursor: "pointer" }}>New from a template</summary><div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>{Object.keys(TEMPLATES).map((t) => <button key={t} className="pill" style={{ height: 26, fontSize: 12 }} onClick={() => { const topic = prompt("Topic?") ?? ""; void create(t, { topic }); }}>{t}</button>)}</div></details>
       </aside>

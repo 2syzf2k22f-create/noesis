@@ -9,8 +9,12 @@ export class Engine {
   private w: Worker;
   private chain: Promise<unknown> = Promise.resolve();
   private listeners = new Set<(l: string) => void>();
+  /** True when the engine can't run here (e.g. a school network blocks it): analysis then returns nothing at once. */
+  failed = false;
   constructor() {
-    this.w = new Worker("/engine/stockfish-18-lite-single.js");
+    try { this.w = new Worker("/engine/stockfish-18-lite-single.js"); }
+    catch { this.failed = true; this.w = { postMessage() {}, terminate() {} } as unknown as Worker; return; }
+    this.w.onerror = () => { this.failed = true; this.listeners.forEach((f) => f("bestmove (none)")); };
     this.w.onmessage = (e) => this.listeners.forEach((f) => f(String(e.data)));
     this.w.postMessage("uci");
     this.w.postMessage("setoption name Hash value 32");
@@ -22,6 +26,7 @@ export class Engine {
     return p;
   }
   private until(pred: (l: string) => boolean, onLine?: (l: string) => void) {
+    if (this.failed) return Promise.resolve("bestmove (none)");
     return new Promise<string>((resolve) => {
       const f = (l: string) => { onLine?.(l); if (pred(l)) { this.listeners.delete(f); resolve(l); } };
       this.listeners.add(f);

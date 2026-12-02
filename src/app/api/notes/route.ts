@@ -43,6 +43,14 @@ export async function POST(req: Request) {
     }
     case "versions": { const n = await s.get("notes", b.id); return Response.json({ versions: (n?.versions ?? []).map((v: Row, i: number) => ({ i, at: v.at, preview: String(v.body ?? "").slice(0, 140), words: String(v.body ?? "").split(/\s+/).length })).reverse() }); }
     case "restore_version": { const n = await s.get("notes", b.id); const v = n?.versions?.[b.i]; if (!v) return Response.json({ error: "no such version" }, { status: 400 }); await s.update("notes", b.id, { body: v.body, versions: [...n!.versions, { at: nowIso(), title: n!.title, body: n!.body }].slice(-25), updated_at: nowIso() }); return Response.json({ ok: true }); }
+    case "pull_onenote": { // manual refresh: same task as the scheduled pull, now
+      const sched = (await s.list("pc_schedules", { limit: 50 })).find((x) => String(x.title).startsWith("Pull OneNote"));
+      const running = (await s.list("jobs", { order: { col: "created_at", asc: false }, limit: 50 })).some((j) => j.input?.onenote_pull && ["queued", "running"].includes(j.status));
+      if (running) return Response.json({ queued: false, note: "Already pulling." });
+      const conv = await s.insert("conversations", { title: "OneNote pull", space: "study:onenote", pinned: false, deleted_at: null, updated_at: nowIso() });
+      await s.insert("jobs", { kind: "apollo_bg", status: "queued", ui_actions: [], output: null, conversation_id: conv.id, input: { conversation_id: conv.id, model_pref: "sonnet", mode: "chat", onenote_pull: true, text: sched?.prompt ?? "[OneNote pull] Bring my OneNote class notebooks' Content Library into my notes (changed and new pages only) using onenote_known_pages and save_onenote_page." } });
+      return Response.json({ queued: true });
+    }
     case "delete": await s.update("notes", b.id, { deleted_at: nowIso() }); return Response.json({ ok: true });
     case "restore": await s.update("notes", b.id, { deleted_at: null }); return Response.json({ ok: true });
     case "link": { // a resource link for the note's topic (YouTube, websites)

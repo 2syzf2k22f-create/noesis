@@ -511,3 +511,10 @@
   width: 100%;
 }
 .paneMenu button:hover, .paneMenu button[aria-current="true"] { background: var(--surface); }
+
+/* the top-right chips never sit on top of each other or the page: solid background, and the lesson chip
+   shortens on laptop widths */
+.extras .chip { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+@media (max-width: 1500px) {
+  .extras a.chip { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 30px; }
+}
