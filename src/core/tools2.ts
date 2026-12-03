@@ -84,15 +84,19 @@ export const TOOLS2: Def[] = [
     input: { notebook: z.string().max(200).optional() },
     async run(ctx, a) {
       const rows = (await ctx.store.list("notes", { limit: 3000 })).filter((n) => String(n.external_id ?? "").startsWith("onenote-screen:") && !n.deleted_at && (!a.notebook || String(n.external_id).includes(`:${a.notebook}/`)));
-      return { pages: rows.map((n) => ({ key: String(n.external_id).slice(15), title: n.title, pulled: n.updated_at ?? n.created_at, words: String(n.body ?? "").split(/\s+/).length })) };
+      const st = await ctx.store.get("settings", "main").catch(() => null);
+      const fps: Record<string, string> = st?.data?.onenote_fp ?? {};
+      // fp = the cheap fingerprint saved last time: if a page's fingerprint now is the same, skip it (no screenshot)
+      return { pages: rows.map((n) => ({ key: String(n.external_id).slice(15), title: n.title, pulled: n.updated_at ?? n.created_at, fp: fps[String(n.external_id).slice(15)] ?? null })) };
     },
   },
   {
     name: "save_onenote_page",
     description: "Save one OneNote page (e.g. from his class notebook's Content Library) into his notes: notebook, section, page title, the full text you read (keep headings, lists and maths; LaTeX for maths). Put everything VISUAL in `visual`: each picture, diagram, graph, handwriting and drawing on the page, transcribed (text in images, handwritten working, maths in LaTeX) and described fully (axes, labels, curves, arrows, what it shows) so the page is understood without seeing it. Only updates when something changed; returns new | changed | unchanged.",
-    input: { notebook: z.string().max(200), section: z.string().max(200), page: z.string().max(300), text: z.string().min(1).max(200000), visual: z.string().max(60000).optional(), subject: z.string().max(60).optional() },
+    input: { notebook: z.string().max(200), section: z.string().max(200), page: z.string().max(300), text: z.string().min(1).max(200000), visual: z.string().max(60000).optional(), fp: z.string().max(300).optional(), subject: z.string().max(60).optional() },
     async run(ctx, a) {
       const key = `onenote-screen:${a.notebook}/${a.section}/${a.page}`.slice(0, 500);
+      if (a.fp) { const st = await ctx.store.get("settings", "main").catch(() => null); await ctx.store.update("settings", "main", { data: { ...(st?.data ?? {}), onenote_fp: { ...(st?.data?.onenote_fp ?? {}), [key.slice(15)]: a.fp } } }).catch(() => null); }
       const norm = (t: string) => t.replace(/\s+/g, " ").trim();
       const cur = (await ctx.store.list("notes", { eq: { external_id: key }, limit: 1 }))[0];
       const body = a.visual?.trim() ? `${a.text}\n\n## Pictures, diagrams and handwriting on this page\n${a.visual.trim()}` : a.text;
