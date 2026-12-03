@@ -69,16 +69,7 @@ Then call propose_note_allocation ONCE with all parts. Don't file anything else:
     case "allocation_dismiss": { const n = await s.get("notes", b.id); await s.update("notes", b.id, { allocation: { ...(n?.allocation ?? {}), status: "dismissed" } }); return Response.json({ ok: true }); }
     case "links": return Response.json((await s.list("note_links", { eq: { note_id: b.id }, limit: 200 })));
     case "unlink": await s.remove("note_links", b.link_id); return Response.json({ ok: true });
-    case "pull_onenote": { // manual refresh: same task as the scheduled pull, now
-      const sched = (await s.list("pc_schedules", { limit: 50 })).find((x) => String(x.title).startsWith("Pull OneNote"));
-      const running = (await s.list("jobs", { order: { col: "created_at", asc: false }, limit: 50 })).some((j) => j.input?.onenote_pull && ["queued", "running"].includes(j.status));
-      if (running) return Response.json({ queued: false, note: "Already pulling." });
-      const conv = await s.insert("conversations", { title: "OneNote pull", space: "study:onenote", pinned: false, deleted_at: null, updated_at: nowIso() });
-      await s.insert("jobs", { kind: "apollo_bg", status: "queued", ui_actions: [], output: null, conversation_id: conv.id, input: { conversation_id: conv.id, model_pref: "sonnet", mode: "chat", onenote_pull: true,
-        // every scan (scheduled, refresh or full) only reads NEW or CHANGED pages; "full" just makes sure every section is walked
-        text: `${b.full ? "[OneNote FULL SCAN] Walk EVERY section and page of the Content Library in all 4 subject notebooks (don't stop early, don't skip sections), but still only screenshot and save pages that are NEW or CHANGED by the fingerprint rule below.\n" : ""}${sched?.prompt ?? "[OneNote pull] New and changed Content Library pages only, using onenote_known_pages fingerprints and save_onenote_page."}` } });
-      return Response.json({ queued: true });
-    }
+    case "pull_onenote": { const { queueOneNotePull } = await import("@/core/onenote"); return Response.json(await queueOneNotePull(s, b.reread ? "reread" : b.full ? "full" : "scan")); }
     case "delete": await s.update("notes", b.id, { deleted_at: nowIso() }); return Response.json({ ok: true });
     case "restore": await s.update("notes", b.id, { deleted_at: null }); return Response.json({ ok: true });
     case "link": { // a resource link for the note's topic (YouTube, websites)

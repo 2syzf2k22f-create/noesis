@@ -42,7 +42,9 @@ export function NotesHub() {
   const reload = useCallback(() => setTick((t) => t + 1), []);
   useEffect(() => { const t = setTimeout(() => fetch(`/api/notes${q ? `?q=${encodeURIComponent(q)}` : ""}`).then((r) => r.json()).then((j) => setList(Array.isArray(j) ? j : [])).catch(() => {}), q ? 250 : 0); return () => clearTimeout(t); }, [q, tick]);
   useEffect(() => { const id = new URLSearchParams(location.search).get("note"); if (id) queueMicrotask(() => setOpenId(id)); }, []);
-  const shown = list.filter((n) => (subject === "all" || (n.subject ?? "Other") === subject) && (kind === "all" || n.kind === kind || (kind === "pinned" && n.pinned) || (kind === "review" && n.review)));
+  // teachers' OneNote pages are for Apollo (filed under the spec), not his notes list: kept out of here
+  const teacher = list.filter((n) => n.source === "onenote");
+  const shown = list.filter((n) => n.source !== "onenote").filter((n) => (subject === "all" || (n.subject ?? "Other") === subject) && (kind === "all" || n.kind === kind || (kind === "pinned" && n.pinned) || (kind === "review" && n.review)));
   // subject -> topic tree
   const tree = useMemo(() => {
     const m = new Map<string, A[]>();
@@ -81,8 +83,14 @@ export function NotesHub() {
           ))}
           {!shown.length && <small className="label">No notes here yet. Start one, or ask Apollo to write notes from a lesson or a tutor session.</small>}
         </div>
-        <button className="pill" title="Pulls new and changed pages from your OneNote class notebooks' Content Library (also runs automatically each weekday morning and after school, while your PC is on)" onClick={async () => { const r = await api({ action: "pull_onenote" }); alert(r.queued ? "Pulling new and changed OneNote pages now: they'll appear here under the OneNote tag in a few minutes." : r.note ?? "Couldn't start."); }}>⟳ Refresh from OneNote</button>
-        <button className="pill" title="Checks EVERY section of the Content Library and reads any page that is new or changed (pictures, diagrams and handwriting too). Runs on your PC with OneNote open." onClick={async () => { if (!confirm("Check every Content Library section for new or changed pages? It runs on your PC.")) return; const r = await api({ action: "pull_onenote", full: true }); alert(r.queued ? "Full scan started on your PC. Pages appear under the OneNote tag as they're done." : r.note ?? "Couldn't start."); }}>🔍 Full OneNote scan</button>
+        <details className="label" style={{ padding: 8, borderRadius: 10, background: "var(--surface)" }}>
+          <summary style={{ cursor: "pointer" }}>📘 Teacher OneNote (for Apollo) · {teacher.length} page{teacher.length === 1 ? "" : "s"}</summary>
+          <small style={{ display: "block", margin: "6px 0" }}>Your teachers&apos; Content Library pages are read on your PC (new and changed pages only, weekdays 07:40 and 16:10, plus a full re-read monthly) and filed under the spec for Apollo to use. They&apos;re kept out of your notes.</small>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            {([["scan", "⟳ Check now", "New and changed pages"], ["full", "🔍 Check every section", "Walks every section; still only reads new or changed pages"], ["reread", "♻ Full re-read", "Reads EVERY page again (slower, more tokens): catches edits the change check can't see"]] as const).map(([k, l, t]) =>
+              <button key={k} className="pill" style={{ height: 26, fontSize: 11 }} title={t} onClick={async () => { if (k === "reread" && !confirm("Re-read every OneNote page? It runs on your PC and takes a while.")) return; const r = await api({ action: "pull_onenote", full: k === "full", reread: k === "reread" }); alert(r.queued ? "Started on your PC." : r.note ?? "Couldn't start."); }}>{l}</button>)}
+          </div>
+        </details>
         <button className="pill" onClick={() => setMap(subject === "all" ? "Maths" : subject)}>🧠 Spec mind map{subject !== "all" ? ` (${subject})` : ""}</button>
         <details><summary className="label" style={{ cursor: "pointer" }}>New from a template</summary><div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>{Object.keys(TEMPLATES).map((t) => <button key={t} className="pill" style={{ height: 26, fontSize: 12 }} onClick={() => { const topic = prompt("Topic?") ?? ""; void create(t, { topic }); }}>{t}</button>)}</div></details>
       </aside>

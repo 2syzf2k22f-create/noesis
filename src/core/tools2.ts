@@ -71,7 +71,7 @@ export const TOOLS2: Def[] = [
   {
     name: "propose_note_allocation",
     description: "Propose where the parts of one of Reg's notes belong: items [{excerpt (clean, self-contained), codes [{subject, code}] (one or more spec statements), reason}]. Shown to him to confirm; nothing is filed until he does.",
-    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional(), confidence: z.enum(["high", "medium", "low"]).optional() })).min(1).max(30) },
+    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional(), confidence: z.enum(["high", "medium", "low"]).optional() })).max(30), general: z.array(z.object({ excerpt: z.string().max(6000), about: z.string().max(200) })).max(20).optional().describe("Parts not about any one statement (general info, course admin, exam technique, unrelated): kept in a separate General bucket for the subject") },
     async run(ctx, a) {
       const cur = await ctx.store.get("notes", a.note_id);
       if (cur?.source === "onenote") {
@@ -80,6 +80,7 @@ export const TOOLS2: Def[] = [
         type It = { excerpt: string; codes: { subject: string; code: string }[]; confidence?: string };
         const sure = (a.items as It[]).filter((i) => i.confidence !== "low"), unsure = (a.items as It[]).filter((i) => i.confidence === "low");
         for (const it of sure) for (const c of it.codes) await ctx.store.insert("note_links", { note_id: a.note_id, subject: c.subject, spec_code: c.code, excerpt: it.excerpt.slice(0, 6000), source: "teacher" });
+        for (const g of (a.general ?? []) as { excerpt: string; about: string }[]) await ctx.store.insert("note_links", { note_id: a.note_id, subject: cur.subject ?? "General", spec_code: "GENERAL", excerpt: `${g.about}: ${g.excerpt}`.slice(0, 6000), source: "teacher" });
         await ctx.store.update("notes", a.note_id, { allocation: unsure.length ? { status: "proposed", items: unsure, at: nowIso(), auto_filed: sure.length } : { status: "filed", filed_at: nowIso(), auto_filed: sure.length }, analysed_at: nowIso() });
         return { filed: sure.length, to_confirm: unsure.length };
       }
@@ -248,5 +249,5 @@ async function fileTeacherPage(store: Store, noteId: string, what: "new" | "chan
   const n = await store.get("notes", noteId); if (!n) return;
   const conv = await store.insert("conversations", { title: `Filing OneNote: ${n.title}`, space: "study:filing", pinned: false, deleted_at: null, updated_at: nowIso() });
   await store.insert("jobs", { kind: "apollo_bg", status: "queued", ui_actions: [], output: null, conversation_id: conv.id, input: { conversation_id: conv.id, model_pref: "sonnet", mode: "chat", analyse_note: noteId,
-    text: `[Background task] File his TEACHER'S OneNote page ${noteId} ("${n.title}", ${n.subject ?? "subject unknown"}, section ${n.topic ?? "?"}) under the spec. Page (text, then the written-out pictures/handwriting):\n<page>\n${String(n.body ?? "").slice(0, 14000)}\n</page>\nLoad the subject's spec with get_spec (code filter to the likely topic to keep it small). Split the page by idea; each part a clean self-contained excerpt (LaTeX for maths, diagrams in words). Match on MEANING to the most specific statements (several allowed). Give confidence high/medium/low (low = unsure; those go to him to confirm). Call propose_note_allocation ONCE. Reply with one line only.` } });
+    text: `[Background task] File his TEACHER'S OneNote page ${noteId} ("${n.title}", ${n.subject ?? "subject unknown"}, section ${n.topic ?? "?"}) under the spec. Page (text, then the written-out pictures/handwriting):\n<page>\n${String(n.body ?? "").slice(0, 14000)}\n</page>\nLoad the subject's spec with get_spec (code filter to the likely topic to keep it small). Split the page by idea; each part a clean self-contained excerpt (LaTeX for maths, diagrams in words). Match on MEANING to the most specific statements (several allowed). Give confidence high/medium/low (low = unsure; those go to him to confirm). Parts (or a whole page) that aren't about any specific statement (general info, course/exam admin, exam technique, off-topic) go in "general" with a short "about" label, never forced onto a statement. Call propose_note_allocation ONCE. Reply with one line only.` } });
 }

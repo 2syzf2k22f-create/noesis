@@ -431,6 +431,7 @@ async function minuteTick() {
   const R = await import("../src/core/revision");
   await R.weeklyReview(store!).catch(() => 0);
   await R.examEve(store!).catch(() => 0);
+  await import("../src/core/onenote").then((m) => m.monthlyOneNoteReread(store!)).catch(() => false);
   await import("../src/core/spec").then((m) => m.monthlyRatingReview(store!)).catch(() => 0);
   if (!apolloBgBusy) await (await import("../src/core/lessons")).queueScopeMapping(store!, 15).catch(() => 0);
   await runSchedules(store!).catch((e) => log("schedules failed:", (e as Error).message));
