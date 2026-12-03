@@ -120,6 +120,23 @@ export const TOOLS2: Def[] = [
     },
   },
   {
+    name: "onenote_start_scan",
+    description: "Start a OneNote Content Library scan of his 4 subject notebooks, split into one run per section (how: scan = new/changed pages, full = every section checked, reread = every page re-read). Use for the scheduled pulls or when he asks.",
+    input: { how: z.enum(["scan", "full", "reread"]).optional() },
+    async run(ctx, a) { const { queueOneNotePull } = await import("./onenote"); return queueOneNotePull(ctx.store, a.how ?? "scan"); },
+  },
+  {
+    name: "onenote_next_section",
+    description: "OneNote scans run ONE Content Library section per run. When you've finished the section you were given (or, on the first run, after listing the sections), call this with the sections still to do, in order (most urgent first, e.g. a section with a test coming up). It starts the next run automatically in a fresh context. Pass an empty list when everything's done.",
+    input: { how: z.enum(["scan", "full", "reread"]), remaining: z.array(z.object({ notebook: z.string().max(200), section: z.string().max(200) })).max(200), done_note: z.string().max(300).optional() },
+    async run(ctx, a) {
+      const { queueOneNoteSection } = await import("./onenote");
+      if (!a.remaining.length) return { finished: true };
+      await queueOneNoteSection(ctx.store, a.how, a.remaining);
+      return { queued_next: `${a.remaining[0].notebook} › ${a.remaining[0].section}`, left: a.remaining.length };
+    },
+  },
+  {
     name: "lesson_set_chunks",
     description: "Set the chunks of a lesson (when the spec had none, or to re-order/split): ordered small ideas, each {title, text (what he must know/do), code?}.",
     input: { lesson_id: z.string(), chunks: z.array(z.object({ title: z.string().max(200), text: z.string().max(1500), code: z.string().max(30).optional() })).min(1).max(40) },
