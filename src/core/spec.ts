@@ -34,7 +34,7 @@ export async function specWithEvidence(store: Store, subject?: string) {
   sess.forEach((r) => add(r, (e) => { e.minutes += Number(r.minutes ?? 0); }));
   notes.forEach((r) => add(r, (e) => e.notes++));
   res.forEach((r) => add(r, (e) => e.resources++));
-  nlinks.forEach((r) => { if (String(r.spec_code).length) { const e = ev.get(key(r.subject, String(r.spec_code))); if (e) e.notes++; } });
+  nlinks.forEach((r) => add(r, (e) => e.notes++)); // a topic-level tag counts for every statement under it
   return all.map((p) => ({ ...p, evidence: ev.get(key(p.subject, p.code))! }) as SpecRow);
 }
 export type SpecRow = Row & { evidence: Evidence };

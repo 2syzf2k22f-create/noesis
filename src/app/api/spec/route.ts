@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   const subject = req.nextUrl.searchParams.get("subject") ?? undefined;
   if (req.nextUrl.searchParams.get("view") === "notes" && subject) {
     const code = req.nextUrl.searchParams.get("code") ?? "";
-    const links = (await s.list("note_links", { eq: { subject, spec_code: code }, limit: 50 }).catch(() => [])).sort((a, b) => (b.source === "teacher" ? 1 : 0) - (a.source === "teacher" ? 1 : 0));
+    const links = (await s.list("note_links", { eq: { subject }, limit: 3000 }).catch(() => [])).filter((l) => l.spec_code !== "GENERAL" && code.startsWith(String(l.spec_code))).slice(0, 40).sort((a, b) => (b.source === "teacher" ? 1 : 0) - (a.source === "teacher" ? 1 : 0));
     const titles = new Map<string, string>();
     for (const id of new Set(links.map((l) => l.note_id))) { const n = await s.get("notes", id).catch(() => null); if (n) titles.set(id, n.title); }
     return Response.json({ links: links.map((l) => ({ ...l, title: titles.get(l.note_id) ?? null })) });

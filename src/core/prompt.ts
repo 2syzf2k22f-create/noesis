@@ -142,7 +142,7 @@ async function schoolGrounding(store: Store, text: string, pageContext?: string,
   if (!(mode === "tutor" || mode === "questions" || mode === "flashcards" || SCHOOL.test(`${text} ${pageContext ?? ""}`))) return null;
   const { searchNotes } = await import("./notes");
   const codes = [...new Set((`${pageContext ?? ""} ${text}`.match(/\b\d+\.\d+(\.\d+)?[a-z]?\b/g) ?? []))].slice(0, 6);
-  const linked = codes.length ? (await store.list("note_links", { limit: 2000 }).catch(() => [] as Row[])).filter((l) => codes.some((c) => String(l.spec_code).startsWith(c))).slice(0, 4) : [];
+  const linked = codes.length ? (await store.list("note_links", { limit: 2000 }).catch(() => [] as Row[])).filter((l) => codes.some((c) => String(l.spec_code).startsWith(c) || c.startsWith(String(l.spec_code)))).slice(0, 4) : [];
   const q = `${text} ${(pageContext ?? "").match(/CURRENT CHUNK[^\n]*\n[^\n]*/)?.[0] ?? ""}`.slice(0, 600);
   const hits = (await searchNotes(store, q, undefined, 4)) as { source?: string; text: string }[];
   if (!hits.length && !linked.length) return null;
