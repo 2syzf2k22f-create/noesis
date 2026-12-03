@@ -6,6 +6,7 @@
 // the note. Notes can join your spaced-repetition reviews, be read aloud, and be exported or printed.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApollo } from "@/shell/apollo";
+import { TeacherPages } from "./TeacherPages";
 import { RichText } from "./RichText";
 import { RoomChat } from "./RoomChat";
 import { NoteCanvas, canvasText, emptyCanvas, type Canvas } from "./NoteCanvas";
@@ -44,6 +45,7 @@ export function NotesHub() {
   useEffect(() => { const id = new URLSearchParams(location.search).get("note"); if (id) queueMicrotask(() => setOpenId(id)); }, []);
   // teachers' OneNote pages are for Apollo (filed under the spec), not his notes list: kept out of here
   const teacher = list.filter((n) => n.source === "onenote");
+  const [tp, setTp] = useState(false);
   const shown = list.filter((n) => n.source !== "onenote").filter((n) => (subject === "all" || (n.subject ?? "Other") === subject) && (kind === "all" || n.kind === kind || (kind === "pinned" && n.pinned) || (kind === "review" && n.review)));
   // subject -> topic tree
   const tree = useMemo(() => {
@@ -60,18 +62,20 @@ export function NotesHub() {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 280px) minmax(0, 1fr)", gap: 14 }} className={u.studyGrid}>
       <aside style={{ display: "grid", gap: 8, alignContent: "start" }}>
-        <div className={u.row} style={{ gap: 6 }}>
-          <button className="pill" data-active="true" style={{ flex: 1, height: 38 }} onClick={() => void create("Blank")}>＋ New note</button>
-          <button className="pill" style={{ height: 38 }} onClick={() => void create("Lesson")} title="A lesson note dated today">＋ Lesson</button>
-          <label className="pill" style={{ height: 38, cursor: "pointer" }} title="Import a OneNote page: in OneNote use File > Export (PDF, Word or Single File Web Page .mht), or screenshots. Several files make one page.">📥 Import<input type="file" multiple hidden accept=".pdf,.docx,.mht,.mhtml,.html,.htm,.txt,.md,image/*" onChange={async (e) => {
+        <div className={u.row} style={{ gap: 6, flexWrap: "nowrap" }}>
+          <button className="pill" data-active="true" style={{ flex: 1, height: 36 }} onClick={() => void create("Blank")}>＋ New note</button>
+          <button className="pill" style={{ height: 36 }} onClick={() => void create("Lesson")} title="A lesson note dated today">＋ Lesson</button>
+          <label className="pill" style={{ height: 36, cursor: "pointer", padding: "0 10px" }} aria-label="Import" title="Import a page (OneNote export: PDF, Word or .mht, or screenshots): in OneNote use File > Export (PDF, Word or Single File Web Page .mht), or screenshots. Several files make one page.">📥<input type="file" multiple hidden accept=".pdf,.docx,.mht,.mhtml,.html,.htm,.txt,.md,image/*" onChange={async (e) => {
             const fs = [...(e.target.files ?? [])]; e.target.value = ""; if (!fs.length) return;
             try { const { importFiles } = await import("./importPage"); const r = await importFiles(fs); await create("Blank", { title: r.title, topic: "", canvas: r.canvas, body: r.body }); }
             catch (err) { alert(`Couldn't import that file: ${(err as Error).message}`); }
           }} /></label>
         </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes…" style={field} />
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{["all", ...SUBJ].map((s) => <button key={s} className="pill" style={{ height: 24, fontSize: 11 }} data-active={subject === s} onClick={() => setSubject(s)}>{s === "all" ? "All" : s}</button>)}</div>
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{[["all", "All"], ["lesson", "Lesson"], ["topic", "Topic"], ["pinned", "📌 Pinned"], ["review", "🔁 In reviews"]].map(([k, l]) => <button key={k} className="pill" style={{ height: 24, fontSize: 11 }} data-active={kind === k} onClick={() => setKind(k)}>{l}</button>)}</div>
+        <div style={{ display: "flex", gap: 6 }}>
+          <select value={subject} onChange={(e) => setSubject(e.target.value)} style={{ ...field, flex: 1, height: 32 }} aria-label="Subject">{["all", ...SUBJ].map((s) => <option key={s} value={s}>{s === "all" ? "All subjects" : s}</option>)}</select>
+          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ ...field, flex: 1, height: 32 }} aria-label="Show">{[["all", "All notes"], ["lesson", "Lessons"], ["topic", "Topics"], ["pinned", "📌 Pinned"], ["review", "🔁 In reviews"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </div>
         <small className="label">{shown.length} note{shown.length === 1 ? "" : "s"}</small>
         <div style={{ display: "grid", gap: 8, maxHeight: "68vh", overflowY: "auto" }}>
           {shown.filter((n) => n.pinned).length > 0 && <div><span className="label">Pinned</span>{shown.filter((n) => n.pinned).map((n) => <NoteRow key={n.id} n={n} active={openId === n.id} onClick={() => setOpenId(n.id)} />)}</div>}
@@ -87,9 +91,11 @@ export function NotesHub() {
           <summary style={{ cursor: "pointer" }}>📘 Teacher OneNote (for Apollo) · {teacher.length} page{teacher.length === 1 ? "" : "s"}</summary>
           <small style={{ display: "block", margin: "6px 0" }}>Your teachers&apos; Content Library pages are read on your PC (new and changed pages only, weekdays 07:40 and 16:10, plus a full re-read monthly) and filed under the spec for Apollo to use. They&apos;re kept out of your notes.</small>
           <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            <button className="pill" style={{ height: 26, fontSize: 11 }} data-active="true" onClick={() => setTp(true)}>👁 View pages</button>
             {([["scan", "⟳ Check now", "New and changed pages"], ["full", "🔍 Check every section", "Walks every section; still only reads new or changed pages"], ["reread", "♻ Full re-read", "Reads EVERY page again (slower, more tokens): catches edits the change check can't see"]] as const).map(([k, l, t]) =>
               <button key={k} className="pill" style={{ height: 26, fontSize: 11 }} title={t} onClick={async () => { if (k === "reread" && !confirm("Re-read every OneNote page? It runs on your PC and takes a while.")) return; const r = await api({ action: "pull_onenote", full: k === "full", reread: k === "reread" }); alert(r.queued ? "Started on your PC." : r.note ?? "Couldn't start."); }}>{l}</button>)}
           </div>
+          {tp && <TeacherPages onClose={() => setTp(false)} />}
         </details>
         <button className="pill" onClick={() => setMap(subject === "all" ? "Maths" : subject)}>🧠 Spec mind map{subject !== "all" ? ` (${subject})` : ""}</button>
         <details><summary className="label" style={{ cursor: "pointer" }}>New from a template</summary><div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>{Object.keys(TEMPLATES).map((t) => <button key={t} className="pill" style={{ height: 26, fontSize: 12 }} onClick={() => { const topic = prompt("Topic?") ?? ""; void create(t, { topic }); }}>{t}</button>)}</div></details>
@@ -183,7 +189,7 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
   const ask = (t: string) => { setChatOpen(true); setTimeout(() => document.getElementById(`note-chat-${n.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 100); return submit(t, { mode: "tutor", space: `notes:${n.id}`, conversationId: chat, context: ctx }); };
   const words = String(n.body).split(/\s+/).filter(Boolean).length;
   return (
-    <div style={{ display: "grid", gap: 8 }}>
+    <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
       <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
         <input value={n.title} onChange={(e) => save({ title: e.target.value })} style={{ ...field, flex: "1 1 260px", height: 38, fontSize: 18, fontWeight: 600 }} />
         <button className="pill" data-active={n.pinned} onClick={() => save({ pinned: !n.pinned })}>📌</button>
@@ -196,7 +202,7 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
         <input value={n.topic ?? ""} onChange={(e) => save({ topic: e.target.value })} placeholder="Topic" style={{ ...field, width: 170 }} />
         <input value={n.spec_code ?? ""} onChange={(e) => save({ spec_code: e.target.value || null })} placeholder="Spec code" style={{ ...field, width: 100 }} />
         {n.kind === "lesson" && <input type="date" value={n.lesson_date ?? ""} onChange={(e) => save({ lesson_date: e.target.value || null })} style={field} />}
-        <input value={(n.tags ?? []).join(", ")} onChange={(e) => save({ tags: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="tags, comma separated" style={{ ...field, width: 180 }} />
+        <input value={(n.tags ?? []).join(", ")} onChange={(e) => save({ tags: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="tags, comma separated" style={{ ...field, minWidth: 0, width: 180 }} />
       </div>
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
         {[["page", "✒ Page"], ["edit", "Text"], ["split", "Split"], ["read", "Read"]].map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k as "edit")}>{l}</button>)}

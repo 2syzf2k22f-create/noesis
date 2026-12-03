@@ -67,6 +67,12 @@ Then call propose_note_allocation ONCE with all parts. Don't file anything else:
       return Response.json({ ok: true });
     }
     case "allocation_dismiss": { const n = await s.get("notes", b.id); await s.update("notes", b.id, { allocation: { ...(n?.allocation ?? {}), status: "dismissed" } }); return Response.json({ ok: true }); }
+    case "teacher_index": { // his teachers' OneNote pages, with the useful bits Apollo kept from each and their rough tags
+      const pages = (await s.list("notes", { eq: { source: "onenote" }, limit: 2000 })).filter((n) => !n.deleted_at);
+      const links = await s.list("note_links", { eq: { source: "teacher" }, limit: 5000 }).catch(() => []);
+      return Response.json(pages.map((n) => ({ id: n.id, title: n.title, subject: n.subject, section: n.topic, updated_at: n.updated_at, status: n.allocation?.status ?? null,
+        nuggets: links.filter((l) => l.note_id === n.id).map((l) => ({ id: l.id, code: l.spec_code, excerpt: l.excerpt })) })));
+    }
     case "links": return Response.json((await s.list("note_links", { eq: { note_id: b.id }, limit: 200 })));
     case "unlink": await s.remove("note_links", b.link_id); return Response.json({ ok: true });
     case "pull_onenote": { const { queueOneNotePull } = await import("@/core/onenote"); return Response.json(await queueOneNotePull(s, b.reread ? "reread" : b.full ? "full" : "scan")); }

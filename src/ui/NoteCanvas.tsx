@@ -37,6 +37,10 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const [tool, setTool] = useState<Tool>("select");
   const [eraser, setEraser] = useState<{ mode: "stroke" | "point"; r: number }>({ mode: "stroke", r: 12 });
   const [zoom, setZoom] = useState(1);
+  // dark mode: the page is shown inverted (black ink → white, white paper → dark) with hues kept; pictures are flipped back
+  const [dark, setDark] = useState(false);
+  useEffect(() => { queueMicrotask(() => { try { setDark(localStorage.getItem("noesis.noteDark") === "1"); } catch {} }); }, []);
+  const toggleDark = () => { setDark(!dark); try { localStorage.setItem("noesis.noteDark", dark ? "0" : "1"); } catch {} };
   const clip = useRef<El | null>(null);
   const future = useRef<Canvas[]>([]);
   const shapeStart = useRef<[number, number] | null>(null);
@@ -187,6 +191,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
       <button className="pill" style={{ height: 30 }} onClick={() => setBoard(true)} title="A big whiteboard you can fill and wipe (your page is kept)">🧑‍🏫 Whiteboard</button>
       <select value={paper} onChange={(e) => onChange({ ...c, paper: e.target.value as Canvas["paper"] })} style={S}><option value="lined">Lined</option><option value="grid">Grid</option><option value="dots">Dotted</option><option value="plain">Plain</option></select>
       <select value={c.pageColor ?? "#fffef9"} onChange={(e) => onChange({ ...c, pageColor: e.target.value })} style={S} title="Page colour">{[["#fffef9", "White"], ["#fdf6e3", "Cream"], ["#eef6ff", "Blue"], ["#effaf0", "Green"], ["#fff0f3", "Pink"], ["#f3f3f3", "Grey"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      <button className="pill" style={{ height: 30 }} data-active={dark} onClick={toggleDark} title="Dark mode for the page (ink and paper flip so everything stays visible)">{dark ? "☀ Light page" : "🌙 Dark page"}</button>
       <button className="pill" style={{ height: 30 }} onClick={undo} title="Undo (Ctrl+Z)">↶</button>
       <button className="pill" style={{ height: 30 }} onClick={redo} title="Redo (Ctrl+Y)">↷</button>
       <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.max(0.5, +(zoom - 0.25).toFixed(2)))} title="Zoom out">−</button>
@@ -217,7 +222,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
         <div ref={(el) => { innerRef.current = el; if (pageRef) (pageRef as React.MutableRefObject<HTMLDivElement | null>).current = el; }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
           onMouseDown={(e) => { if (tool === "text" || tool === "sticky") e.preventDefault(); }}
           onDoubleClick={(e) => { if (e.target === e.currentTarget && (tool === "select" || tool === "text")) { const [x, y] = pt(e as unknown as React.PointerEvent); newBox(x, y); } }}
-          style={{ width: W, height: c.height, transform: `scale(${scale})`, transformOrigin: "0 0", position: "absolute", background: bg === "none" ? (c.pageColor ?? "#fffef9") : `${bg}, ${c.pageColor ?? "#fffef9"}`, color: "#1a1a1a", borderRadius: 6, touchAction: tool === "select" ? "auto" : "none", cursor: tool === "erase" ? "cell" : tool === "text" || tool === "sticky" ? "text" : tool === "select" ? "default" : "crosshair", boxShadow: "0 8px 30px rgba(0,0,0,.35)" }}>
+          style={{ width: W, height: c.height, transform: `scale(${scale})`, transformOrigin: "0 0", position: "absolute", filter: dark ? "invert(1) hue-rotate(180deg)" : undefined, background: bg === "none" ? (c.pageColor ?? "#fffef9") : `${bg}, ${c.pageColor ?? "#fffef9"}`, color: "#1a1a1a", borderRadius: 6, touchAction: tool === "select" ? "auto" : "none", cursor: tool === "erase" ? "cell" : tool === "text" || tool === "sticky" ? "text" : tool === "select" ? "default" : "crosshair", boxShadow: "0 8px 30px rgba(0,0,0,.35)" }}>
           {c.elements.map((el) => (
             <div key={el.id} onPointerDown={(e) => { if (tool === "select" || tool === "text" || tool === "sticky") { e.stopPropagation(); if (el.type === "text" && editing !== el.id && (sel === el.id || tool !== "select") && !el.locked) setEditing(el.id); setSel(el.id); if (tool !== "select") setTool("select"); } }}
               onMouseDown={(e) => { if (editing !== el.id) e.preventDefault(); /* keep focus in the box that's opening */ }}
@@ -225,7 +230,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
               style={{ position: "absolute", left: el.x, top: el.y, width: el.w, height: el.type === "image" ? el.h : undefined, outline: sel === el.id ? "1.5px dashed #1e5bd8" : undefined, pointerEvents: tool === "select" || tool === "text" || tool === "sticky" ? "auto" : "none", padding: el.type === "text" ? "4px 6px" : 0, fontSize: el.fs ?? 16, lineHeight: el.fs && el.fs > 20 ? 1.3 : "32px", background: el.bg, borderRadius: el.bg ? 6 : undefined, boxShadow: el.bg ? "0 2px 6px rgba(0,0,0,.15)" : undefined }}>
               {sel === el.id && tool === "select" && !el.locked && <span onPointerDown={(e) => startDrag(e, el, "move")} title="Drag to move" style={{ position: "absolute", top: -14, left: -2, height: 14, width: 44, background: "#1e5bd8", borderRadius: "6px 6px 0 0", cursor: "move", color: "#fff", fontSize: 10, textAlign: "center", lineHeight: "14px" }}>⠿ move</span>}
               {el.type === "image"
-                ? <img src={el.src} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "contain", userSelect: "none" }} /> // eslint-disable-line @next/next/no-img-element
+                ? <img src={el.src} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "contain", userSelect: "none", filter: dark ? "hue-rotate(180deg) invert(1)" : undefined }} /> // eslint-disable-line @next/next/no-img-element
                 : editing === el.id
                   ? <textarea autoFocus value={el.content ?? ""} onBlur={() => { setEditing(null); if (!el.content?.trim()) onChange({ ...c, elements: c.elements.filter((x) => x.id !== el.id) }); }} onChange={(e) => onChange({ ...c, elements: c.elements.map((x) => (x.id === el.id ? { ...x, content: e.target.value } : x)) })}
                     style={{ width: "100%", minHeight: 64, font: `${el.fs ?? 16}px/${el.fs && el.fs > 20 ? 1.3 : "32px"} var(--font-body)`, background: "rgba(255,255,255,.85)", color: "#111", border: "1px solid #9ab", borderRadius: 4, resize: "vertical" }} placeholder="Type… (Markdown, $maths$, ```plot, ```mermaid)" />
@@ -248,7 +253,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
           {toolbar}
           <div style={{ display: "flex", gap: 10, minHeight: 0 }}>{page}{side && <div style={{ width: "min(380px, 34vw)", minWidth: 280, overflow: "auto" }}>{side}</div>}</div>
         </div>, document.body,
-      ) : <div style={{ display: "grid", gap: 6 }}>{toolbar}<div style={{ display: "flex", maxHeight: "78vh" }}>{page}</div></div>}
+      ) : <div style={{ display: "grid", gap: 6, minWidth: 0, maxWidth: "100%" }}>{toolbar}<div style={{ display: "flex", maxHeight: "78vh", minWidth: 0 }}>{page}</div></div>}
       {board && createPortal(<Whiteboard onClose={() => setBoard(false)} onInsert={(png) => { setBoard(false); void fetch(png).then((r) => r.blob()).then((b) => addImages([new File([b], "whiteboard.png", { type: "image/png" })])); }} />, document.body)}
     </>
   );

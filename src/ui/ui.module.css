@@ -1371,3 +1371,4 @@ h3.mdH { font-size: 1.2em; } h4.mdH { font-size: 1.08em; } h5.mdH, h6.mdH { font
 .mdCode pre { margin: 0; padding: 10px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
 .mdQuiz { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); margin: 6px 0; }
 @media (max-width: 820px) { .studyGrid { grid-template-columns: 1fr !important; } }
+.studyGrid > * { min-width: 0; }
