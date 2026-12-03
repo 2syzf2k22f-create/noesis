@@ -11,7 +11,7 @@ const covers = (linked: string, code: string) => linked === code || code.startsW
 
 export async function specWithEvidence(store: Store, subject?: string) {
   const all = (await store.list("spec_points", { ...(subject ? { eq: { subject } } : {}), limit: 10000 }).catch(() => [] as Row[])).filter((r) => !r.deleted_at);
-  const tables = ["flashcards", "questions", "question_attempts", "school_tests", "mistakes", "study_sessions", "notes", "resource_links"] as const;
+  const tables = ["flashcards", "questions", "question_attempts", "school_tests", "mistakes", "study_sessions", "notes", "resource_links", "note_links"] as const;
   // one subject: only that subject's evidence is read (flashcards keep the subject in "deck")
   const linked = await Promise.all(tables.map((t) => store.list(t, { ...(subject ? { eq: t === "flashcards" ? { deck: subject } : { subject } } : {}), limit: 10000 }).catch(() => [] as Row[]).then((rs) => rs.filter((r) => r.spec_code && !r.deleted_at))));
   const ev = new Map<string, Evidence>();
@@ -25,7 +25,7 @@ export async function specWithEvidence(store: Store, subject?: string) {
     const lc = String(r.spec_code);
     for (const p of bySubject.get(subj(r)) ?? []) if (String(p.code).startsWith(lc) && covers(lc, p.code)) f(ev.get(key(p.subject, p.code))!);
   };
-  const [cards, qs, att, tests, mist, sess, notes, res] = linked;
+  const [cards, qs, att, tests, mist, sess, notes, res, nlinks] = linked;
   cards.forEach((r) => add(r, (e) => e.cards++));
   qs.forEach((r) => add(r, (e) => e.questions++));
   att.forEach((r) => add(r, (e) => { e.attempt_pct = e.attempt_pct == null ? Number(r.pct ?? 0) : Math.round((e.attempt_pct * e.attempts + Number(r.pct ?? 0)) / (e.attempts + 1)); e.attempts++; }));
@@ -34,6 +34,7 @@ export async function specWithEvidence(store: Store, subject?: string) {
   sess.forEach((r) => add(r, (e) => { e.minutes += Number(r.minutes ?? 0); }));
   notes.forEach((r) => add(r, (e) => e.notes++));
   res.forEach((r) => add(r, (e) => e.resources++));
+  nlinks.forEach((r) => { if (String(r.spec_code).length) { const e = ev.get(key(r.subject, String(r.spec_code))); if (e) e.notes++; } });
   return all.map((p) => ({ ...p, evidence: ev.get(key(p.subject, p.code))! }) as SpecRow);
 }
 export type SpecRow = Row & { evidence: Evidence };

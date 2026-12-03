@@ -36,6 +36,7 @@ export function NotesHub() {
   const [subject, setSubject] = useState<string>("all");
   const [kind, setKind] = useState<string>("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  useEffect(() => { const o = new URLSearchParams(location.search).get("open"); if (o) queueMicrotask(() => setOpenId(o)); }, []);
   const [tick, setTick] = useState(0);
   const [map, setMap] = useState<string | null>(null);
   const reload = useCallback(() => setTick((t) => t + 1), []);

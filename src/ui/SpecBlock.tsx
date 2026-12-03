@@ -158,6 +158,7 @@ function Statement({ r, tests, onSet, onReviewed, onAsk }: { r: P; tests: any[];
       </div>
       {r.notes && <small style={{ whiteSpace: "pre-wrap", color: "var(--text-dim)" }}>{hasMath(r.notes) ? <RichText text={r.notes} /> : r.notes}</small>}
       {r.examples && <details><summary className="label" style={{ cursor: "pointer" }}>Examples</summary><small style={{ whiteSpace: "pre-wrap" }}>{r.examples}</small></details>}
+      {e.notes > 0 && <NotesFor subject={r.subject} code={r.code} n={e.notes} />}
       {r.previous_text && <details><summary className="label" style={{ cursor: "pointer", color: "#f5a524" }}>Changed in the latest version</summary><small style={{ whiteSpace: "pre-wrap" }}>Before: {r.previous_text}</small></details>}
       <div className={u.row} style={{ flexWrap: "wrap", gap: 4 }}>
         {[1, 2, 3, 4, 5].map((c) => <button key={c} className="pill" title={CONF_LABEL[c]} onClick={() => onSet(r.confidence === c ? null : c)} style={{ background: r.confidence === c ? CONF_COLOR[c] : undefined, color: r.confidence === c ? "#111" : undefined, minWidth: 30 }}>{c}</button>)}
@@ -190,5 +191,20 @@ function ReviewBatch({ day, items, rows, onDone }: { day: string; items: any[]; 
           {[1, 2, 3, 4, 5].filter((c) => c !== it.confidence).map((c) => <button key={c} className="pill" title={CONF_LABEL[c]} onClick={() => void onDone({ id: it.point_id, confidence: c, review_of: it.id })} style={{ minWidth: 30 }}>{c}</button>)}
         </div>; })}
     </div>
+  );
+}
+
+/** Teacher OneNote pages and his own notes filed under this statement (loaded when opened). */
+function NotesFor({ subject, code, n }: { subject: string; code: string; n: number }) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [rows, setRows] = useState<any[] | null>(null);
+  return (
+    <details onToggle={(ev) => { if ((ev.target as HTMLDetailsElement).open && !rows) fetch(`/api/spec?view=notes&subject=${encodeURIComponent(subject)}&code=${encodeURIComponent(code)}`).then((r) => r.json()).then((j) => setRows(j.links ?? [])).catch(() => setRows([])); }}>
+      <summary className="label" style={{ cursor: "pointer" }}>📘 Notes filed here ({n})</summary>
+      {!rows ? <small className="label">Loading…</small> : rows.map((l) => <div key={l.id} style={{ padding: 8, margin: "4px 0", borderRadius: 8, background: "var(--surface-2)", fontSize: 13 }}>
+        <small className="label">{l.source === "teacher" ? "Teacher's OneNote" : "Your note"}{l.title ? `: ${l.title}` : ""} · <a href={`/s/school/notes?open=${l.note_id}`}>open</a></small>
+        <RichText text={String(l.excerpt)} />
+      </div>)}
+    </details>
   );
 }

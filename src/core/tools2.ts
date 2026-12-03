@@ -1,7 +1,7 @@
 // Apollo's newer powers: chunked lessons, the revision timetable, documents with real pictures, picture
 // search, running code for exact answers, timers. Kept separate from tools.ts (which spreads these in).
 import { z } from "zod";
-import { nowIso, type Store } from "./store";
+import { nowIso, type Row, type Store } from "./store";
 
 type Ctx = { store: Store; jobId?: string | null; actor?: string };
 type Def = { name: string; description: string; input: z.ZodRawShape; run: (ctx: Ctx, a: any) => Promise<unknown> }; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -74,6 +74,15 @@ export const TOOLS2: Def[] = [
     input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional(), confidence: z.enum(["high", "medium", "low"]).optional() })).min(1).max(30) },
     async run(ctx, a) {
       const cur = await ctx.store.get("notes", a.note_id);
+      if (cur?.source === "onenote") {
+        // teachers' pages are filed straight away (sure matches); only unsure parts wait for him to confirm
+        for (const l of await ctx.store.list("note_links", { eq: { note_id: a.note_id }, limit: 500 }).catch(() => [] as Row[])) if (l.source === "teacher") await ctx.store.remove("note_links", l.id);
+        type It = { excerpt: string; codes: { subject: string; code: string }[]; confidence?: string };
+        const sure = (a.items as It[]).filter((i) => i.confidence !== "low"), unsure = (a.items as It[]).filter((i) => i.confidence === "low");
+        for (const it of sure) for (const c of it.codes) await ctx.store.insert("note_links", { note_id: a.note_id, subject: c.subject, spec_code: c.code, excerpt: it.excerpt.slice(0, 6000), source: "teacher" });
+        await ctx.store.update("notes", a.note_id, { allocation: unsure.length ? { status: "proposed", items: unsure, at: nowIso(), auto_filed: sure.length } : { status: "filed", filed_at: nowIso(), auto_filed: sure.length }, analysed_at: nowIso() });
+        return { filed: sure.length, to_confirm: unsure.length };
+      }
       await ctx.store.update("notes", a.note_id, { allocation: { finished_at: cur?.allocation?.finished_at, status: "proposed", items: a.items, at: nowIso() }, analysed_at: nowIso() });
       return { proposed: a.items.length };
     },
@@ -103,8 +112,9 @@ export const TOOLS2: Def[] = [
       if (cur && norm(String(cur.body)) === norm(body)) return { status: "unchanged" };
       // a re-scan that only adds the visual part still counts as a change
       const row = { title: a.page.slice(0, 200), body, subject: a.subject ?? cur?.subject ?? null, topic: a.section, kind: "topic", source: "onenote", link: null, external_id: key, updated_at: nowIso() };
-      if (cur) { await ctx.store.update("notes", cur.id, { ...row, versions: [...(Array.isArray(cur.versions) ? cur.versions : []), { at: nowIso(), title: cur.title, body: cur.body }].slice(-10) }); return { status: "changed", id: cur.id }; }
+      if (cur) { await ctx.store.update("notes", cur.id, { ...row, versions: [...(Array.isArray(cur.versions) ? cur.versions : []), { at: nowIso(), title: cur.title, body: cur.body }].slice(-10) }); await fileTeacherPage(ctx.store, cur.id, "changed"); return { status: "changed", id: cur.id }; }
       const n = await ctx.store.insert("notes", { ...row, tags: ["onenote", a.notebook.slice(0, 40)], links: [], versions: [] });
+      await fileTeacherPage(ctx.store, n.id);
       return { status: "new", id: n.id };
     },
   },
@@ -222,3 +232,21 @@ export const TOOLS2: Def[] = [
     },
   },
 ];
+
+/** Queue filing of a teacher's OneNote page under the spec (runs in the background lane; one job per page). */
+async function fileTeacherPage(store: Store, noteId: string, what: "new" | "changed" = "new") {
+  // one inbox item per day listing what your teachers added or changed (updated as pages come in)
+  try {
+    const n0 = await store.get("notes", noteId); const day = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    const ext = `onenote-digest:${day}`, line = `• ${what === "new" ? "New" : "Updated"}: ${n0?.subject ?? ""} › ${n0?.topic ?? ""} › ${n0?.title ?? ""}`;
+    const cur = (await store.list("inbox_items", { eq: { external_id: ext }, limit: 1 }))[0];
+    if (cur) { if (!String(cur.body).includes(line)) await store.update("inbox_items", cur.id, { body: `${cur.body}\n${line}`.slice(0, 4000), title: `📘 Teacher OneNote: ${String(cur.body).split("\n").length + 1} pages new or updated today`, read_at: null }); }
+    else await store.insert("inbox_items", { external_id: ext, source: "OneNote", title: "📘 Teacher OneNote: 1 page new or updated today", body: line, link: "/s/school/notes", deliver_at: nowIso(), read_at: null, deleted_at: null });
+  } catch { /* the digest is optional */ }
+  const busy = (await store.list("jobs", { order: { col: "created_at", asc: false }, limit: 80 }).catch(() => [] as Row[])).some((j) => j.input?.analyse_note === noteId && ["queued", "running"].includes(j.status));
+  if (busy) return;
+  const n = await store.get("notes", noteId); if (!n) return;
+  const conv = await store.insert("conversations", { title: `Filing OneNote: ${n.title}`, space: "study:filing", pinned: false, deleted_at: null, updated_at: nowIso() });
+  await store.insert("jobs", { kind: "apollo_bg", status: "queued", ui_actions: [], output: null, conversation_id: conv.id, input: { conversation_id: conv.id, model_pref: "sonnet", mode: "chat", analyse_note: noteId,
+    text: `[Background task] File his TEACHER'S OneNote page ${noteId} ("${n.title}", ${n.subject ?? "subject unknown"}, section ${n.topic ?? "?"}) under the spec. Page (text, then the written-out pictures/handwriting):\n<page>\n${String(n.body ?? "").slice(0, 14000)}\n</page>\nLoad the subject's spec with get_spec (code filter to the likely topic to keep it small). Split the page by idea; each part a clean self-contained excerpt (LaTeX for maths, diagrams in words). Match on MEANING to the most specific statements (several allowed). Give confidence high/medium/low (low = unsure; those go to him to confirm). Call propose_note_allocation ONCE. Reply with one line only.` } });
+}
