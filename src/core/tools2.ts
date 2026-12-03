@@ -89,14 +89,16 @@ export const TOOLS2: Def[] = [
   },
   {
     name: "save_onenote_page",
-    description: "Save one OneNote page (e.g. from his class notebook's Content Library) into his notes: notebook, section, page title, the full text you read (keep headings, lists and maths; LaTeX for maths). Only updates when the text changed; returns new | changed | unchanged.",
-    input: { notebook: z.string().max(200), section: z.string().max(200), page: z.string().max(300), text: z.string().min(1).max(200000), subject: z.string().max(60).optional() },
+    description: "Save one OneNote page (e.g. from his class notebook's Content Library) into his notes: notebook, section, page title, the full text you read (keep headings, lists and maths; LaTeX for maths). Put everything VISUAL in `visual`: each picture, diagram, graph, handwriting and drawing on the page, transcribed (text in images, handwritten working, maths in LaTeX) and described fully (axes, labels, curves, arrows, what it shows) so the page is understood without seeing it. Only updates when something changed; returns new | changed | unchanged.",
+    input: { notebook: z.string().max(200), section: z.string().max(200), page: z.string().max(300), text: z.string().min(1).max(200000), visual: z.string().max(60000).optional(), subject: z.string().max(60).optional() },
     async run(ctx, a) {
       const key = `onenote-screen:${a.notebook}/${a.section}/${a.page}`.slice(0, 500);
       const norm = (t: string) => t.replace(/\s+/g, " ").trim();
       const cur = (await ctx.store.list("notes", { eq: { external_id: key }, limit: 1 }))[0];
-      if (cur && norm(String(cur.body)) === norm(a.text)) return { status: "unchanged" };
-      const row = { title: a.page.slice(0, 200), body: a.text, subject: a.subject ?? cur?.subject ?? null, topic: a.section, kind: "topic", source: "onenote", link: null, external_id: key, updated_at: nowIso() };
+      const body = a.visual?.trim() ? `${a.text}\n\n## Pictures, diagrams and handwriting on this page\n${a.visual.trim()}` : a.text;
+      if (cur && norm(String(cur.body)) === norm(body)) return { status: "unchanged" };
+      // a re-scan that only adds the visual part still counts as a change
+      const row = { title: a.page.slice(0, 200), body, subject: a.subject ?? cur?.subject ?? null, topic: a.section, kind: "topic", source: "onenote", link: null, external_id: key, updated_at: nowIso() };
       if (cur) { await ctx.store.update("notes", cur.id, { ...row, versions: [...(Array.isArray(cur.versions) ? cur.versions : []), { at: nowIso(), title: cur.title, body: cur.body }].slice(-10) }); return { status: "changed", id: cur.id }; }
       const n = await ctx.store.insert("notes", { ...row, tags: ["onenote", a.notebook.slice(0, 40)], links: [], versions: [] });
       return { status: "new", id: n.id };
