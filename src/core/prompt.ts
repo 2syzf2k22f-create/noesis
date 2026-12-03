@@ -81,7 +81,11 @@ export async function buildUserPrompt(store: Store, conversationId: string, text
   try {
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" }), week = new Date(Date.now() + 7 * 864e5).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
     const tests = (await store.list("upcoming_tests", { limit: 100 })).filter((t) => !t.deleted_at && t.status === "upcoming" && String(t.date) >= today && String(t.date) <= week);
-    const due = (await store.list("inbox_items", { limit: 200 })).filter((i) => !i.read_at && !i.deleted_at && i.deliver_at && Date.parse(i.deliver_at) <= Date.now() && Date.now() - Date.parse(i.deliver_at) < 18 * 3600e3);
+    const due = (await store.list("inbox_items", { limit: 200 })).filter((i) => !i.read_at && !i.deleted_at && i.deliver_at && Date.parse(i.deliver_at) <= Date.now() && Date.now() - Date.parse(i.deliver_at) < 18 * 3600e3
+      // never a reminder for something already over: anything with a start time (workouts, study hours, events) only
+      // counts until 10 minutes after it starts; the rest only for 2 hours after it arrives
+      && (i.due_at ? Date.now() <= Date.parse(i.due_at) + 10 * 60e3 : Date.now() - Date.parse(i.deliver_at) < 2 * 3600e3)
+      && !/^rr:/.test(String(i.external_id ?? "")));
     const soon = await remindWindow(store).catch(() => [] as string[]);
     if (soon.length) parts.push(`<remind_now>\n${soon.join("\n")}\nOpen your reply with a one-line reminder about this (tests/homework due tomorrow, or something starting within 30 minutes / started under 10 minutes ago).\n</remind_now>`);
     if (tests.length || due.length) parts.push(`<coming_up>\n${tests.map((t) => `test: ${t.title} (${t.subject}) ${String(t.date).slice(0, 10)} ${t.start_time ?? ""} room ${t.room ?? "?"} [id ${t.id}]`).join("\n")}${due.length ? `\nreminders now: ${due.map((i) => i.title).join("; ")}` : ""}\n</coming_up>`);
