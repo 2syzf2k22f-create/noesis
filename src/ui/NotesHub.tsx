@@ -65,11 +65,15 @@ export function NotesHub() {
         <div className={u.row} style={{ gap: 6, flexWrap: "nowrap" }}>
           <button className="pill" data-active="true" style={{ flex: 1, height: 36 }} onClick={() => void create("Blank")}>＋ New note</button>
           <button className="pill" style={{ height: 36 }} onClick={() => void create("Lesson")} title="A lesson note dated today">＋ Lesson</button>
-          <label className="pill" style={{ height: 36, cursor: "pointer", padding: "0 10px" }} aria-label="Import" title="Import a page (OneNote export: PDF, Word or .mht, or screenshots): in OneNote use File > Export (PDF, Word or Single File Web Page .mht), or screenshots. Several files make one page.">📥<input type="file" multiple hidden accept=".pdf,.docx,.mht,.mhtml,.html,.htm,.txt,.md,image/*" onChange={async (e) => {
+
+        </div>
+        <div className={u.row} style={{ gap: 6, flexWrap: "nowrap" }}>
+          <label className="pill" style={{ height: 30, cursor: "pointer", flex: 1, justifyContent: "center", fontSize: 12 }} title="Import a page (OneNote export: PDF, Word or .mht, or screenshots): in OneNote use File > Export (PDF, Word or Single File Web Page .mht), or screenshots. Several files make one page.">📥 Import page<input type="file" multiple hidden accept=".pdf,.docx,.mht,.mhtml,.html,.htm,.txt,.md,image/*" onChange={async (e) => {
             const fs = [...(e.target.files ?? [])]; e.target.value = ""; if (!fs.length) return;
             try { const { importFiles } = await import("./importPage"); const r = await importFiles(fs); await create("Blank", { title: r.title, topic: "", canvas: r.canvas, body: r.body }); }
             catch (err) { alert(`Couldn't import that file: ${(err as Error).message}`); }
           }} /></label>
+          <button className="pill" style={{ height: 30, flex: 1, justifyContent: "center", fontSize: 12 }} title="Pulls new and changed pages from your OneNote class notebooks' Content Library (also runs automatically weekdays 07:40 and 16:10 while your PC is on)" onClick={async () => { const r = await api({ action: "pull_onenote" }); alert(r.queued ? "Checking OneNote for new and changed pages on your PC now." : r.note ?? "Couldn't start."); }}>⟳ Refresh OneNote</button>
         </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes…" style={field} />
         <div style={{ display: "flex", gap: 6 }}>
