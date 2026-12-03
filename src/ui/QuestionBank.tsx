@@ -29,6 +29,7 @@ export function QuestionBank({ ctx }: { ctx: BlockCtx }) {
   const { submit, changes, reply } = useApollo();
   const markReply = reply && reply.origin === "school:marking" && (reply.pending || reply.text) ? reply : null;
   const [qs, setQs] = useState<Row[]>([]);
+  const [ms, setMs] = useState<string[]>([]); // an optional mark scheme (photos / PDF pages) to mark against
   const [atts, setAtts] = useState<Row[]>([]);
   const [f, setF] = usePersist("qbank.filter", { subject: "", topic: "", subtopic: "", source: "" });
   const [run, setRun] = usePersist<Run | null>("qbank.run", null);
@@ -88,7 +89,8 @@ export function QuestionBank({ ctx }: { ctx: BlockCtx }) {
   const askMark = async (q: Row, images: string[] = []) => {
     const row = run?.attemptIds[q.id] ? { id: run.attemptIds[q.id] } : await saveAttempt(q, null, "apollo");
     if (!row) return;
-    submit(`${images.length ? `My working is in the attached photo${images.length > 1 ? "s" : ""}: read it carefully (handwriting, diagrams) and mark it LINE BY LINE (M1/A1/B1 style), showing exactly where marks were gained and lost. ` : ""}Mark my answer strictly against the mark scheme, then call mark_attempt with attempt_id ${row.id}. Explain which marking points I got and missed, and what a full-mark answer needs.\nQuestion (${q.marks} marks, ${q.subject} ${q.board ?? ""} ${q.topic ?? ""}): ${q.question}\nMark scheme: ${q.mark_scheme ?? "(none stored: use the board's standard)"}\nMy answer: ${run?.answers[q.id] || (images.length ? "(see photo)" : "")}`, { thread: "school:marking", quiet: "school:marking", images });
+    const scheme = ms.length ? `The LAST ${ms.length} attached image${ms.length > 1 ? "s are" : " is"} the MARK SCHEME I've provided: mark against that (it overrides any stored scheme). ` : "";
+    submit(`${scheme}${images.length ? `My working is in the attached photo${images.length > 1 ? "s" : ""}: read it carefully (handwriting, diagrams) and mark it LINE BY LINE (M1/A1/B1 style), showing exactly where marks were gained and lost. ` : ""}Mark my answer strictly against the mark scheme, then call mark_attempt with attempt_id ${row.id}. Explain which marking points I got and missed, and what a full-mark answer needs.\nQuestion (${q.marks} marks, ${q.subject} ${q.board ?? ""} ${q.topic ?? ""}): ${q.question}\nMark scheme: ${q.mark_scheme ?? "(none stored: use the board's standard)"}\nMy answer: ${run?.answers[q.id] || (images.length ? "(see photo)" : "")}`, { thread: "school:marking", quiet: "school:marking", images: [...images, ...ms] }); setMs([]);
   };
   const photo = async (q: Row, files: FileList | null) => {
     const imgs: string[] = [];
@@ -145,14 +147,14 @@ export function QuestionBank({ ctx }: { ctx: BlockCtx }) {
                 }}>{m}</button>
               ))}
               <button className="pill" onClick={() => askMark(cur)}>Have Apollo mark it</button>
-              <label className="pill" style={{ cursor: "pointer" }} title="Take or choose photos of your written working: marked line by line">📷 Mark my working<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void photo(cur, e.target.files); e.target.value = ""; }} /></label>
+              <label className="pill" style={{ cursor: "pointer" }} title="Take or choose photos of your written working: marked line by line">📷 Mark my working<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void photo(cur, e.target.files); e.target.value = ""; }} /></label><label className="pill" style={{ cursor: "pointer" }} title="Optional: attach the mark scheme (photo or PDF) before marking">{ms.length ? `📎 Mark scheme ✓ (${ms.length})` : "📎 + Mark scheme"}<input type="file" accept="image/*,.pdf" multiple hidden onChange={async (e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ""; const { filesToImages } = await import("./importPage"); setMs(await filesToImages(fs)); }} /></label>
             </div>
           </div>
         ) : (
           <div className={s.row}>
             {run.mode === "practice" && <button className="pill" data-active="true" onClick={() => setRun({ ...run, revealed: true })}>Check against mark scheme</button>}
             <button className="pill" onClick={() => submit(`Give me a hint (not the answer) for this ${cur.subject} question: ${cur.question}`, { thread: "school:marking", quiet: "school:marking" })}>Hint</button>
-            <label className="pill" style={{ cursor: "pointer" }} title="Photos of your written working: marked line by line against the mark scheme">📷 Mark my working<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void photo(cur, e.target.files); e.target.value = ""; }} /></label>
+            <label className="pill" style={{ cursor: "pointer" }} title="Photos of your written working: marked line by line against the mark scheme">📷 Mark my working<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void photo(cur, e.target.files); e.target.value = ""; }} /></label><label className="pill" style={{ cursor: "pointer" }} title="Optional: attach the mark scheme (photo or PDF) before marking">{ms.length ? `📎 Mark scheme ✓ (${ms.length})` : "📎 + Mark scheme"}<input type="file" accept="image/*,.pdf" multiple hidden onChange={async (e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ""; const { filesToImages } = await import("./importPage"); setMs(await filesToImages(fs)); }} /></label>
           </div>
         )}
         {markReply && <div style={{ padding: 12, borderRadius: 10, background: "var(--surface-2)" }}><span className="label">Apollo</span>{markReply.text ? <RichText text={markReply.text} /> : <span className="label"> marking…</span>}</div>}

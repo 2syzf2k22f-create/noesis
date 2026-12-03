@@ -17,6 +17,8 @@ const CONF_LABEL = ["Not rated", "No idea", "Shaky", "Getting there", "Good", "E
 const byCode = (a: P, b: P) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.code.localeCompare(b.code, undefined, { numeric: true });
 const evidenceCount = (e: P["evidence"]) => e.cards + e.questions + e.attempts + e.tests;
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const specCache = new Map<string, any[]>();
 export function SpecBlock() {
   const { submit } = useApollo();
   const [subject, setSubject] = usePersist("spec.subject", "Maths");
@@ -28,6 +30,13 @@ export function SpecBlock() {
   const [chosenOnly, setChosenOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [tests] = useTests();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [meta, setMeta] = useState<{ current: Record<string, { code: string; since: string }>; review: any[] }>({ current: {}, review: [] });
+  const [reviewDay, setReviewDay] = useState<string | null>(null);
+  const [rating, setRating] = useState(false);
+  const loadMeta = (day = reviewDay) => fetch(`/api/spec?view=meta${day ? `&review=${day}` : ""}`).then((r) => r.json()).then(setMeta).catch(() => {});
+  useEffect(() => { const d = new URLSearchParams(location.search).get("review"); queueMicrotask(() => setReviewDay(d)); void loadMeta(d); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const setCurrent = async (code: string | null) => { await fetch("/api/spec", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: { subject, code } }) }); void loadMeta(); };
   // links from a test page: /s/school/spec?subject=Maths&code=1.02d
   useEffect(() => {
     const q = new URLSearchParams(location.search), sub = q.get("subject"), code = q.get("code");
@@ -35,9 +44,16 @@ export function SpecBlock() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const onTests = (code: string) => (tests?.upcoming ?? []).filter((t: any) => t.subject === subject && (t.codes ?? []).some((c: string) => code === c || code.startsWith(c)));
-  const load = () => fetch(`/api/spec?subject=${encodeURIComponent(subject)}`).then((r) => (r.ok ? r.json() : null)).then((j) => setRows(j?.rows ?? [])).catch(() => setRows([]));
-  useEffect(() => { void load(); }, [subject]); // eslint-disable-line react-hooks/exhaustive-deps
-  const post = async (b: object) => { await fetch("/api/spec", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); void load(); };
+  // each subject is cached once loaded (and the others load in the background), so switching is instant
+  const load = (sub = subject, fresh = false) => {
+    if (!fresh && specCache.has(sub)) { if (sub === subject) setRows(specCache.get(sub)!); return Promise.resolve(); }
+    return fetch(`/api/spec?subject=${encodeURIComponent(sub)}`).then((r) => (r.ok ? r.json() : null)).then((j) => { specCache.set(sub, j?.rows ?? []); if (sub === subject) setRows(j?.rows ?? []); }).catch(() => { if (sub === subject) setRows([]); });
+  };
+  useEffect(() => {
+    queueMicrotask(() => { if (specCache.has(subject)) setRows(specCache.get(subject)!); else setRows(null); });
+    void load(subject, false).then(() => load(subject, true)).then(() => { for (const s of ["Maths", "Further Maths", "Physics", "Economics"]) if (!specCache.has(s)) void load(s); });
+  }, [subject]); // eslint-disable-line react-hooks/exhaustive-deps
+  const post = async (b: object) => { await fetch("/api/spec", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); void load(subject, true); };
 
   const all = useMemo(() => (rows ?? []).filter((r) => (showOptional || !r.optional) && (!chosenOnly || r.chosen)).sort(byCode), [rows, showOptional, chosenOnly]);
   const kids = useMemo(() => { const m = new Map<string, P[]>(); for (const r of all) { const k = r.parent_code ?? ""; m.set(k, [...(m.get(k) ?? []), r]); } return m; }, [all]);
@@ -84,8 +100,16 @@ export function SpecBlock() {
   return (
     <div style={{ display: "grid", gap: 12 }}>
       <div className={u.row} style={{ flexWrap: "wrap" }}>
-        {SUBJECTS.map((s2) => <button key={s2} className="pill" data-active={subject === s2} onClick={() => { setSubject(s2); setSel(null); }}>{s2}</button>)}
+        {SUBJECTS.map((s2) => <button key={s2} className="pill" data-active={subject === s2} onClick={() => { setSubject(s2); setSel(null); setRating(false); }}>{s2}{meta.current[s2] ? <small style={{ opacity: 0.7 }}> · {meta.current[s2].code}</small> : null}</button>)}
       </div>
+      {reviewDay && meta.review.length > 0 && <ReviewBatch day={reviewDay} items={meta.review} rows={rows ?? []} onDone={async (b) => { await post(b); void loadMeta(); }} />}
+      {(() => { const cur = meta.current[subject], curRow = cur && all.find((x) => x.code === cur.code);
+        return <div className={u.row} style={{ flexWrap: "wrap", gap: 6, padding: "6px 10px", borderRadius: 10, background: "var(--surface)" }}>
+          <span>📍 {cur ? <>Currently on <b>{cur.code} {curRow?.title ?? ""}</b> <small className="label">since {new Date(cur.since).toLocaleDateString("en-GB")}</small></> : <span className="label">No current topic set for {subject}.</span>}</span>
+          {sel && sel !== cur?.code && <button className="pill" onClick={() => void setCurrent(sel)}>Set {sel} as my current topic</button>}
+          {cur && !rating && <button className="pill" data-active="true" onClick={() => { setSel(cur.code); setRating(true); }}>✓ I&apos;m done: rate this topic</button>}
+          {cur && rating && <><small className="label">Rate each statement below (1–5). You&apos;ll be asked to re-check these in a month.</small><button className="pill" data-active="true" onClick={() => { setRating(false); void setCurrent(null); }}>Finish topic</button></>}
+        </div>; })()}
       <div className={u.row} style={{ flexWrap: "wrap", gap: 6 }}>
         {sources.map((r) => <span key={r.source_version} className="pill" title={r.source_url ?? ""}>📄 {r.source_version}{r.verified_at ? ` · verified ${new Date(r.verified_at).toLocaleDateString("en-GB")}` : ""}</span>)}
         {sources.length === 0 && <span className="pill" style={{ color: "var(--danger)" }}>No official text imported yet</span>}
@@ -149,6 +173,22 @@ function Statement({ r, tests, onSet, onReviewed, onAsk }: { r: P; tests: any[];
         <button className="pill" onClick={() => onAsk("Find one good video and one good explanation page (save as resource links) for")}>Find resources</button>
         <small className="label" style={{ marginLeft: "auto" }}>{r.verified ? `✓ ${r.source_version ?? ""}${r.source_page ? ` p.${r.source_page}` : ""}` : <span style={{ color: "var(--danger)" }}>unverified</span>}</small>
       </div>
+    </div>
+  );
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function ReviewBatch({ day, items, rows, onDone }: { day: string; items: any[]; rows: P[]; onDone: (b: object) => Promise<void> }) {
+  return (
+    <div style={{ display: "grid", gap: 6, padding: 10, borderRadius: 10, background: "var(--surface)", border: "1px solid var(--accent)" }}>
+      <b>🔁 Monthly check: ratings from {new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}</b>
+      <small className="label">Do these still feel the same? Keep the rating or pick a new one.</small>
+      {items.map((it) => { const p = rows.find((x) => x.id === it.point_id);
+        return <div key={it.id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", borderLeft: `4px solid ${CONF_COLOR[it.confidence]}`, paddingLeft: 8 }}>
+          <span style={{ flex: "1 1 260px" }}><b>{it.subject} {it.spec_code}</b> {p?.text ?? p?.title ?? ""} <small className="label">(you said {it.confidence}: {CONF_LABEL[it.confidence]})</small></span>
+          <button className="pill" onClick={() => void onDone({ id: it.point_id, keep_rating_of: it.id, reviewed: true })}>Keep {it.confidence}</button>
+          {[1, 2, 3, 4, 5].filter((c) => c !== it.confidence).map((c) => <button key={c} className="pill" title={CONF_LABEL[c]} onClick={() => void onDone({ id: it.point_id, confidence: c, review_of: it.id })} style={{ minWidth: 30 }}>{c}</button>)}
+        </div>; })}
     </div>
   );
 }

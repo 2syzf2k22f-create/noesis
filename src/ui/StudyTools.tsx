@@ -38,8 +38,8 @@ export function HomeworkChecker() {
   const [conv, setConv] = useState<string | null>(null);
   useEffect(() => { fetch("/api/chats?space=study:homework").then((r) => r.json()).then((j) => { if (Array.isArray(j) && j[0]) setConv(j[0].id); }).catch(() => {}); }, []);
   return <RoomChat space="study:homework" conversationId={conv} onConversation={setConv} mode="tutor" height={420}
-    context="Homework checker. Reg sends photos or files of a homework sheet with his answers. Mark EVERY question like a mark scheme (M1/A1 style for maths), give the mark per question and a total, show the correct method where he went wrong, then log each distinct mistake with create on mistakes (subject, topic, spec_code, what, fix, why) so they come back in his reviews. If the homework is on Teams/the site's homework list, match it and note the result there."
-    empty={<p className="label">📷 Send photos of your homework (several pages is fine) or a PDF. Every question gets marked, and each mistake goes into your reviews.</p>} />;
+    context="Homework checker. Reg sends photos or files of a homework sheet with his answers. Mark EVERY question like a mark scheme (M1/A1 style for maths), give the mark per question and a total, show the correct method where he went wrong, then log each distinct mistake with create on mistakes (subject, topic, spec_code, what, fix, why) so they come back in his reviews. If the homework is on Teams/the site's homework list, match it and note the result there. If he attaches a MARK SCHEME too (he says so, or a page plainly is one), mark strictly against it instead of your own scheme."
+    empty={<p className="label">📷 Send photos of your homework (several pages is fine) or a PDF. Every question gets marked, and each mistake goes into your reviews. Got the mark scheme? Attach it too (photo or PDF) and say it&apos;s the mark scheme.</p>} />;
 }
 
 /** The whole spec as tiles: colour = confidence; a dot = exam scope mapped; a ring = scope covered in a lesson. */

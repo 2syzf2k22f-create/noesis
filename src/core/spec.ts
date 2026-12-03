@@ -1,6 +1,6 @@
 // School > Spec: specification statements with Reg's confidence, and how much evidence (flashcards,
 // questions, attempts, tests, mistakes, study time) each one has. Shared by the page, the API and Apollo.
-import type { Row, Store } from "./store";
+import { nowIso, type Row, type Store } from "./store";
 
 export const SPEC_SUBJECTS = ["Maths", "Further Maths", "Physics", "Economics"] as const;
 export type Evidence = { cards: number; questions: number; attempts: number; attempt_pct: number | null; tests: number; mistakes: number; minutes: number; notes: number; resources: number };
@@ -12,14 +12,18 @@ const covers = (linked: string, code: string) => linked === code || code.startsW
 export async function specWithEvidence(store: Store, subject?: string) {
   const all = (await store.list("spec_points", { ...(subject ? { eq: { subject } } : {}), limit: 10000 }).catch(() => [] as Row[])).filter((r) => !r.deleted_at);
   const tables = ["flashcards", "questions", "question_attempts", "school_tests", "mistakes", "study_sessions", "notes", "resource_links"] as const;
-  const linked = await Promise.all(tables.map((t) => store.list(t, { limit: 10000 }).catch(() => [] as Row[]).then((rs) => rs.filter((r) => r.spec_code && !r.deleted_at))));
+  // one subject: only that subject's evidence is read (flashcards keep the subject in "deck")
+  const linked = await Promise.all(tables.map((t) => store.list(t, { ...(subject ? { eq: t === "flashcards" ? { deck: subject } : { subject } } : {}), limit: 10000 }).catch(() => [] as Row[]).then((rs) => rs.filter((r) => r.spec_code && !r.deleted_at))));
   const ev = new Map<string, Evidence>();
   const key = (s: string, c: string) => `${s}|${c}`;
   for (const p of all) ev.set(key(p.subject, p.code), { ...EMPTY });
   // flashcards carry their subject in "deck"; everything else has "subject"
   const subj = (r: Row) => r.subject ?? r.deck;
+  const bySubject = new Map<string, Row[]>();
+  for (const p of all) bySubject.set(p.subject, [...(bySubject.get(p.subject) ?? []), p]);
   const add = (r: Row, f: (e: Evidence) => void) => {
-    for (const p of all) if (p.subject === subj(r) && covers(String(r.spec_code), p.code)) f(ev.get(key(p.subject, p.code))!);
+    const lc = String(r.spec_code);
+    for (const p of bySubject.get(subj(r)) ?? []) if (String(p.code).startsWith(lc) && covers(lc, p.code)) f(ev.get(key(p.subject, p.code))!);
   };
   const [cards, qs, att, tests, mist, sess, notes, res] = linked;
   cards.forEach((r) => add(r, (e) => e.cards++));
@@ -62,4 +66,20 @@ export async function specCoverage(store: Store) {
       top_priorities: [...st].sort((a, b) => priority(b) - priority(a)).slice(0, 8).map((r) => ({ code: r.code, title: r.title ?? String(r.text ?? "").slice(0, 80), confidence: r.confidence, evidence: r.evidence })),
     };
   });
+}
+
+/** Monthly re-check: 30 days after a day of confidence ratings, one inbox item asks him to look at that day's
+ *  ratings again (do they still feel right?). Runs from the relay's minute tick; once per day of ratings. */
+export async function monthlyRatingReview(store: Store) {
+  const day = new Date(Date.now() - 30 * 864e5).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const st = await store.get("settings", "main").catch(() => null);
+  const sent: string[] = st?.data?.rating_reviews_sent ?? [];
+  if (sent.includes(day)) return 0;
+  const rows = (await store.list("spec_ratings", { eq: { rated_on: day }, limit: 1000 }).catch(() => [] as Row[])).filter((r) => !r.reviewed_at);
+  if (rows.length) {
+    const subs = [...new Set(rows.map((r) => r.subject))].join(", ");
+    await store.insert("inbox_items", { source: "Spec review", title: `🔁 Monthly check: ${rows.length} statement rating${rows.length > 1 ? "s" : ""} from ${new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, body: `A month ago you rated ${rows.length} statement${rows.length > 1 ? "s" : ""} (${subs}). Do they still feel the same? Keep or change each one.`, link: `/s/school/spec?review=${day}`, deliver_at: nowIso(), read_at: null, deleted_at: null });
+  }
+  await store.update("settings", "main", { data: { ...(st?.data ?? {}), rating_reviews_sent: [...sent, day].slice(-60) } });
+  return rows.length;
 }

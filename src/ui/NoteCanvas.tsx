@@ -15,6 +15,17 @@ import { canvasText, emptyCanvas, type Canvas, type El, type Stroke } from "./no
 export { canvasText, emptyCanvas, type Canvas, type El, type Stroke };
 const W = 1100; // page width in page units (scales to fit the screen)
 const rid = () => Math.random().toString(36).slice(2, 10);
+type Tool = "select" | "pen" | "pencil" | "hl" | "erase" | "text" | "sticky" | "line" | "arrow" | "rect" | "ellipse";
+const SHAPES: Tool[] = ["line", "arrow", "rect", "ellipse"];
+function shapePts(t: Tool, a: [number, number], b: [number, number]): [number, number][] {
+  if (t === "rect") return [a, [b[0], a[1]], b, [a[0], b[1]], a];
+  if (t === "ellipse") { const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, rx = Math.abs(b[0] - a[0]) / 2, ry = Math.abs(b[1] - a[1]) / 2; return Array.from({ length: 49 }, (_, i) => [cx + rx * Math.cos((i / 48) * 2 * Math.PI), cy + ry * Math.sin((i / 48) * 2 * Math.PI)] as [number, number]); }
+  return [a, b];
+}
+function arrowHead(a: [number, number], b: [number, number]): [number, number][] {
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 14;
+  return [[b[0] - L * Math.cos(ang - 0.45), b[1] - L * Math.sin(ang - 0.45)], b, [b[0] - L * Math.cos(ang + 0.45), b[1] - L * Math.sin(ang + 0.45)]];
+}
 const path = (s: Stroke) => s.pts.length === 1 ? `M${s.pts[0][0]},${s.pts[0][1]}l0.1,0` : s.pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
 async function shrink(f: Blob, max = 1400) {
   const img = await createImageBitmap(f); const k = Math.min(1, max / Math.max(img.width, img.height));
@@ -23,7 +34,12 @@ async function shrink(f: Blob, max = 1400) {
 }
 
 export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; onChange: (c: Canvas) => void; side?: React.ReactNode; pageRef?: React.RefObject<HTMLDivElement | null> }) {
-  const [tool, setTool] = useState<"select" | "pen" | "hl" | "erase" | "text">("pen");
+  const [tool, setTool] = useState<Tool>("select");
+  const [eraser, setEraser] = useState<{ mode: "stroke" | "point"; r: number }>({ mode: "stroke", r: 12 });
+  const [zoom, setZoom] = useState(1);
+  const clip = useRef<El | null>(null);
+  const future = useRef<Canvas[]>([]);
+  const shapeStart = useRef<[number, number] | null>(null);
   const [color, setColor] = useState("#1b2a6b");
   const [size, setSize] = useState(2.5);
   const [full, setFull] = useState(false);
@@ -38,33 +54,62 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const drag = useRef<{ id: string; mode: "move" | "size"; sx: number; sy: number; ox: number; oy: number; ow: number; oh: number } | null>(null);
   const hist = useRef<Canvas[]>([]);
   const c = value;
-  const commit = useCallback((next: Canvas) => { hist.current.push(c); if (hist.current.length > 50) hist.current.shift(); onChange(next); }, [c, onChange]);
+  const commit = useCallback((next: Canvas) => { future.current = []; hist.current.push(c); if (hist.current.length > 50) hist.current.shift(); onChange(next); }, [c, onChange]);
+  const undo = () => { const prev = hist.current.pop(); if (prev) { future.current.push(c); onChange(prev); } };
+  const redo = () => { const nx = future.current.pop(); if (nx) { hist.current.push(c); onChange(nx); } };
+  const dup = (el: El) => { const id = rid(); commit({ ...c, elements: [...c.elements, { ...el, id, x: el.x + 24, y: el.y + 24, locked: false }] }); setSel(id); };
+  const setEl = (id: string, patch: Partial<El>) => commit({ ...c, elements: c.elements.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+  const order = (id: string, front: boolean) => { const el = c.elements.find((x) => x.id === id)!; const rest = c.elements.filter((x) => x.id !== id); commit({ ...c, elements: front ? [...rest, el] : [el, ...rest] }); };
+  const zoomRef = useRef(1); zoomRef.current = zoom;
   // fit the page width to the space available
   useEffect(() => {
     const el = hostRef.current; if (!el) return;
-    const ro = new ResizeObserver(() => setScale(Math.min(1.6, Math.max(0.35, el.clientWidth / W))));
+    const ro = new ResizeObserver(() => setScale(Math.min(1.6, Math.max(0.35, el.clientWidth / W)) * zoomRef.current));
     ro.observe(el); return () => ro.disconnect();
-  }, [full]);
+  }, [full, zoom]);
   const pt = (e: React.PointerEvent): [number, number] => { const r = innerRef.current!.getBoundingClientRect(); return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]; };
   const grow = (y: number, cc: Canvas) => (y > cc.height - 200 ? { ...cc, height: Math.ceil((y + 600) / 100) * 100 } : cc);
 
   const down = (e: React.PointerEvent) => {
     if (e.button === 2) return;
     const [x, y] = pt(e);
-    if (tool === "pen" || tool === "hl") {
+    if (tool === "pen" || tool === "hl" || tool === "pencil") {
       (e.target as Element).setPointerCapture?.(e.pointerId);
-      cur.current = { c: tool === "hl" ? "#ffe066" : color, w: tool === "hl" ? 16 : size * (e.pressure && e.pointerType === "pen" ? 0.6 + e.pressure : 1), hl: tool === "hl", pts: [[x, y]] };
+      cur.current = { c: tool === "hl" ? "#ffe066" : color, w: tool === "hl" ? 16 : tool === "pencil" ? Math.max(1, size * 0.6) : size * (e.pressure && e.pointerType === "pen" ? 0.6 + e.pressure : 1), hl: tool === "hl", op: tool === "pencil" ? 0.65 : undefined, pts: [[x, y]] };
+      if (e.shiftKey) shapeStart.current = [x, y]; // Shift = a straight line
       force((n) => n + 1);
+    } else if (SHAPES.includes(tool)) {
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      shapeStart.current = [x, y]; cur.current = { c: color, w: size, pts: [[x, y]] }; force((n) => n + 1);
     } else if (tool === "erase") {
       (e.target as Element).setPointerCapture?.(e.pointerId);
       cur.current = { c: "", w: 0, pts: [[x, y]] }; eraseAt(x, y);
-    } else if (tool === "text" && e.target === e.currentTarget) {
-      const id = rid(); commit(grow(y, { ...c, elements: [...c.elements, { id, type: "text", x, y, w: 360, content: "" }] })); setEditing(id); setSel(id); setTool("select");
+    } else if (tool === "text" || tool === "sticky") {
+      newBox(x, y, tool === "sticky" ? { bg: "#fff3a3", w: 240 } : {}); setTool("select");
     } else if (tool === "select" && e.target === e.currentTarget) { setSel(null); setEditing(null); }
   };
+  const newBox = (x: number, y: number, extra: Partial<El> = {}, content = "") => {
+    const id = rid(); commit(grow(y, { ...c, elements: [...c.elements, { id, type: "text", x, y: Math.max(0, y - 16), w: 360, content, ...extra }] })); setEditing(id); setSel(id);
+  };
+  // stroke eraser removes whole strokes it touches; point eraser rubs out just the bit under it (splitting the stroke)
   const eraseAt = (x: number, y: number) => {
-    const keep = c.strokes.filter((s) => !s.pts.some((p) => Math.hypot(p[0] - x, p[1] - y) < 12 + s.w));
-    if (keep.length !== c.strokes.length) onChange({ ...c, strokes: keep });
+    const r = eraser.r, hit = (p: [number, number], s: Stroke) => Math.hypot(p[0] - x, p[1] - y) < r + s.w / 2;
+    if (eraser.mode === "stroke") {
+      const keep = c.strokes.filter((s) => !s.pts.some((p) => hit(p, s)));
+      if (keep.length !== c.strokes.length) onChange({ ...c, strokes: keep });
+      return;
+    }
+    let changed = false; const out: Stroke[] = [];
+    for (const s of c.strokes) {
+      if (!s.pts.some((p) => hit(p, s))) { out.push(s); continue; }
+      changed = true; let run: [number, number][] = [];
+      // densify so a long straight segment can be cut in the middle
+      const pts: [number, number][] = [];
+      s.pts.forEach((p, i) => { if (i) { const q = s.pts[i - 1], d = Math.hypot(p[0] - q[0], p[1] - q[1]), n = Math.floor(d / 4); for (let k = 1; k < n; k++) pts.push([q[0] + ((p[0] - q[0]) * k) / n, q[1] + ((p[1] - q[1]) * k) / n]); } pts.push(p); });
+      for (const p of pts) { if (hit(p, s)) { if (run.length > 1) out.push({ ...s, pts: run }); run = []; } else run.push(p); }
+      if (run.length > 1) out.push({ ...s, pts: run });
+    }
+    if (changed) onChange({ ...c, strokes: out });
   };
   const move = (e: React.PointerEvent) => {
     if (drag.current) {
@@ -75,12 +120,16 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     if (!cur.current) return;
     const [x, y] = pt(e);
     if (tool === "erase") { eraseAt(x, y); return; }
+    if (shapeStart.current) { cur.current.pts = shapePts(SHAPES.includes(tool) ? tool : "line", shapeStart.current, [x, y]); force((n) => n + 1); return; }
     cur.current.pts.push([x, y]); force((n) => n + 1);
   };
   const up = () => {
     if (drag.current) { hist.current.push(c); drag.current = null; return; }
-    const s = cur.current; cur.current = null;
-    if (s && s.c && s.pts.length) commit(grow(Math.max(...s.pts.map((p) => p[1])), { ...c, strokes: [...c.strokes, s] }));
+    const s = cur.current; cur.current = null; const wasShape = shapeStart.current && tool === "arrow"; shapeStart.current = null;
+    if (s && s.c && s.pts.length) {
+      const extra = wasShape && s.pts.length === 2 ? [{ ...s, pts: arrowHead(s.pts[0], s.pts[1]) }] : [];
+      commit(grow(Math.max(...s.pts.map((p) => p[1])), { ...c, strokes: [...c.strokes, s, ...extra] }));
+    }
     force((n) => n + 1);
   };
   const startDrag = (e: React.PointerEvent, el: El, mode: "move" | "size") => { e.stopPropagation(); (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { id: el.id, mode, sx: e.clientX, sy: e.clientY, ox: el.x, oy: el.y, ow: el.w, oh: el.h ?? 200 }; setSel(el.id); };
@@ -96,54 +145,97 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest?.("textarea,input")) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { const prev = hist.current.pop(); if (prev) { e.preventDefault(); onChange(prev); } }
-      if ((e.key === "Delete" || e.key === "Backspace") && sel) { e.preventDefault(); commit({ ...c, elements: c.elements.filter((x) => x.id !== sel) }); setSel(null); }
+      if ((e.target as HTMLElement)?.closest?.("textarea,input,select,[contenteditable]")) return;
+      if (!hostRef.current?.isConnected) return;
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
+      const el = c.elements.find((x) => x.id === sel);
+      if (mod && k === "c" && el) clip.current = el;
+      if (mod && k === "d" && el) { e.preventDefault(); dup(el); }
+      if (mod && k === "v" && clip.current && !e.defaultPrevented) { /* boxes paste via the paste handler below */ }
+      // only Delete removes a whole box (Backspace never does, so you can't lose a box by accident)
+      if (e.key === "Delete" && el && !el.locked) { e.preventDefault(); commit({ ...c, elements: c.elements.filter((x) => x.id !== sel) }); setSel(null); }
+      if (e.key === "Enter" && el?.type === "text") { e.preventDefault(); setEditing(el.id); }
       if (e.key === "Escape" && full && !board) setFull(false);
     };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
   });
   const paper = c.paper ?? "lined";
-  const bg = paper === "lined" ? "repeating-linear-gradient(to bottom, transparent 0 31px, #c9d6f0 31px 32px)" : paper === "grid" ? "linear-gradient(#dde5f5 1px, transparent 1px) 0 0/32px 32px, linear-gradient(90deg, #dde5f5 1px, transparent 1px) 0 0/32px 32px" : "none";
+  const bg = paper === "dots" ? "radial-gradient(#b9c4dc 1.2px, transparent 1.4px) 0 0/24px 24px" : paper === "lined" ? "repeating-linear-gradient(to bottom, transparent 0 31px, #c9d6f0 31px 32px)" : paper === "grid" ? "linear-gradient(#dde5f5 1px, transparent 1px) 0 0/32px 32px, linear-gradient(90deg, #dde5f5 1px, transparent 1px) 0 0/32px 32px" : "none";
   const COLORS = ["#1b2a6b", "#111111", "#d83a3a", "#1f9d55", "#1e5bd8", "#9b4dca", "#e07b00"];
+  const selEl = c.elements.find((x) => x.id === sel);
+  const ins = (text: string) => { if (selEl?.type === "text") setEl(selEl.id, { content: (selEl.content ?? "") + (selEl.content ? "\n" : "") + text }); else newBox(40, Math.max(40, ...c.elements.map((x) => x.y + (x.h ?? 100))) + 20, {}, text); };
+  const S = { height: 30, borderRadius: 8, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" } as const;
   const toolbar = (
     <div className={u.row} style={{ gap: 4, flexWrap: "wrap", alignItems: "center", padding: "6px 8px", borderRadius: 10, background: "var(--surface)", position: "sticky", top: 0, zIndex: 3 }}>
-      {([["select", "↖ Select"], ["pen", "✒ Pen"], ["hl", "🖍 Highlight"], ["erase", "⌫ Eraser"], ["text", "T Text box"]] as const).map(([k, l]) => <button key={k} className="pill" data-active={tool === k} onClick={() => setTool(k)} style={{ height: 30 }}>{l}</button>)}
-      <span style={{ width: 6 }} />
-      {COLORS.map((x) => <button key={x} onClick={() => { setColor(x); if (tool !== "pen") setTool("pen"); }} title="Pen colour" style={{ width: 20, height: 20, borderRadius: 99, background: x, border: color === x ? "2px solid var(--accent)" : "1px solid #888" }} />)}
-      <select value={size} onChange={(e) => setSize(Number(e.target.value))} style={{ height: 30, borderRadius: 8, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" }}>{[1.5, 2.5, 4, 7, 12].map((x) => <option key={x} value={x}>{x < 2 ? "fine" : x < 3 ? "medium" : x < 5 ? "thick" : x < 8 ? "marker" : "huge"}</option>)}</select>
+      {([["select", "↖ Select", "Click a box to edit it, double-click the page to write"], ["text", "T Text", "Click anywhere to type"], ["pen", "✒ Pen", ""], ["pencil", "✏ Pencil", ""], ["hl", "🖍 Highlight", ""], ["erase", "⌫ Eraser", ""]] as const).map(([k, l, t]) => <button key={k} className="pill" title={t} data-active={tool === k} onClick={() => setTool(k)} style={{ height: 30 }}>{l}</button>)}
+      {tool === "erase" && <>
+        <select value={eraser.mode} onChange={(e) => setEraser({ ...eraser, mode: e.target.value as "stroke" | "point" })} style={S} title="Stroke eraser removes whole strokes; point eraser rubs out just what it touches"><option value="stroke">Stroke eraser</option><option value="point">Point eraser</option></select>
+        <select value={eraser.r} onChange={(e) => setEraser({ ...eraser, r: Number(e.target.value) })} style={S}>{[[4, "Tiny"], [8, "Small"], [12, "Medium"], [22, "Large"], [40, "Huge"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      </>}
+      <select value={SHAPES.includes(tool) ? tool : ""} onChange={(e) => e.target.value && setTool(e.target.value as Tool)} style={S} title="Shapes (or hold Shift with the pen for a straight line)"><option value="">◇ Shapes</option><option value="line">／ Line</option><option value="arrow">→ Arrow</option><option value="rect">▭ Rectangle</option><option value="ellipse">◯ Ellipse</option></select>
+      <span style={{ width: 4 }} />
+      {COLORS.map((x) => <button key={x} onClick={() => { setColor(x); if (!["pen", "pencil", ...SHAPES].includes(tool)) setTool("pen"); }} title="Pen colour" style={{ width: 20, height: 20, borderRadius: 99, background: x, border: color === x ? "2px solid var(--accent)" : "1px solid #888" }} />)}
+      <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="Any colour" style={{ width: 26, height: 26, padding: 0, border: "none", background: "none" }} />
+      <select value={size} onChange={(e) => setSize(Number(e.target.value))} style={S}>{[1, 1.5, 2.5, 4, 7, 12, 20].map((x) => <option key={x} value={x}>{x < 1.2 ? "hairline" : x < 2 ? "fine" : x < 3 ? "medium" : x < 5 ? "thick" : x < 8 ? "marker" : x < 15 ? "huge" : "giant"}</option>)}</select>
+      <select value="" onChange={(e) => { const v = e.target.value; e.target.value = ""; const d = new Date();
+        const m: Record<string, string> = { todo: "- [ ] ", imp: "⭐ **Important:** ", q: "❓ **Question:** ", def: "📖 **Definition:** ", rem: "🔔 **Remember for later:** ", date: d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }), time: d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }), table: "| | | |\n|---|---|---|\n| | | |\n| | | |", eq: "$$ y = mx + c $$", plot: "```plot\ny = x^2\n```", link: "[link text](https://)", hr: "---" };
+        if (m[v]) ins(m[v]); }} style={S} title="Tags and inserts"><option value="">🏷 Tag / insert</option><option value="todo">☐ To-do</option><option value="imp">⭐ Important</option><option value="q">❓ Question</option><option value="def">📖 Definition</option><option value="rem">🔔 Remember</option><option value="date">📅 Date</option><option value="time">🕒 Time</option><option value="table">▦ Table</option><option value="eq">∑ Equation</option><option value="plot">📈 Graph</option><option value="link">🔗 Link</option><option value="hr">― Divider</option></select>
+      <button className="pill" style={{ height: 30 }} onClick={() => setTool("sticky")} data-active={tool === "sticky"} title="Click the page to place a sticky note">🗒 Sticky</button>
       <label className="pill" style={{ height: 30, cursor: "pointer" }}>🖼 Picture<input type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void addImages(e.target.files); e.target.value = ""; }} /></label>
-      <button className="pill" style={{ height: 30 }} onClick={() => setBoard(true)} title="A big whiteboard you can fill and wipe">🧑‍🏫 Whiteboard</button>
-      <select value={paper} onChange={(e) => onChange({ ...c, paper: e.target.value as Canvas["paper"] })} style={{ height: 30, borderRadius: 8, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" }}><option value="lined">Lined</option><option value="grid">Grid</option><option value="plain">Plain</option></select>
-      <button className="pill" style={{ height: 30 }} onClick={() => { const prev = hist.current.pop(); if (prev) onChange(prev); }} title="Undo (Ctrl+Z)">↶</button>
-      {sel && <button className="pill" style={{ height: 30 }} onClick={() => { commit({ ...c, elements: c.elements.filter((x) => x.id !== sel) }); setSel(null); }}>Delete box</button>}
+      <button className="pill" style={{ height: 30 }} onClick={() => setBoard(true)} title="A big whiteboard you can fill and wipe (your page is kept)">🧑‍🏫 Whiteboard</button>
+      <select value={paper} onChange={(e) => onChange({ ...c, paper: e.target.value as Canvas["paper"] })} style={S}><option value="lined">Lined</option><option value="grid">Grid</option><option value="dots">Dotted</option><option value="plain">Plain</option></select>
+      <select value={c.pageColor ?? "#fffef9"} onChange={(e) => onChange({ ...c, pageColor: e.target.value })} style={S} title="Page colour">{[["#fffef9", "White"], ["#fdf6e3", "Cream"], ["#eef6ff", "Blue"], ["#effaf0", "Green"], ["#fff0f3", "Pink"], ["#f3f3f3", "Grey"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      <button className="pill" style={{ height: 30 }} onClick={undo} title="Undo (Ctrl+Z)">↶</button>
+      <button className="pill" style={{ height: 30 }} onClick={redo} title="Redo (Ctrl+Y)">↷</button>
+      <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.max(0.5, +(zoom - 0.25).toFixed(2)))} title="Zoom out">−</button>
+      <small className="label" style={{ minWidth: 34, textAlign: "center" }}>{Math.round(zoom * 100)}%</small>
+      <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.min(3, zoom + 0.25))} title="Zoom in">+</button>
       <span style={{ flex: 1 }} />
       <button className="pill" data-active={full} style={{ height: 30 }} onClick={() => setFull(!full)}>{full ? "⤡ Exit full screen" : "⤢ Full screen"}</button>
+      {selEl && <div style={{ display: "flex", gap: 4, flexWrap: "wrap", width: "100%", alignItems: "center" }}>
+        <small className="label">Selected {selEl.type === "text" ? "box" : "picture"}:</small>
+        {selEl.type === "text" && <>
+          <button className="pill" style={{ height: 28 }} onClick={() => setEditing(selEl.id)}>✎ Edit text</button>
+          <select value={selEl.fs ?? 16} onChange={(e) => setEl(selEl.id, { fs: Number(e.target.value) })} style={S} title="Text size">{[12, 14, 16, 20, 24, 32, 44].map((x) => <option key={x} value={x}>{x}px</option>)}</select>
+          <select value={selEl.bg ?? ""} onChange={(e) => setEl(selEl.id, { bg: e.target.value || undefined })} style={S} title="Box colour"><option value="">No fill</option><option value="#fff3a3">Yellow</option><option value="#d7ecff">Blue</option><option value="#dcf5dc">Green</option><option value="#ffe0e6">Pink</option><option value="#eee">Grey</option></select>
+        </>}
+        <button className="pill" style={{ height: 28 }} onClick={() => dup(selEl)} title="Ctrl+D">⧉ Duplicate</button>
+        <button className="pill" style={{ height: 28 }} onClick={() => order(selEl.id, true)}>⬆ Front</button>
+        <button className="pill" style={{ height: 28 }} onClick={() => order(selEl.id, false)}>⬇ Back</button>
+        <button className="pill" style={{ height: 28 }} data-active={!!selEl.locked} onClick={() => setEl(selEl.id, { locked: !selEl.locked })}>{selEl.locked ? "🔒 Locked" : "🔓 Lock"}</button>
+        {!selEl.locked && <button className="pill" style={{ height: 28 }} onClick={() => { commit({ ...c, elements: c.elements.filter((x) => x.id !== sel) }); setSel(null); setEditing(null); }}>🗑 Delete box</button>}
+      </div>}
     </div>
   );
   const page = (
     <div ref={hostRef} style={{ overflow: "auto", flex: 1, minWidth: 0 }}
-      onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length && !editing) { e.preventDefault(); void addImages(fs); } else if (!editing && e.clipboardData.getData("text").trim() && !(e.target as HTMLElement).closest("textarea")) { e.preventDefault(); const y = Math.max(40, ...c.elements.map((x) => x.y + (x.h ?? 100))) + 20; commit(grow(y, { ...c, elements: [...c.elements, { id: rid(), type: "text", x: 40, y, w: 600, content: e.clipboardData.getData("text") }] })); } }}
+      onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length && !editing) { e.preventDefault(); void addImages(fs); } else if (!editing && clip.current && !e.clipboardData.getData("text").trim()) { e.preventDefault(); dup(clip.current); } else if (!editing && e.clipboardData.getData("text").trim() && !(e.target as HTMLElement).closest("textarea")) { e.preventDefault(); const y = Math.max(40, ...c.elements.map((x) => x.y + (x.h ?? 100))) + 20; commit(grow(y, { ...c, elements: [...c.elements, { id: rid(), type: "text", x: 40, y, w: 600, content: e.clipboardData.getData("text") }] })); } }}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const r = innerRef.current!.getBoundingClientRect(); void addImages(e.dataTransfer.files, [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]); }}>
       <div style={{ width: W * scale, height: c.height * scale, position: "relative" }}>
         <div ref={(el) => { innerRef.current = el; if (pageRef) (pageRef as React.MutableRefObject<HTMLDivElement | null>).current = el; }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-          style={{ width: W, height: c.height, transform: `scale(${scale})`, transformOrigin: "0 0", position: "absolute", background: `#fffef9`, backgroundImage: bg === "none" ? undefined : bg, color: "#1a1a1a", borderRadius: 6, touchAction: tool === "select" ? "auto" : "none", cursor: tool === "pen" || tool === "hl" ? "crosshair" : tool === "erase" ? "cell" : tool === "text" ? "text" : "default", boxShadow: "0 8px 30px rgba(0,0,0,.35)" }}>
+          onMouseDown={(e) => { if (tool === "text" || tool === "sticky") e.preventDefault(); }}
+          onDoubleClick={(e) => { if (e.target === e.currentTarget && (tool === "select" || tool === "text")) { const [x, y] = pt(e as unknown as React.PointerEvent); newBox(x, y); } }}
+          style={{ width: W, height: c.height, transform: `scale(${scale})`, transformOrigin: "0 0", position: "absolute", background: bg === "none" ? (c.pageColor ?? "#fffef9") : `${bg}, ${c.pageColor ?? "#fffef9"}`, color: "#1a1a1a", borderRadius: 6, touchAction: tool === "select" ? "auto" : "none", cursor: tool === "erase" ? "cell" : tool === "text" || tool === "sticky" ? "text" : tool === "select" ? "default" : "crosshair", boxShadow: "0 8px 30px rgba(0,0,0,.35)" }}>
           {c.elements.map((el) => (
-            <div key={el.id} onPointerDown={(e) => { if (tool === "select" || tool === "text") { e.stopPropagation(); setSel(el.id); } }} onDoubleClick={() => { if (el.type === "text") { setEditing(el.id); setSel(el.id); } }}
-              style={{ position: "absolute", left: el.x, top: el.y, width: el.w, height: el.type === "image" ? el.h : undefined, outline: sel === el.id ? "1.5px dashed #1e5bd8" : undefined, pointerEvents: tool === "pen" || tool === "hl" || tool === "erase" ? "none" : "auto", padding: el.type === "text" ? "4px 6px" : 0, fontSize: 16, lineHeight: "32px" }}>
-              {sel === el.id && tool === "select" && <span onPointerDown={(e) => startDrag(e, el, "move")} title="Drag to move" style={{ position: "absolute", top: -14, left: -2, height: 14, width: 44, background: "#1e5bd8", borderRadius: "6px 6px 0 0", cursor: "move", color: "#fff", fontSize: 10, textAlign: "center", lineHeight: "14px" }}>⠿ move</span>}
+            <div key={el.id} onPointerDown={(e) => { if (tool === "select" || tool === "text" || tool === "sticky") { e.stopPropagation(); if (el.type === "text" && editing !== el.id && (sel === el.id || tool !== "select") && !el.locked) setEditing(el.id); setSel(el.id); if (tool !== "select") setTool("select"); } }}
+              onMouseDown={(e) => { if (editing !== el.id) e.preventDefault(); /* keep focus in the box that's opening */ }}
+              onDoubleClick={(e) => { e.stopPropagation(); if (el.type === "text") { setEditing(el.id); setSel(el.id); } }}
+              style={{ position: "absolute", left: el.x, top: el.y, width: el.w, height: el.type === "image" ? el.h : undefined, outline: sel === el.id ? "1.5px dashed #1e5bd8" : undefined, pointerEvents: tool === "select" || tool === "text" || tool === "sticky" ? "auto" : "none", padding: el.type === "text" ? "4px 6px" : 0, fontSize: el.fs ?? 16, lineHeight: el.fs && el.fs > 20 ? 1.3 : "32px", background: el.bg, borderRadius: el.bg ? 6 : undefined, boxShadow: el.bg ? "0 2px 6px rgba(0,0,0,.15)" : undefined }}>
+              {sel === el.id && tool === "select" && !el.locked && <span onPointerDown={(e) => startDrag(e, el, "move")} title="Drag to move" style={{ position: "absolute", top: -14, left: -2, height: 14, width: 44, background: "#1e5bd8", borderRadius: "6px 6px 0 0", cursor: "move", color: "#fff", fontSize: 10, textAlign: "center", lineHeight: "14px" }}>⠿ move</span>}
               {el.type === "image"
                 ? <img src={el.src} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "contain", userSelect: "none" }} /> // eslint-disable-line @next/next/no-img-element
                 : editing === el.id
                   ? <textarea autoFocus value={el.content ?? ""} onBlur={() => { setEditing(null); if (!el.content?.trim()) onChange({ ...c, elements: c.elements.filter((x) => x.id !== el.id) }); }} onChange={(e) => onChange({ ...c, elements: c.elements.map((x) => (x.id === el.id ? { ...x, content: e.target.value } : x)) })}
-                    style={{ width: "100%", minHeight: 64, font: "16px/32px var(--font-body)", background: "rgba(255,255,255,.85)", color: "#111", border: "1px solid #9ab", borderRadius: 4, resize: "vertical" }} placeholder="Type… (Markdown, $maths$, ```plot, ```mermaid)" />
+                    style={{ width: "100%", minHeight: 64, font: `${el.fs ?? 16}px/${el.fs && el.fs > 20 ? 1.3 : "32px"} var(--font-body)`, background: "rgba(255,255,255,.85)", color: "#111", border: "1px solid #9ab", borderRadius: 4, resize: "vertical" }} placeholder="Type… (Markdown, $maths$, ```plot, ```mermaid)" />
                   : <div className="note-ink-text" style={{ color: "#1a1a1a", minHeight: 32 }}>{el.content?.trim() ? <RichText text={el.content} /> : <span style={{ opacity: 0.4 }}>Empty box</span>}</div>}
-              {sel === el.id && tool === "select" && <span onPointerDown={(e) => startDrag(e, el, "size")} title="Drag to resize" style={{ position: "absolute", right: -6, bottom: -6, width: 12, height: 12, background: "#1e5bd8", borderRadius: 3, cursor: "nwse-resize" }} />}
+              {sel === el.id && tool === "select" && !el.locked && <span onPointerDown={(e) => startDrag(e, el, "size")} title="Drag to resize" style={{ position: "absolute", right: -6, bottom: -6, width: 12, height: 12, background: "#1e5bd8", borderRadius: 3, cursor: "nwse-resize" }} />}
             </div>
           ))}
           <svg width={W} height={c.height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-            {c.strokes.map((s, i) => <path key={i} d={path(s)} stroke={s.c} strokeWidth={s.w} fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={s.hl ? 0.4 : 1} />)}
-            {cur.current?.c && <path d={path(cur.current)} stroke={cur.current.c} strokeWidth={cur.current.w} fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={cur.current.hl ? 0.4 : 1} />}
+            {c.strokes.map((s, i) => <path key={i} d={path(s)} stroke={s.c} strokeWidth={s.w} fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={s.hl ? 0.4 : s.op ?? 1} />)}
+            {cur.current?.c && <path d={path(cur.current)} stroke={cur.current.c} strokeWidth={cur.current.w} fill="none" strokeLinecap="round" strokeLinejoin="round" opacity={cur.current.hl ? 0.4 : cur.current.op ?? 1} />}
           </svg>
         </div>
       </div>

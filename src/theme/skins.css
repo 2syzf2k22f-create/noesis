@@ -1012,3 +1012,8 @@ html[data-skin="signal"] [data-ui="menu"][data-menu="style"] [data-ui="menu-item
 html[data-skin="signal"] [data-ui="menu"][data-menu="style"] [data-ui="menu-item"][aria-checked="true"] small {
   color: #444;
 }
+
+/* mono on laptop widths: the centred menu pill sits on its own row under the top-right buttons, never under them */
+@media (min-width: 821px) and (max-width: 1599px) {
+  html[data-skin="mono"] [data-ui="nav"] { top: 74px !important; max-width: calc(100vw - 140px); overflow-x: auto; scrollbar-width: none; }
+}

@@ -60,6 +60,11 @@ export function NotesHub() {
         <div className={u.row} style={{ gap: 6 }}>
           <button className="pill" data-active="true" style={{ flex: 1, height: 38 }} onClick={() => void create("Blank")}>＋ New note</button>
           <button className="pill" style={{ height: 38 }} onClick={() => void create("Lesson")} title="A lesson note dated today">＋ Lesson</button>
+          <label className="pill" style={{ height: 38, cursor: "pointer" }} title="Import a OneNote page: in OneNote use File > Export (PDF, Word or Single File Web Page .mht), or screenshots. Several files make one page.">📥 Import<input type="file" multiple hidden accept=".pdf,.docx,.mht,.mhtml,.html,.htm,.txt,.md,image/*" onChange={async (e) => {
+            const fs = [...(e.target.files ?? [])]; e.target.value = ""; if (!fs.length) return;
+            try { const { importFiles } = await import("./importPage"); const r = await importFiles(fs); await create("Blank", { title: r.title, topic: "", canvas: r.canvas, body: r.body }); }
+            catch (err) { alert(`Couldn't import that file: ${(err as Error).message}`); }
+          }} /></label>
         </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes…" style={field} />
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{["all", ...SUBJ].map((s) => <button key={s} className="pill" style={{ height: 24, fontSize: 11 }} data-active={subject === s} onClick={() => setSubject(s)}>{s === "all" ? "All" : s}</button>)}</div>
@@ -123,7 +128,6 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
   const pageRef = useRef<HTMLDivElement | null>(null);
   const { changes } = useApolloN();
   const lastEdit = useRef(0);
-  const [auto, setAuto] = useState(true);
   const [saved, setSaved] = useState("");
   const [vers, setVers] = useState<A[] | null>(null);
   const [chat, setChat] = useState<string | null>(null);
@@ -136,23 +140,28 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
     lastEdit.current = Date.now();
     setN((x: A) => ({ ...x, ...patch })); setSaved("Saving…");
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(async () => { await api({ action: "update", id, ...patch }); setSaved("Saved"); onChanged(); }, 700);
+    timer.current = setTimeout(async () => { timer.current = null; await api({ action: "update", id, ...patch }); setSaved("Saved"); onChanged(); }, 700);
   }, [id, onChanged]);
   // Apollo edited the note (e.g. added a diagram from the side chat): pick it up unless you're mid-edit
-  useEffect(() => { if (Date.now() - lastEdit.current < 4000) return; fetch(`/api/notes?id=${id}`).then((r) => r.json()).then((j) => { if (!j.error) setN((x: A) => ({ ...x, canvas: j.canvas, body: j.body, allocation: j.allocation })); }).catch(() => {}); }, [changes, id]);
-  useEffect(() => { queueMicrotask(() => { try { setAuto(localStorage.getItem("noesis.autoFile") !== "0"); } catch {} }); }, []);
-  // filing: 90 s after you stop editing, Apollo reads the whole page (a picture of it too) and proposes where each part belongs
+  // only take the server's copy when it was changed after our last save (never while a save is pending), so a
+  // stale copy can't wipe what's on the page (this was the "page gone after the whiteboard" bug)
   useEffect(() => {
-    if (!auto || !n) return;
-    const t = setInterval(async () => {
-      if (!lastEdit.current || Date.now() - lastEdit.current < 90_000) return;
-      lastEdit.current = 0;
-      let snapshot: string | undefined;
-      try { if (pageRef.current) { const { toJpeg } = await import("html-to-image"); snapshot = await toJpeg(pageRef.current, { quality: 0.7, pixelRatio: 0.8, backgroundColor: "#fffef9" }); } } catch {}
-      void api({ action: "analyse", id, snapshot });
-    }, 15_000);
-    return () => clearInterval(t);
-  }, [auto, id, n]);
+    if (Date.now() - lastEdit.current < 4000 || timer.current) return;
+    const since = lastEdit.current;
+    fetch(`/api/notes?id=${id}`).then((r) => r.json()).then((j) => {
+      if (j.error || lastEdit.current !== since || timer.current) return;
+      const newer = !since || Date.parse(j.updated_at ?? 0) > since + 1500;
+      setN((x: A) => ({ ...x, allocation: j.allocation, ...(newer ? { body: j.body, ...(j.canvas ? { canvas: j.canvas } : {}) } : {}) }));
+    }).catch(() => {});
+  }, [changes, id]);
+  // filing happens only when you mark the note finished (Apollo reads the whole page, a picture of it too, and proposes where each part belongs)
+  const finish = async () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; await api({ action: "update", id, title: n.title, body: n.body, canvas: n.canvas }); }
+    let snapshot: string | undefined;
+    try { if (pageRef.current) { const { toJpeg } = await import("html-to-image"); snapshot = await toJpeg(pageRef.current, { quality: 0.7, pixelRatio: 0.8, backgroundColor: "#fffef9" }); } } catch {}
+    await api({ action: "analyse", id, snapshot, finished: true });
+    setN((x: A) => ({ ...x, allocation: { ...(x.allocation ?? {}), finished_at: new Date().toISOString(), status: "analysing" } }));
+  };
   if (!n) return <div className="label">Loading…</div>;
   const wrap = (a: string, b = a) => { const t = area.current; if (!t) return; const s = t.selectionStart, e = t.selectionEnd; const body = n.body.slice(0, s) + a + n.body.slice(s, e) + b + n.body.slice(e); save({ body }); setTimeout(() => { t.focus(); t.setSelectionRange(s + a.length, e + a.length); }, 0); };
   const pasteImg = async (f: File) => {
@@ -181,8 +190,9 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
       </div>
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
         {[["page", "✒ Page"], ["edit", "Text"], ["split", "Split"], ["read", "Read"]].map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k as "edit")}>{l}</button>)}
-        <label className="label" style={{ display: "inline-flex", gap: 4, alignItems: "center", marginLeft: 8 }} title="After you finish editing, Apollo suggests which spec statements each part of the note belongs to. You confirm first."><input type="checkbox" checked={auto} onChange={(e) => { setAuto(e.target.checked); try { localStorage.setItem("noesis.autoFile", e.target.checked ? "1" : "0"); } catch {} }} />Auto-file into the spec</label>
-        <button className="pill" onClick={async () => { let snapshot: string | undefined; try { if (pageRef.current) { const { toJpeg } = await import("html-to-image"); snapshot = await toJpeg(pageRef.current, { quality: 0.7, pixelRatio: 0.8, backgroundColor: "#fffef9" }); } } catch {} await api({ action: "analyse", id, snapshot }); alert("Apollo is reading this note and will suggest where each part belongs (shown here to confirm)."); }}>📌 File it now</button>
+        {(() => { const f = n.allocation?.finished_at, edited = f && n.updated_at && Date.parse(n.updated_at) > Date.parse(f) + 5000;
+          return <button className="pill" data-active={!f || edited ? "true" : undefined} onClick={() => void finish()} title="When the note is finished, Apollo reads it properly and suggests which spec statements each part belongs to. You confirm before anything is filed.">
+            {!f ? "✅ Mark finished & file" : edited ? "✅ Edited since finished: re-file" : n.allocation?.status === "analysing" ? "⏳ Reading your note…" : "✓ Finished (file again)"}</button>; })()}
         {mode !== "read" && mode !== "page" && <>
           <span style={{ width: 8 }} />
           <button className="pill" onClick={() => wrap("**")}><b>B</b></button>

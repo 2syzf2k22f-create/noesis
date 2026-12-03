@@ -71,9 +71,10 @@ export const TOOLS2: Def[] = [
   {
     name: "propose_note_allocation",
     description: "Propose where the parts of one of Reg's notes belong: items [{excerpt (clean, self-contained), codes [{subject, code}] (one or more spec statements), reason}]. Shown to him to confirm; nothing is filed until he does.",
-    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional() })).min(1).max(30) },
+    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional(), confidence: z.enum(["high", "medium", "low"]).optional() })).min(1).max(30) },
     async run(ctx, a) {
-      await ctx.store.update("notes", a.note_id, { allocation: { status: "proposed", items: a.items, at: nowIso() }, analysed_at: nowIso() });
+      const cur = await ctx.store.get("notes", a.note_id);
+      await ctx.store.update("notes", a.note_id, { allocation: { finished_at: cur?.allocation?.finished_at, status: "proposed", items: a.items, at: nowIso() }, analysed_at: nowIso() });
       return { proposed: a.items.length };
     },
   },
