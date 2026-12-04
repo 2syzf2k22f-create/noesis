@@ -14,6 +14,8 @@ const RULES = `How to read a page (never edit anything in OneNote; the PC is his
   * Then zoom in so text is readable (pc_keys "ctrl+alt+=" / OneNote zoom to 150-200%) and screenshot piece by piece (scroll down and across) so every box, label, axis and annotation is legible. Use pc_ocr on a region if needed.
   * NEVER write "text too small", "not legible" or a vague overview: zoom further until you can read it, and transcribe it. If something truly can't be read after zooming, say exactly which part.
   * Save with save_onenote_page (notebook, section, page, subject, text = ALL the words on the page incl. printout text, LaTeX for maths, visual = every diagram/graph described precisely: axes, curves, shifts, labels, shaded areas, what it shows; and any handwriting transcribed), fp. Long is fine: completeness matters more than brevity. Reset zoom afterwards (ctrl+alt+0).
+- Scrolling: click once on an empty part of the page body first, then use pc_keys "pagedown" (or "ctrl+end" to check the bottom); if that fails try pc_scroll with the mouse over the page body, then the arrow keys. Try all three before giving up. Never conclude a page is just its cover because one scroll method failed.
+- Navigating notebooks: if the notebook list toggles or won't open, use the notebook drop-down at the top-left, or Ctrl+G (navigation pane), or search the page title with Ctrl+E. Don't skip a notebook because one click misbehaved.
 - Don't summarise pages back; this runs in the background.`;
 
 const running = async (store: Store) => (await store.list("jobs", { order: { col: "created_at", asc: false }, limit: 50 }).catch(() => [] as Row[])).some((j) => j.input?.onenote_pull && ["queued", "running"].includes(j.status));
@@ -34,8 +36,17 @@ export async function queueOneNotePull(store: Store, how: How = "scan") {
 /** The next section of a chunked scan, in its own run. */
 export async function queueOneNoteSection(store: Store, how: How, remaining: { notebook: string; section: string }[]) {
   const [cur, ...rest] = remaining;
+  // pages already on file that were captured badly (or before fingerprints): these MUST be read properly this run
+  const st = await store.get("settings", "main").catch(() => null);
+  const fps: Record<string, string> = st?.data?.onenote_fp ?? {};
+  const mustRead = (await store.list("notes", { limit: 3000 }).catch(() => [] as Row[])).filter((n) => {
+    const k = String(n.external_id ?? "");
+    if (!k.startsWith(`onenote-screen:${cur.notebook}/${cur.section}/`) || n.deleted_at) return false;
+    const body = String(n.body ?? "");
+    return !fps[k.slice(15)] || body.length < 1500 || /too small|not legible|illegible|unreadable|only the cover/i.test(body);
+  }).map((n) => n.title);
   const rule = how === "reread" ? "Read, screenshot and save EVERY page in this section, ignoring fingerprints (still pass fp)." : "Only screenshot and save pages that are NEW or CHANGED (call onenote_known_pages first, with notebook set).";
-  await job(store, `OneNote: ${cur.notebook} › ${cur.section}`, `[OneNote ${how} — ONE SECTION] Background job: never stop to ask. Do ONLY the section "${cur.section}" in the "${cur.notebook}" notebook's Content Library: every page in it, in order. ${rule}\n${RULES}\nWhen this section is done, call onenote_next_section with how="${how}" and remaining = ${JSON.stringify(rest)} (keep the order). Then reply with one line: section, new N, changed N, unchanged N.`);
+  await job(store, `OneNote: ${cur.notebook} › ${cur.section}`, `[OneNote ${how} — ONE SECTION] Background job: never stop to ask. Do ONLY the section "${cur.section}" in the "${cur.notebook}" notebook's Content Library: every page in it, in order. ${rule}${mustRead.length ? `\nThese ${mustRead.length} pages are on file but were NOT captured properly (or have no fingerprint), so you MUST read them in full now, whatever the fingerprint rule says: ${mustRead.map((t) => `"${t}"`).join(", ")}.` : ""}\n${RULES}\nWhen this section is done, call onenote_next_section with how="${how}" and remaining = ${JSON.stringify(rest)} (keep the order). Then reply with one line: section, new N, changed N, unchanged N.`);
 }
 
 /** Monthly: a full re-read 30 days after the last one, on a weekday from 16:30 (after the 16:10 pull). */
