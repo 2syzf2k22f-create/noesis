@@ -21,7 +21,7 @@ export async function GET() {
   const limited = (await s.list("jobs", { eq: { status: "rate_limited" }, order: { col: "retry_at", asc: true }, limit: 1 }))[0];
   return Response.json({
     configured: true, store: s.kind, env: envReport(), db,
-    relay: { online, lastHeartbeat: row?.last_heartbeat ?? null, busy: !!row?.info?.busy, host: row?.info?.host ?? null },
+    relay: { online, version: row?.version ?? null, commit: row?.info?.commit ?? null, lastHeartbeat: row?.last_heartbeat ?? null, busy: !!row?.info?.busy, host: row?.info?.host ?? null },
     queued, backAt: limited?.retry_at ?? null,
     plan: row?.info?.plan ?? null, planAt: row?.info?.plan_at ?? null,
     tokens: { today: sum(startOfDay), week: sum(now - 7 * DAY), last: usage[0] ? usage[0].tokens_in + usage[0].tokens_out : null },

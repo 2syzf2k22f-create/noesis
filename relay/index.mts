@@ -1,7 +1,7 @@
 // NOESIS relay: runs on the home PC. Picks Apollo jobs from the database, runs them
 // through Claude Code on the Pro plan, streams the reply back, and keeps a heartbeat.
 import { writeFileSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, execSync } from "node:child_process";
 import { hostname } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -58,11 +58,13 @@ let busy = false;
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
+// which code this relay is running (shown in the app's corner so he can see it's up to date)
+const COMMIT = (() => { try { return execSync("git rev-parse --short HEAD", { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return null; } })();
 async function heartbeat() {
   try {
     await store!.insert("relay_status", {
       id: "main", last_heartbeat: nowIso(), version: VERSION,
-      info: { host: hostname(), backend: backend.name, busy, building: buildBusy, plan, plan_at: plan ? nowIso() : null },
+      info: { commit: COMMIT, host: hostname(), backend: backend.name, busy, building: buildBusy, plan, plan_at: plan ? nowIso() : null },
     });
   } catch (e) {
     log("heartbeat failed:", (e as Error).message);

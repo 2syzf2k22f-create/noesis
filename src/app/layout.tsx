@@ -1,4 +1,5 @@
 import "katex/dist/katex.min.css";
+import { VersionBadge } from "@/shell/VersionBadge";
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Space_Grotesk, Syne, VT323 } from "next/font/google";
 import { ThemeProvider } from "@/theme/ThemeProvider";
@@ -56,6 +57,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AppShell>{children}</AppShell>
         </ThemeProvider>
         <SwRegister />
+        <VersionBadge />
       </body>
     </html>
   );
