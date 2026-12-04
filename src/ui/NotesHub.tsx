@@ -99,6 +99,7 @@ export function NotesHub() {
             {([["scan", "⟳ Check now", "New and changed pages"], ["full", "🔍 Check every section", "Walks every section; still only reads new or changed pages"], ["reread", "♻ Full re-read", "Reads EVERY page again (slower, more tokens): catches edits the change check can't see"]] as const).map(([k, l, t]) =>
               <button key={k} className="pill" style={{ height: 26, fontSize: 11 }} title={t} onClick={async () => { if (k === "reread" && !confirm("Re-read every OneNote page? It runs on your PC and takes a while.")) return; const r = await api({ action: "pull_onenote", full: k === "full", reread: k === "reread" }); alert(r.queued ? "Started on your PC." : r.note ?? "Couldn't start."); }}>{l}</button>)}
           </div>
+          <SectionScan />
           {tp && <TeacherPages onClose={() => setTp(false)} />}
         </details>
         <button className="pill" onClick={() => setMap(subject === "all" ? "Maths" : subject)}>🧠 Spec mind map{subject !== "all" ? ` (${subject})` : ""}</button>
@@ -300,5 +301,31 @@ function Allocation({ n, onDone }: { n: A; onDone: () => void }) {
       )}
       {links.length > 0 && <small className="label">Filed under: {[...new Set(links.map((l) => `${l.subject} ${l.spec_code}`))].join(" · ")}</small>}
     </>
+  );
+}
+
+/** Pick one OneNote section to scan again (e.g. Physics › Electricity). */
+function SectionScan() {
+  const [secs, setSecs] = useState<A[] | null>(null);
+  const [pick, setPick] = useState("");
+  const [all, setAll] = useState(true);
+  const [custom, setCustom] = useState({ notebook: "", section: "" });
+  useEffect(() => { void api({ action: "onenote_sections" }).then((j) => setSecs(Array.isArray(j) ? j : [])).catch(() => setSecs([])); }, []);
+  const go = async (notebook: string, section: string) => { const r = await api({ action: "pull_onenote_section", notebook, section, reread: all }); alert(r.queued ? `Scanning ${notebook} › ${section} on your PC now.` : r.note ?? "Couldn't start."); };
+  const sel = secs?.find((x) => `${x.notebook}/${x.section}` === pick);
+  return (
+    <div style={{ display: "grid", gap: 4, marginTop: 6 }}>
+      <small className="label">Scan one section</small>
+      <div style={{ display: "flex", gap: 4 }}>
+        <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ ...field, flex: 1, height: 28, fontSize: 12, minWidth: 0 }}>
+          <option value="">{secs === null ? "Loading…" : "Choose a section…"}</option>
+          {(secs ?? []).map((x) => <option key={`${x.notebook}/${x.section}`} value={`${x.notebook}/${x.section}`}>{x.notebook} › {x.section} ({x.pages})</option>)}
+          <option value="__other">Another section (type it)…</option>
+        </select>
+        <button className="pill" style={{ height: 28, fontSize: 11 }} disabled={!pick || (pick === "__other" && !(custom.notebook && custom.section))} onClick={() => void (sel ? go(sel.notebook, sel.section) : go(custom.notebook, custom.section))}>Scan</button>
+      </div>
+      {pick === "__other" && <div style={{ display: "flex", gap: 4 }}><input placeholder="Notebook" value={custom.notebook} onChange={(e) => setCustom({ ...custom, notebook: e.target.value })} style={{ ...field, flex: 1, height: 28, minWidth: 0 }} /><input placeholder="Section" value={custom.section} onChange={(e) => setCustom({ ...custom, section: e.target.value })} style={{ ...field, flex: 1, height: 28, minWidth: 0 }} /></div>}
+      <label style={{ display: "flex", gap: 4, alignItems: "center", fontSize: 12 }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Re-read every page (untick: only new, changed or badly captured)</label>
+    </div>
   );
 }

@@ -75,6 +75,8 @@ Then call propose_note_allocation ONCE with all parts. Don't file anything else:
     }
     case "links": return Response.json((await s.list("note_links", { eq: { note_id: b.id }, limit: 200 })));
     case "unlink": await s.remove("note_links", b.link_id); return Response.json({ ok: true });
+    case "onenote_sections": { const { knownSections } = await import("@/core/onenote"); return Response.json(await knownSections(s)); }
+    case "pull_onenote_section": { const { queueOneNoteOneSection } = await import("@/core/onenote"); return Response.json(await queueOneNoteOneSection(s, String(b.notebook), String(b.section), b.reread !== false)); }
     case "pull_onenote": { const { queueOneNotePull } = await import("@/core/onenote"); return Response.json(await queueOneNotePull(s, b.reread ? "reread" : b.full ? "full" : "scan")); }
     case "delete": await s.update("notes", b.id, { deleted_at: nowIso() }); return Response.json({ ok: true });
     case "restore": await s.update("notes", b.id, { deleted_at: null }); return Response.json({ ok: true });

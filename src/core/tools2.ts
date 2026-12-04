@@ -126,6 +126,12 @@ export const TOOLS2: Def[] = [
     async run(ctx, a) { const { queueOneNotePull } = await import("./onenote"); return queueOneNotePull(ctx.store, a.how ?? "scan"); },
   },
   {
+    name: "onenote_scan_section",
+    description: "Re-scan ONE OneNote Content Library section now (e.g. 'rescan my electricity pages'): notebook and section names as in onenote_known_pages keys (notebook/section/page). reread=true (default) reads every page again; false = only new/changed/badly captured.",
+    input: { notebook: z.string().max(200), section: z.string().max(200), reread: z.boolean().optional() },
+    async run(ctx, a) { const { queueOneNoteOneSection } = await import("./onenote"); return queueOneNoteOneSection(ctx.store, a.notebook, a.section, a.reread ?? true); },
+  },
+  {
     name: "onenote_next_section",
     description: "OneNote scans run ONE Content Library section per run. When you've finished the section you were given (or, on the first run, after listing the sections), call this with the sections still to do, in order (most urgent first, e.g. a section with a test coming up). It starts the next run automatically in a fresh context. Pass an empty list when everything's done.",
     input: { how: z.enum(["scan", "full", "reread"]), remaining: z.array(z.object({ notebook: z.string().max(200), section: z.string().max(200) })).max(200), done_note: z.string().max(300).optional() },

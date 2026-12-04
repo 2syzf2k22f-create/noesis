@@ -33,6 +33,24 @@ export async function queueOneNotePull(store: Store, how: How = "scan") {
   return { queued: true };
 }
 
+/** Scan just one section now (e.g. "rescan my electricity pages"): reread = every page again, else new/changed + badly captured. */
+export async function queueOneNoteOneSection(store: Store, notebook: string, section: string, reread = true) {
+  if (await running(store)) return { queued: false, note: "A OneNote scan is already running; try again when it's finished." };
+  await queueOneNoteSection(store, reread ? "reread" : "scan", [{ notebook, section }]);
+  return { queued: true };
+}
+
+/** The sections already known (from pages on file), for the section picker. */
+export async function knownSections(store: Store) {
+  const m = new Map<string, { notebook: string; section: string; pages: number }>();
+  for (const n of await store.list("notes", { limit: 3000 }).catch(() => [] as Row[])) {
+    const k = String(n.external_id ?? ""); if (!k.startsWith("onenote-screen:") || n.deleted_at) continue;
+    const [notebook, section] = k.slice(15).split("/"); const key = `${notebook}/${section}`;
+    m.set(key, { notebook, section, pages: (m.get(key)?.pages ?? 0) + 1 });
+  }
+  return [...m.values()].sort((a, b) => `${a.notebook}${a.section}`.localeCompare(`${b.notebook}${b.section}`, undefined, { numeric: true }));
+}
+
 /** The next section of a chunked scan, in its own run. */
 export async function queueOneNoteSection(store: Store, how: How, remaining: { notebook: string; section: string }[]) {
   const [cur, ...rest] = remaining;
