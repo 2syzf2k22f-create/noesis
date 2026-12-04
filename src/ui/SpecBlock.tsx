@@ -158,6 +158,7 @@ function Statement({ r, tests, onSet, onReviewed, onAsk }: { r: P; tests: any[];
       </div>
       {r.notes && <small style={{ whiteSpace: "pre-wrap", color: "var(--text-dim)" }}>{hasMath(r.notes) ? <RichText text={r.notes} /> : r.notes}</small>}
       {r.examples && <details><summary className="label" style={{ cursor: "pointer" }}>Examples</summary><small style={{ whiteSpace: "pre-wrap" }}>{r.examples}</small></details>}
+      <ScopeFor subject={r.subject} code={r.code} n={(r as P & { scope_items?: number }).scope_items ?? 0} />
       {e.notes > 0 && <NotesFor subject={r.subject} code={r.code} n={e.notes} />}
       {r.previous_text && <details><summary className="label" style={{ cursor: "pointer", color: "#f5a524" }}>Changed in the latest version</summary><small style={{ whiteSpace: "pre-wrap" }}>Before: {r.previous_text}</small></details>}
       <div className={u.row} style={{ flexWrap: "wrap", gap: 4 }}>
@@ -205,6 +206,21 @@ function NotesFor({ subject, code, n }: { subject: string; code: string; n: numb
         <small className="label">{l.source === "teacher" ? "Teacher's OneNote" : "Your note"}{l.title ? `: ${l.title}` : ""} · <a href={`/s/school/notes?open=${l.note_id}`}>open</a></small>
         <RichText text={String(l.excerpt)} />
       </div>)}
+    </details>
+  );
+}
+
+/** What exams actually ask about this statement (skills, follow-on parts, traps), loaded when opened. */
+function ScopeFor({ subject, code, n }: { subject: string; code: string; n: number }) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [rows, setRows] = useState<any[] | null>(null);
+  if (!n) return <small className="label" style={{ opacity: 0.6 }}>Exam scope not mapped yet</small>;
+  return (
+    <details onToggle={(ev) => { if ((ev.target as HTMLDetailsElement).open && !rows) fetch(`/api/spec?view=scope&subject=${encodeURIComponent(subject)}&code=${encodeURIComponent(code)}`).then((r) => r.json()).then((j) => setRows(j.scope ?? [])).catch(() => setRows([])); }}>
+      <summary className="label" style={{ cursor: "pointer" }}>🎯 Exam scope: what exams ask ({n})</summary>
+      {!rows ? <small className="label">Loading…</small> : <ul style={{ margin: "6px 0", paddingLeft: 20, display: "grid", gap: 4, fontSize: 14 }}>
+        {rows.map((x, i) => <li key={i}>{hasMath(String(x.skill ?? x)) ? <RichText text={String(x.skill ?? x)} inline /> : String(x.skill ?? x)}{x.example ? <div style={{ fontSize: 12.5, color: "var(--text-dim)" }}>e.g. {hasMath(String(x.example)) ? <RichText text={String(x.example)} inline /> : String(x.example)}</div> : null}{x.trap ? <div style={{ fontSize: 12.5, color: "#f5a524" }}>⚠ {String(x.trap)}</div> : null}</li>)}
+      </ul>}
     </details>
   );
 }

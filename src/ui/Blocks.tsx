@@ -9,6 +9,7 @@ import u from "./ui.module.css";
 import { useOptions } from "./useOptions";
 import { Agenda, CardMemory, Countdown, InboxList, Insights, ScoreHistory, Streaks, Tile, Timetable } from "./Blocks3";
 import dynamic from "next/dynamic";
+const TestResult = dynamic(() => import("./TestResult").then((m) => m.TestResult), { ssr: false });
 // Heavy blocks load only on the pages that use them (chess, geography, poker... are no longer in every page's download).
 const PracticeGames = dynamic(() => import("./StudyTools").then((m) => m.PracticeGames), { loading: () => <div className="label">Loading…</div> });
 const ExerciseLookup = dynamic(() => import("./ExerciseDemo").then((m) => m.ExerciseLookup), { loading: () => <div className="label">Loading…</div> });
@@ -307,14 +308,16 @@ function List({ p, rows, ctx, table }: { p: P; rows: Row[]; ctx: BlockCtx; table
 }
 
 function Table({ p, rows }: { p: P; rows: Row[] }) {
+  const [open, setOpen] = useState<Row | null>(null);
   if (!rows.length) return <NoData />;
   const cols: string[] = p.columns ?? Object.keys(rows[0]).filter((k) => !["id", "deleted_at", "updated_at"].includes(k)).slice(0, 5);
   return (
     <div className={u.tableWrap}>
       <table className={u.table}>
         <thead><tr>{cols.map((c) => <th key={c} className="label">{nice(c)}</th>)}</tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.id}>{cols.map((c) => <td key={c}>{cell(r[c])}</td>)}</tr>)}</tbody>
+        <tbody>{rows.map((r) => <tr key={r.id} onClick={p.detail === "school_test" ? () => setOpen(r) : undefined} style={p.detail ? { cursor: "pointer" } : undefined} title={p.detail ? "Click for details" : undefined}>{cols.map((c) => <td key={c}>{cell(r[c])}</td>)}</tr>)}</tbody>
       </table>
+      {open && <TestResult row={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }

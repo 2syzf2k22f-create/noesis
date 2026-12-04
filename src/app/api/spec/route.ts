@@ -9,6 +9,11 @@ export async function GET(req: NextRequest) {
   const s = storeOr503();
   if (s instanceof Response) return s;
   const subject = req.nextUrl.searchParams.get("subject") ?? undefined;
+  if (req.nextUrl.searchParams.get("view") === "scope" && subject) { // one statement's exam scope (loaded when opened)
+    const code = req.nextUrl.searchParams.get("code") ?? "";
+    const p = (await s.list("spec_points", { eq: { subject, code }, limit: 1 }))[0];
+    return Response.json({ scope: Array.isArray(p?.exam_scope) ? p.exam_scope : [] });
+  }
   if (req.nextUrl.searchParams.get("view") === "notes" && subject) {
     const code = req.nextUrl.searchParams.get("code") ?? "";
     const links = (await s.list("note_links", { eq: { subject }, limit: 3000 }).catch(() => [])).filter((l) => l.spec_code !== "GENERAL" && code.startsWith(String(l.spec_code))).slice(0, 40).sort((a, b) => (b.source === "teacher" ? 1 : 0) - (a.source === "teacher" ? 1 : 0));
