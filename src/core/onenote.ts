@@ -9,7 +9,11 @@ const NOTEBOOKS = "Maths, Further Maths, Physics, Economics";
 const RULES = `How to read a page (never edit anything in OneNote; the PC is his, OneNote is already signed in):
 - Open it (pc_click_element on the page name) and pc_read_window ONCE. Fingerprint fp = "<characters of text>|<each image/ink/printout/attachment object as WxH, in order>|<first 40 characters>|<last 40 characters>".
 - Known page with the same fp (from onenote_known_pages): SKIP it, say nothing. Known page with NO fp, or not known: it's new.
-- New or changed: screenshot the WHOLE page (screenshot, scroll down a screen, screenshot again until the bottom; scroll right if content is off to the side), look at every screenshot, and save with save_onenote_page (notebook, section, page, subject, text = typed text with LaTeX for maths, visual = transcription/description of pictures, diagrams, graphs, handwriting and text in images, fp). If the page is only a printout/picture so there's little text, fp still uses what pc_read_window shows.
+- New or changed: capture EVERYTHING on it. Teacher pages are often printouts (knowledge organisers, worksheets, slides) packed with definitions, diagrams and examples: that IS the useful content.
+  * Printouts and pictures: first right-click the printout/picture and use OneNote's "Copy Text from This Page of the Printout" (or "Copy Text from Picture"), then pc_clipboard to read it; do this for EVERY printout page. That gives the exact words.
+  * Then zoom in so text is readable (pc_keys "ctrl+alt+=" / OneNote zoom to 150-200%) and screenshot piece by piece (scroll down and across) so every box, label, axis and annotation is legible. Use pc_ocr on a region if needed.
+  * NEVER write "text too small", "not legible" or a vague overview: zoom further until you can read it, and transcribe it. If something truly can't be read after zooming, say exactly which part.
+  * Save with save_onenote_page (notebook, section, page, subject, text = ALL the words on the page incl. printout text, LaTeX for maths, visual = every diagram/graph described precisely: axes, curves, shifts, labels, shaded areas, what it shows; and any handwriting transcribed), fp. Long is fine: completeness matters more than brevity. Reset zoom afterwards (ctrl+alt+0).
 - Don't summarise pages back; this runs in the background.`;
 
 const running = async (store: Store) => (await store.list("jobs", { order: { col: "created_at", asc: false }, limit: 50 }).catch(() => [] as Row[])).some((j) => j.input?.onenote_pull && ["queued", "running"].includes(j.status));

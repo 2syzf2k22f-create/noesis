@@ -29,6 +29,11 @@ export async function POST(req: Request) {
   if (b.op === "update") {
     const after = await s.update(b.table, b.id, { ...data, updated_at: nowIso() });
     await log("update_record", b.id, before, after);
+    // homework ticked off in Noesis -> hand it in on Teams too (on his PC; only if his work is already attached)
+    if (b.table === "homework" && data.status === "done" && before?.status !== "done" && String(before?.source ?? "").toLowerCase() === "teams") {
+      const { queueTeamsTurnIn } = await import("@/core/teams");
+      await queueTeamsTurnIn(s, before!).catch(() => null);
+    }
     return Response.json(after);
   }
   if (b.op === "delete") {

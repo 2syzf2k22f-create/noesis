@@ -91,9 +91,9 @@ export function NotesHub() {
           ))}
           {!shown.length && <small className="label">No notes here yet. Start one, or ask Apollo to write notes from a lesson or a tutor session.</small>}
         </div>
-        <details className="label" style={{ padding: 8, borderRadius: 10, background: "var(--surface)" }}>
-          <summary style={{ cursor: "pointer" }}>📘 Teacher OneNote (for Apollo) · {teacher.length} page{teacher.length === 1 ? "" : "s"}</summary>
-          <small style={{ display: "block", margin: "6px 0" }}>Your teachers&apos; Content Library pages are read on your PC (new and changed pages only, weekdays 07:40 and 16:10, plus a full re-read monthly) and filed under the spec for Apollo to use. They&apos;re kept out of your notes.</small>
+        <details style={{ padding: 8, borderRadius: 10, background: "var(--surface)", fontSize: 13 }}>
+          <summary className="label" style={{ cursor: "pointer" }}>📘 Teacher OneNote (for Apollo) · {teacher.length} page{teacher.length === 1 ? "" : "s"}</summary>
+          <small style={{ display: "block", margin: "6px 0", color: "var(--text-dim)" }}>Your teachers&apos; Content Library pages are read on your PC (new and changed pages only, weekdays 07:40 and 16:10, plus a full re-read monthly) and filed under the spec for Apollo to use. They&apos;re kept out of your notes.</small>
           <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
             <button className="pill" style={{ height: 26, fontSize: 11 }} data-active="true" onClick={() => setTp(true)}>👁 View pages</button>
             {([["scan", "⟳ Check now", "New and changed pages"], ["full", "🔍 Check every section", "Walks every section; still only reads new or changed pages"], ["reread", "♻ Full re-read", "Reads EVERY page again (slower, more tokens): catches edits the change check can't see"]] as const).map(([k, l, t]) =>

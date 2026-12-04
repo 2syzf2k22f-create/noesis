@@ -25,11 +25,16 @@ export function TeacherPages({ onClose }: { onClose: () => void }) {
         </div>
         {!rows ? <span className="label">Loading…</span> : !shown.length ? <span className="label">Nothing pulled yet.</span> : bySection.map(([sec, ps]) => (
           <div key={sec} style={{ display: "grid", gap: 4 }}>
-            <small className="label">{sec}</small>
+            <b style={{ fontSize: 13, marginTop: 6 }}>{sec}</b>
             {ps.map((p) => (
-              <details key={p.id} style={{ padding: "6px 10px", borderRadius: 10, background: "var(--surface)" }}>
-                <summary style={{ cursor: "pointer" }}>{p.title} <small className="label">· {p.nuggets.length ? `${p.nuggets.length} useful bit${p.nuggets.length > 1 ? "s" : ""}` : p.status === "filed" ? "nothing useful" : "not filed yet"}</small></summary>
-                {p.nuggets.map((n: A) => <div key={n.id} style={{ margin: "6px 0", paddingLeft: 8, borderLeft: "3px solid var(--accent)" }}><small className="label">{n.code === "GENERAL" ? "General" : n.code}</small><RichText text={String(n.excerpt)} /></div>)}
+              <details key={p.id} style={{ padding: "8px 12px", borderRadius: 10, background: "var(--surface)", textTransform: "none", letterSpacing: "normal", fontFamily: "var(--font-body)" }}>
+                <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 14 }}>{p.title} <span style={{ fontWeight: 400, fontSize: 12, color: "var(--text-dim)" }}>· {p.nuggets.length ? `${p.nuggets.length} useful bit${p.nuggets.length > 1 ? "s" : ""}` : p.status === "filed" ? "nothing kept" : "not filed yet"} · {new Date(p.updated_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span></summary>
+                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                  {p.nuggets.map((n: A) => <div key={n.id} style={{ padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)", fontSize: 14, lineHeight: 1.5 }}>
+                    <span style={{ display: "inline-block", fontSize: 11, padding: "1px 8px", borderRadius: 99, background: "var(--accent)", color: "#111", marginBottom: 4 }}>{n.code === "GENERAL" ? "General" : `Spec ${n.code}`}</span>
+                    <RichText text={String(n.excerpt)} />
+                  </div>)}
+                </div>
               </details>
             ))}
           </div>
