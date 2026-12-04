@@ -70,9 +70,12 @@ export async function buildUserPrompt(store: Store, conversationId: string, text
   ]);
   const history = recent.filter((m) => m.id !== excludeMessageId).slice(0, HISTORY).reverse();
   const parts: string[] = [];
-  if (facts.length) parts.push(`<facts>\n${facts.map((f) => `${f.key}: ${f.value}`).join("\n")}\n</facts>`);
-  if (summary?.summary) parts.push(`<earlier_in_this_chat>\n${summary.summary}\n</earlier_in_this_chat>`);
-  if (history.length) parts.push(`<recent>\n${history.map((m) => `${m.role === "user" ? "Reg" : "Apollo"}: ${m.content}`).join("\n")}\n</recent>`);
+  // every older line carries its date, so "tomorrow" in a 3-week-old message is read as that message's tomorrow
+  const day = (t?: string) => (t ? new Date(t).toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short" }) : "?");
+  if (facts.length) parts.push(`<facts>\n${facts.map((f) => `${f.key}: ${f.value} (saved ${day(f.updated_at ?? f.created_at)})`).join("\n")}\n</facts>`);
+  if (summary?.summary) parts.push(`<earlier_in_this_chat written="${day(summary.updated_at ?? summary.created_at)}">\n${summary.summary}\n</earlier_in_this_chat>`);
+  if (history.length) parts.push(`<recent>\n${history.map((m) => `[${day(m.created_at)} ${new Date(m.created_at).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}] ${m.role === "user" ? "Reg" : "Apollo"}: ${m.content}`).join("\n")}\n</recent>`);
+  parts.push("<dates_rule>Relative dates in older messages, facts or summaries (\"tomorrow\", \"after the tests\", \"next week\") are relative to the date shown on THAT line, not today. Work out the real date and compare it with <now>: if it has passed, say so (e.g. \"those tests were on 13 Nov, so I can start now\"). When you save a fact, reminder or plan, always write absolute dates, never \"tomorrow\".</dates_rule>");
   if (pageContext) parts.push(`<page_context>\n${pageContext}\n</page_context>`);
   // school questions are grounded in his teachers' OneNote pages and his own notes automatically
   try { const g = await schoolGrounding(store, text, pageContext, mode); if (g) parts.push(g); } catch { /* optional */ }

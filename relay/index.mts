@@ -204,8 +204,8 @@ async function maybeSummarise(s: Store, convId: string) {
     if (older.length < SUMMARY_EVERY) return;
     const r = await backend.run({
       model: "haiku",
-      system: "Summarise this conversation history in under 120 words: facts, decisions and open threads only.",
-      prompt: `${prev?.summary ? `Earlier summary: ${prev.summary}\n\n` : ""}${older.map((m) => `${m.role}: ${m.content}`).join("\n")}`,
+      system: "Summarise this conversation history in under 120 words: facts, decisions and open threads only. Write every date as an absolute date (e.g. 'after the 13 Nov tests'), never 'tomorrow' or 'next week': each line shows the date it was said.",
+      prompt: `${prev?.summary ? `Earlier summary: ${prev.summary}\n\n` : ""}${older.map((m) => `[${new Date(m.created_at).toLocaleDateString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric" })}] ${m.role}: ${m.content}`).join("\n")}`,
     });
     await s.insert("chat_summaries", { id: convId, summary: r.text, upto_message_id: older[older.length - 1].id, updated_at: nowIso() });
     await logUsage(s, { feature: "chat memory", model: r.model, tokens_in: r.tokensIn, tokens_out: r.tokensOut }, r);
