@@ -110,9 +110,9 @@ export const TOOLS2: Def[] = [
       const norm = (t: string) => t.replace(/\s+/g, " ").trim();
       const cur = (await ctx.store.list("notes", { eq: { external_id: key }, limit: 1 }))[0];
       const body = a.visual?.trim() ? `${a.text}\n\n## Pictures, diagrams and handwriting on this page\n${a.visual.trim()}` : a.text;
-      if (cur && norm(String(cur.body)) === norm(body)) return { status: "unchanged" };
+      if (cur && !cur.deleted_at && norm(String(cur.body)) === norm(body)) return { status: "unchanged" };
       // a re-scan that only adds the visual part still counts as a change
-      const row = { title: a.page.slice(0, 200), body, subject: a.subject ?? cur?.subject ?? null, topic: a.section, kind: "topic", source: "onenote", link: null, external_id: key, updated_at: nowIso() };
+      const row = { deleted_at: null, title: a.page.slice(0, 200), body, subject: a.subject ?? cur?.subject ?? null, topic: a.section, kind: "topic", source: "onenote", link: null, external_id: key, updated_at: nowIso() };
       if (cur) { await ctx.store.update("notes", cur.id, { ...row, versions: [...(Array.isArray(cur.versions) ? cur.versions : []), { at: nowIso(), title: cur.title, body: cur.body }].slice(-10) }); await fileTeacherPage(ctx.store, cur.id, "changed"); return { status: "changed", id: cur.id }; }
       const n = await ctx.store.insert("notes", { ...row, tags: ["onenote", a.notebook.slice(0, 40)], links: [], versions: [] });
       await fileTeacherPage(ctx.store, n.id);

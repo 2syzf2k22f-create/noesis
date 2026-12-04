@@ -24,7 +24,7 @@ const onlyWin = { error: "only works on Windows" };
 const U32 = `if (-not $global:U32) {
   $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName('NoesisInput')), [Reflection.Emit.AssemblyBuilderAccess]::Run)
   $tb = $ab.DefineDynamicModule('NoesisInput').DefineType('U32', 'Public, Class')
-  function Def($name, $ret, [Type[]]$args) { $m = $tb.DefinePInvokeMethod($name, 'user32.dll', 'Public, Static, PinvokeImpl', 'Standard', $ret, $args, 'Winapi', 'Auto'); $m.SetImplementationFlags('PreserveSig') }
+  function Def($name, $ret, [Type[]]$ptypes) { $m = $tb.DefinePInvokeMethod($name, 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl', [Reflection.CallingConventions]::Standard, $ret, $ptypes, [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Auto); $m.SetImplementationFlags([Reflection.MethodImplAttributes]::PreserveSig) }
   Def 'SetCursorPos' ([bool]) @([int], [int])
   Def 'mouse_event' ([void]) @([uint32], [uint32], [uint32], [uint32], [UIntPtr])
   Def 'keybd_event' ([void]) @([byte], [byte], [uint32], [UIntPtr])
@@ -33,6 +33,9 @@ const U32 = `if (-not $global:U32) {
 function Btn($down, $up) { $global:U32::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; $global:U32::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero) }
 function Key($vk, $up) { $global:U32::keybd_event([byte]$vk, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero) }`;
 const VK: Record<string, number> = { win: 0x5b, ctrl: 0x11, alt: 0x12, shift: 0x10, left: 0x25, up: 0x26, right: 0x27, down: 0x28, tab: 0x09, enter: 0x0d, esc: 0x1b, space: 0x20, d: 0x44, e: 0x45, r: 0x52, v: 0x56, s: 0x53, i: 0x49, a: 0x41, x: 0x58, l: 0x4c, m: 0x4d, p: 0x50, home: 0x24, end: 0x23, f4: 0x73, printscreen: 0x2c, ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [String(i + 1), 0x31 + i])) };
+// every letter, 0-9, F1-F12 and the navigation/editing keys OneNote scrolling and zoom need
+Object.assign(VK, Object.fromEntries("abcdefghijklmnopqrstuvwxyz".split("").map((c) => [c, c.toUpperCase().charCodeAt(0)])), Object.fromEntries(Array.from({ length: 10 }, (_, i) => [String(i), 0x30 + i])), Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`f${i + 1}`, 0x70 + i])),
+  { pagedown: 0x22, pgdn: 0x22, pageup: 0x21, pgup: 0x21, delete: 0x2e, del: 0x2e, backspace: 0x08, insert: 0x2d, "=": 0xbb, plus: 0xbb, "-": 0xbd, minus: 0xbd, escape: 0x1b, return: 0x0d, apps: 0x5d, menu: 0x5d });
 
 /* ---------- WinRT OCR (Windows 10/11 built in): images and PDF pages, incl. scanned ones ---------- */
 const OCR_HEAD = `Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -230,7 +233,7 @@ export const DESK_TOOLS: Tool[] = [
   },
   {
     name: "pc_keys",
-    description: "Press a key combination that SendKeys can't, including the Windows key: e.g. 'win+left' (snap left), 'win+up', 'win+d' (desktop), 'win+shift+s' (snip), 'ctrl+win+right' (next virtual desktop), 'alt+tab', 'win+1'. Keys: win ctrl alt shift left right up down tab enter esc space home end f4 printscreen a-z 1-9.",
+    description: "Press a key combination that SendKeys can't, including the Windows key: e.g. 'win+left' (snap left), 'win+up', 'win+d' (desktop), 'win+shift+s' (snip), 'ctrl+win+right' (next virtual desktop), 'alt+tab', 'win+1'. Keys: win ctrl alt shift left right up down tab enter esc space home end pagedown pageup delete backspace f1-f12 printscreen a-z 0-9 = - apps (context menu). e.g. 'pagedown', 'ctrl+end', 'ctrl+alt+shift+=' (OneNote zoom in), 'ctrl+alt+shift+-' (zoom out).",
     input: { combo: z.string().min(1).max(60), times: z.number().int().min(1).max(10).optional() },
     async run(ctx, a) {
       if (!win) return onlyWin;
