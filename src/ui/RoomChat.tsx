@@ -27,7 +27,10 @@ export function RoomChat({ space, conversationId, onConversation, context, mode 
   const [tick, setTick] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const mine = reply && reply.origin === space ? reply : null;
-  const live = mine && (mine.pending || mine.text) ? mine : null;
+  // the streamed reply is shown until the saved copy arrives in the conversation, then hidden (else it shows twice)
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+  const saved = !!mine?.text && !mine.pending && msgs.some((m) => m.role === "assistant" && norm(m.content).slice(0, 80) === norm(mine.text).slice(0, 80));
+  const live = mine && (mine.pending || mine.text) && !saved ? mine : null;
   const { ref, away, jump } = useStickyScroll<HTMLDivElement>([msgs, live?.text]);
 
   // the server makes the conversation on the first message; pick its id up

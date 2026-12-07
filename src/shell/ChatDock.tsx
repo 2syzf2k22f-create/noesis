@@ -102,7 +102,7 @@ export function ChatDock() {
   };
   const end = () => { drag.current = null; };
   const live = reply && !reply.origin && (reply.pending || reply.text) ? reply : null;
-  const shown = msgs.filter((m) => !(live && !live.pending && m.role === "assistant" && m.content === live.text));
+  const shown = msgs.filter((m) => !(live && !live.pending && m.role === "assistant" && m.content.replace(/\s+/g, " ").trim().slice(0, 80) === live.text.replace(/\s+/g, " ").trim().slice(0, 80)));
 
   const inputRow = (
     <div className={s.inputWrap} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void addFiles(e.dataTransfer.files); }}>
