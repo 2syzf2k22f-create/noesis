@@ -327,7 +327,7 @@ function Allocation({ n, onDone, onFix }: { n: A; onDone: () => void; onFix: (qu
           {items.map((it, i) => (
             <div key={i} style={{ padding: 8, borderRadius: 8, background: "var(--surface)", display: "grid", gap: 4 }}>
               <div style={{ fontSize: 13, maxHeight: 110, overflow: "auto" }}><RichText text={it.excerpt} /></div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{(it.codes ?? []).map((c: A) => <label key={key(i, c)} className="label" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}><input type="checkbox" checked={on(i, c)} onChange={(e) => setPick({ ...pick, [key(i, c)]: e.target.checked })} />→ {c.subject} {c.code}</label>)}</div>
+              <div style={{ display: "grid", gap: 4 }}>{(it.codes ?? []).map((c: A) => <div key={key(i, c)} style={{ display: "flex", gap: 6, alignItems: "flex-start" }}><input type="checkbox" checked={on(i, c)} onChange={(e) => setPick({ ...pick, [key(i, c)]: e.target.checked })} style={{ marginTop: 4 }} /><Statement subject={c.subject} code={c.code} /></div>)}</div>
               {it.reason && <small className="label">{it.reason}</small>}
             </div>
           ))}
@@ -340,6 +340,27 @@ function Allocation({ n, onDone, onFix }: { n: A; onDone: () => void; onFix: (qu
       )}
       {links.length > 0 && <small className="label">Filed under: {[...new Set(links.map((l) => `${l.subject} ${l.spec_code}`))].join(" · ")}</small>}
     </>
+  );
+}
+
+/** A spec statement in a filing suggestion: click to read what it actually says, to compare with the excerpt. */
+const stmtCache = new Map<string, Promise<A>>();
+function Statement({ subject, code }: { subject: string; code: string }) {
+  const [d, setD] = useState<A | null>(null);
+  const load = () => { const k = `${subject}|${code}`; if (!stmtCache.has(k)) stmtCache.set(k, fetch(`/api/spec?view=scope&subject=${encodeURIComponent(subject)}&code=${encodeURIComponent(code)}`).then((r) => r.json()).catch(() => ({}))); void stmtCache.get(k)!.then(setD); };
+  return (
+    <details onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !d) load(); }} style={{ flex: 1, minWidth: 0 }}>
+      <summary style={{ cursor: "pointer", fontSize: 13 }}>→ <b>{subject} {code}</b> <span style={{ color: "var(--text-dim)" }}>(show statement)</span></summary>
+      <div style={{ marginTop: 4, padding: "6px 8px", borderRadius: 8, background: "var(--surface-2)", fontSize: 13, display: "grid", gap: 4 }}>
+        {!d ? <span className="label">Loading…</span> : !(d.title || d.text) ? <span>Couldn&apos;t find this statement in the spec.</span> : <>
+          {d.parent && <small style={{ color: "var(--text-dim)" }}>{d.parent}</small>}
+          {d.title && <b>{d.title}</b>}
+          {d.text && d.text !== d.title && <RichText text={d.text} />}
+          {d.notes && <small style={{ color: "var(--text-dim)" }}>{d.notes}</small>}
+          {Array.isArray(d.scope) && d.scope.length > 0 && <small style={{ color: "var(--text-dim)" }}>Exam scope: {d.scope.map((x: A) => (typeof x === "string" ? x : x.skill ?? x.text ?? "")).filter(Boolean).join(" · ").slice(0, 400)}</small>}
+        </>}
+      </div>
+    </details>
   );
 }
 

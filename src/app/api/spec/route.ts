@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   if (req.nextUrl.searchParams.get("view") === "scope" && subject) { // one statement's exam scope (loaded when opened)
     const code = req.nextUrl.searchParams.get("code") ?? "";
     const p = (await s.list("spec_points", { eq: { subject, code }, limit: 1 }))[0];
-    return Response.json({ scope: Array.isArray(p?.exam_scope) ? p.exam_scope : [] });
+    return Response.json({ scope: Array.isArray(p?.exam_scope) ? p.exam_scope : [], title: p?.title ?? null, text: p?.text ?? null, notes: p?.notes ?? null, parent: p?.parent_code ? (await s.list("spec_points", { eq: { subject, code: p.parent_code }, limit: 1 }))[0]?.title ?? null : null });
   }
   if (req.nextUrl.searchParams.get("view") === "notes" && subject) {
     const code = req.nextUrl.searchParams.get("code") ?? "";
