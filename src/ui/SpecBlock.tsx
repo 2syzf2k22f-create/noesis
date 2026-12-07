@@ -10,11 +10,13 @@ import u from "./ui.module.css";
 import { useTests } from "./UpcomingTests";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type P = { id: string; subject: string; code: string; title: string | null; text: string | null; notes: string | null; examples: string | null; level: number; parent_code: string | null; sort_order: number | null; paper: string | null; optional: boolean; chosen: boolean; source_url: string | null; source_version: string | null; source_page: number | null; verified: boolean; verified_at: string | null; previous_text: string | null; confidence: number | null; last_reviewed_at: string | null; evidence: { cards: number; questions: number; attempts: number; attempt_pct: number | null; tests: number; mistakes: number; minutes: number; notes: number; resources: number } };
+type P = { id: string; subject: string; code: string; title: string | null; text: string | null; notes: string | null; examples: string | null; level: number; parent_code: string | null; sort_order: number | null; paper: string | null; optional: boolean; chosen: boolean; source_url: string | null; source_version: string | null; source_page: number | null; verified: boolean; verified_at: string | null; previous_text: string | null; confidence: number | null; last_reviewed_at: string | null; evidence: { last_at?: string | null; last_kind?: string | null; cards: number; questions: number; attempts: number; attempt_pct: number | null; tests: number; mistakes: number; minutes: number; notes: number; resources: number } };
 const SUBJECTS = ["Maths", "Further Maths", "Physics", "Economics"];
 export const CONF_COLOR = ["var(--surface-2)", "#e5484d", "#f5a524", "#e2c044", "#7ac77a", "#30a46c"];
 const CONF_LABEL = ["Not rated", "No idea", "Shaky", "Getting there", "Good", "Exam-ready"];
 const byCode = (a: P, b: P) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.code.localeCompare(b.code, undefined, { numeric: true });
+const oldPractice = (at?: string | null) => !!at && Date.now() - Date.parse(at) > 21 * 864e5;
+const agoTxt = (at?: string | null) => { if (!at) return "never practised"; const d = Math.floor((Date.now() - Date.parse(at)) / 864e5); return d <= 0 ? "practised today" : d === 1 ? "practised yesterday" : `practised ${d}d ago`; };
 const evidenceCount = (e: P["evidence"]) => e.cards + e.questions + e.attempts + e.tests;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -165,7 +167,7 @@ function Statement({ r, tests, onSet, onReviewed, onAsk }: { r: P; tests: any[];
         {[1, 2, 3, 4, 5].map((c) => <button key={c} className="pill" title={CONF_LABEL[c]} onClick={() => onSet(r.confidence === c ? null : c)} style={{ background: r.confidence === c ? CONF_COLOR[c] : undefined, color: r.confidence === c ? "#111" : undefined, minWidth: 30 }}>{c}</button>)}
         <button className="pill" onClick={onReviewed} title={r.last_reviewed_at ? `Last reviewed ${new Date(r.last_reviewed_at).toLocaleDateString("en-GB")}` : "Never reviewed"}>✓ Reviewed</button>
         <small className="label" style={{ marginLeft: "auto" }}>
-          🃏 {e.cards} · ❓ {e.questions} · ✍ {e.attempts}{e.attempt_pct != null ? ` (${e.attempt_pct}%)` : ""} · 📝 {e.tests} · ⚠ {e.mistakes} · ⏱ {e.minutes}m
+          🃏 {e.cards} · ❓ {e.questions} · ✍ {e.attempts}{e.attempt_pct != null ? ` (${e.attempt_pct}%)` : ""} · 📝 {e.tests} · ⚠ {e.mistakes} · ⏱ {e.minutes}m · 🕒 <span title={e.last_at ? `Last practised ${new Date(e.last_at).toLocaleString("en-GB")} (${e.last_kind})` : "Not practised yet"} style={{ color: oldPractice(e.last_at) ? "var(--warn, #e0a100)" : undefined }}>{agoTxt(e.last_at)}</span>
         </small>
       </div>
       <div className={u.row} style={{ flexWrap: "wrap", gap: 4 }}>
@@ -219,7 +221,7 @@ function ScopeFor({ subject, code, n }: { subject: string; code: string; n: numb
     <details onToggle={(ev) => { if ((ev.target as HTMLDetailsElement).open && !rows) fetch(`/api/spec?view=scope&subject=${encodeURIComponent(subject)}&code=${encodeURIComponent(code)}`).then((r) => r.json()).then((j) => setRows(j.scope ?? [])).catch(() => setRows([])); }}>
       <summary className="label" style={{ cursor: "pointer" }}>🎯 Exam scope: what exams ask ({n})</summary>
       {!rows ? <small className="label">Loading…</small> : <ul style={{ margin: "6px 0", paddingLeft: 20, display: "grid", gap: 4, fontSize: 14 }}>
-        {rows.map((x, i) => <li key={i}>{hasMath(String(x.skill ?? x)) ? <RichText text={String(x.skill ?? x)} inline /> : String(x.skill ?? x)}{x.example ? <div style={{ fontSize: 12.5, color: "var(--text-dim)" }}>e.g. {hasMath(String(x.example)) ? <RichText text={String(x.example)} inline /> : String(x.example)}</div> : null}{x.trap ? <div style={{ fontSize: 12.5, color: "#f5a524" }}>⚠ {String(x.trap)}</div> : null}</li>)}
+        {rows.map((x, i) => <li key={i}><small className="label" style={{ marginRight: 6 }} title="When you last practised this one">{x.last_at ? agoTxt(x.last_at) : "never practised"}</small>{hasMath(String(x.skill ?? x)) ? <RichText text={String(x.skill ?? x)} inline /> : String(x.skill ?? x)}{x.example ? <div style={{ fontSize: 12.5, color: "var(--text-dim)" }}>e.g. {hasMath(String(x.example)) ? <RichText text={String(x.example)} inline /> : String(x.example)}</div> : null}{x.trap ? <div style={{ fontSize: 12.5, color: "#f5a524" }}>⚠ {String(x.trap)}</div> : null}</li>)}
       </ul>}
     </details>
   );

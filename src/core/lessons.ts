@@ -5,7 +5,7 @@
 import { nowIso, type Row, type Store } from "./store";
 
 export type ScopeItem = { skill: string; example?: string };
-export type Chunk = { code: string | null; title: string; text: string; status: "todo" | "learning" | "understood" | "shaky" | "skipped"; checks: number; right: number; confidence?: number | null; scope?: ScopeItem[]; covered?: string[] };
+export type Chunk = { code: string | null; title: string; text: string; status: "todo" | "learning" | "understood" | "shaky" | "skipped"; checks: number; right: number; confidence?: number | null; scope?: ScopeItem[]; covered?: string[]; covered_at?: Record<string, string> };
 export const MODES = ["teach", "revise", "exam", "teachback"] as const;
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
@@ -62,7 +62,15 @@ export async function stepLesson(store: Store, id: string, a: { action: "underst
   let idx = Math.min(Number(L.idx ?? 0), Math.max(0, chunks.length - 1));
   const cur = chunks[idx];
   if (a.action === "check" && cur) { cur.checks++; if (a.correct) cur.right++; }
-  if (cur && a.covered?.length) cur.covered = [...new Set([...(cur.covered ?? []), ...matchScope(cur.scope ?? [], a.covered)])];
+  const got = cur && a.covered?.length ? matchScope(cur.scope ?? [], a.covered) : [];
+  if (cur && got.length) cur.covered = [...new Set([...(cur.covered ?? []), ...got])];
+  if (cur && got.length) cur.covered_at = { ...(cur.covered_at ?? {}), ...Object.fromEntries(got.map((g) => [g, nowIso()])) };
+  // log it: when each statement / exam-scope skill was last practised drives what comes back later
+  if (cur?.code && (a.action === "check" || a.action === "understood" || got.length)) {
+    const { logPractice } = await import("./practice");
+    if (got.length) for (const sk of got) await logPractice(store, { subject: String(L.subject), code: cur.code, skill: sk, kind: "lesson", correct: a.correct ?? true });
+    else await logPractice(store, { subject: String(L.subject), code: cur.code, kind: a.action === "check" ? "check" : "lesson", correct: a.correct ?? null });
+  }
   // the exam scope must be covered before a chunk counts as understood (Reg's own "Understood" click forces it)
   const missing = cur?.scope?.filter((x) => !(cur.covered ?? []).includes(x.skill)) ?? [];
   if (a.action === "understood" && cur && missing.length && !a.force) {
@@ -104,7 +112,7 @@ export function lessonContext(L: Row) {
       : "TEACH mode: teach ONLY this chunk in small steps: intuition first (an analogy or picture), then the key idea, then ONE worked example (use ```steps). Keep each message short (under ~180 words). End EVERY message with ONE check question for him to answer. Don't continue until he answers.";
   return [
     `LESSON ${L.id} · ${L.subject}: ${L.topic} · ${mode} mode · level ${L.level ?? "A-level"} · chunk ${Math.min(i + 1, chunks.length)} of ${chunks.length}`,
-    cur ? `CURRENT CHUNK [${cur.code ?? "-"}] ${cur.title}\nExact spec wording: "${cur.text}"\n${cur.scope?.length ? `EXAM SCOPE (what exam questions on this actually ask; teach AND check every item). His checklist on screen ticks only when you call lesson_step, so THE MOMENT he answers a check on an item correctly (or explains it properly), call lesson_step with action "check", correct true and covered ["<item number>"] (e.g. covered ["3"]) in that same reply, before moving on to the next item. Never just say it's done without the call. Items: ${cur.scope.map((x, i) => `${i + 1}. ${(cur.covered ?? []).includes(x.skill) ? "✓ done" : "☐"} ${x.skill}${x.example ? ` (e.g. ${x.example})` : ""}`).join("; ")}` : `No exam scope saved for this statement yet: FIRST list what exam questions on it typically ask, including things that follow from it but aren't in the wording (consequences, standard follow-on parts, common traps), save it with set_exam_scope, then teach and check each item.`}` : chunks.length ? "All chunks are done: give a short end-of-topic quiz (```quiz, 4 questions mixing all chunks), then a 5-line summary, then call lesson_step with action \"note\" to save the summary." : `No spec statements were found for this topic. First propose 5-10 chunks (small ideas in a sensible teaching order) and save them with lesson_set_chunks, then start chunk 1.`,
+    cur ? `CURRENT CHUNK [${cur.code ?? "-"}] ${cur.title}\nExact spec wording: "${cur.text}"\n${cur.scope?.length ? `EXAM SCOPE (what exam questions on this actually ask; teach AND check every item). His checklist on screen ticks only when you call lesson_step, so THE MOMENT he answers a check on an item correctly (or explains it properly), call lesson_step with action "check", correct true and covered ["<item number>"] (e.g. covered ["3"]) in that same reply, before moving on to the next item. Never just say it's done without the call. Items: ${cur.scope.map((x, i) => `${i + 1}. ${(cur.covered ?? []).includes(x.skill) ? `✓ done${cur.covered_at?.[x.skill] ? ` ${cur.covered_at[x.skill].slice(0, 10)}` : ""}` : "☐"} ${x.skill}${x.example ? ` (e.g. ${x.example})` : ""}`).join("; ")}` : `No exam scope saved for this statement yet: FIRST list what exam questions on it typically ask, including things that follow from it but aren't in the wording (consequences, standard follow-on parts, common traps), save it with set_exam_scope, then teach and check each item.`}` : chunks.length ? "All chunks are done: give a short end-of-topic quiz (```quiz, 4 questions mixing all chunks), then a 5-line summary, then call lesson_step with action \"note\" to save the summary." : `No spec statements were found for this topic. First propose 5-10 chunks (small ideas in a sensible teaching order) and save them with lesson_set_chunks, then start chunk 1.`,
     done.length ? `Already understood: ${done.join(", ")}` : "",
     shaky.length ? `Shaky (come back to these): ${shaky.join(", ")}` : "",
     how,

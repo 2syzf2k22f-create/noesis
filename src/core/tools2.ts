@@ -17,6 +17,21 @@ const section = z.object({ heading: z.string().max(200).optional(), body: z.stri
 
 export const TOOLS2: Def[] = [
   {
+    name: "log_practice",
+    description: "Record that Reg just practised / was tested on / learnt a spec statement (and optionally one exam-scope skill of it): a quiz or check question in chat, a teach-back, explaining it to him, a worked question. Call it EVERY time he answers something about a statement outside a lesson (lessons log themselves via lesson_step). This is what 'last practised' and bringing back stale topics run on.",
+    input: { items: z.array(z.object({ subject: z.enum(["Maths", "Further Maths", "Physics", "Economics"]), code: z.string().max(30), skill: z.string().max(400).optional().describe("exam-scope item text, if it was one"), kind: z.enum(["quiz", "check", "teach_back", "question", "notes", "other"]), correct: z.boolean().optional() })).min(1).max(30) },
+    async run(ctx, a) {
+      const { logPractice } = await import("./practice");
+      const { matchScope } = await import("./lessons");
+      for (const it of a.items) {
+        let skill = it.skill ?? null;
+        if (skill) { const p = (await ctx.store.list("spec_points", { eq: { subject: it.subject, code: it.code }, limit: 1 }).catch(() => [] as Row[]))[0]; skill = matchScope(Array.isArray(p?.exam_scope) ? p.exam_scope : [], [skill])[0] ?? skill; }
+        await logPractice(ctx.store, { subject: it.subject, code: it.code, skill, kind: it.kind, correct: it.correct ?? null });
+      }
+      return { logged: a.items.length };
+    },
+  },
+  {
     name: "lesson_step",
     description: "Move Reg's open lesson on: understood (he showed he gets the current chunk -> next chunk), shaky (misconception: stay and re-teach), check (record a check answer: correct true/false), back, skip, note (save a summary line).",
     input: { lesson_id: z.string(), action: z.enum(["understood", "shaky", "check", "back", "skip", "note"]), correct: z.boolean().optional(), note: z.string().max(1000).optional(), covered: z.array(z.string()).max(30).optional().describe("exam-scope items he has now shown he can do: their numbers from the checklist (e.g. [\"2\",\"4\"]) or their text. Call with action check as soon as he gets each one, so his on-screen checklist ticks") },

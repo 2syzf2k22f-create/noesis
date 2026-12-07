@@ -115,8 +115,10 @@ export async function candidates(store: Store, s: RevisionSettings) {
     const due = sr.filter((i) => i.deck === subject && i.spec_code && String(i.spec_code).startsWith(code) && i.due_at && Date.parse(i.due_at) < Date.now() + 864e5).length;
     if (due) { score += 0.05 * Math.min(10, due); why.push(`${due} review${due > 1 ? "s" : ""} due`); }
     const last = sess.find((x) => x.subject === subject && ((x.spec_code && String(x.spec_code).startsWith(code)) || (head?.title && String(x.topic ?? "").toLowerCase().includes(String(head.title).toLowerCase()))));
-    const stale = last ? (Date.now() - Date.parse(last.created_at)) / 864e5 : 60;
-    if (stale > 14) { score += Math.min(0.3, stale / 200); why.push(last ? `not touched for ${Math.round(stale)} days` : "never revised here"); }
+    // when this topic was last practised anywhere in School (lessons, flashcards, questions, quizzes, blurts, sessions)
+    const lastAt = [last?.created_at, ...ps.map((p: Row) => p.evidence?.last_at)].filter(Boolean).map((x) => Date.parse(String(x))).sort((x, y) => y - x)[0];
+    const stale = lastAt ? (Date.now() - lastAt) / 864e5 : 60;
+    if (stale > 14) { score += Math.min(0.3, stale / 200); why.push(lastAt ? `not practised for ${Math.round(stale)} days` : "never practised"); }
     if (s.strategy === "weakest") score *= (6 - conf) / 3;
     score *= s.subject_weights[subject] ?? 1;
     out.push({ subject, code, topic: head?.title ?? ps[0].title ?? code, score, confidence: Math.round(conf * 10) / 10, why, test });

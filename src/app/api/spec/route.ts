@@ -12,7 +12,9 @@ export async function GET(req: NextRequest) {
   if (req.nextUrl.searchParams.get("view") === "scope" && subject) { // one statement's exam scope (loaded when opened)
     const code = req.nextUrl.searchParams.get("code") ?? "";
     const p = (await s.list("spec_points", { eq: { subject, code }, limit: 1 }))[0];
-    return Response.json({ scope: Array.isArray(p?.exam_scope) ? p.exam_scope : [], title: p?.title ?? null, text: p?.text ?? null, notes: p?.notes ?? null, parent: p?.parent_code ? (await s.list("spec_points", { eq: { subject, code: p.parent_code }, limit: 1 }))[0]?.title ?? null : null });
+    const logs = await s.list("practice_log", { eq: { subject, spec_code: code }, limit: 2000 }).catch(() => [] as Record<string, unknown>[]);
+    const lastFor = (sk: string) => logs.filter((l) => l.skill === sk).map((l) => String(l.created_at)).sort().pop() ?? null;
+    return Response.json({ scope: Array.isArray(p?.exam_scope) ? p.exam_scope.map((x: { skill: string }) => ({ ...x, last_at: lastFor(x.skill) })) : [], title: p?.title ?? null, text: p?.text ?? null, notes: p?.notes ?? null, parent: p?.parent_code ? (await s.list("spec_points", { eq: { subject, code: p.parent_code }, limit: 1 }))[0]?.title ?? null : null });
   }
   if (req.nextUrl.searchParams.get("view") === "notes" && subject) {
     const code = req.nextUrl.searchParams.get("code") ?? "";

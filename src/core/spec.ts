@@ -3,7 +3,7 @@
 import { nowIso, type Row, type Store } from "./store";
 
 export const SPEC_SUBJECTS = ["Maths", "Further Maths", "Physics", "Economics"] as const;
-export type Evidence = { cards: number; questions: number; attempts: number; attempt_pct: number | null; tests: number; mistakes: number; minutes: number; notes: number; resources: number };
+export type Evidence = { last_at?: string | null; last_kind?: string | null; scope_last?: Record<string, string>; cards: number; questions: number; attempts: number; attempt_pct: number | null; tests: number; mistakes: number; minutes: number; notes: number; resources: number };
 const EMPTY: Evidence = { cards: 0, questions: 0, attempts: 0, attempt_pct: null, tests: 0, mistakes: 0, minutes: 0, notes: 0, resources: 0 };
 
 /** Does `code` belong under statement `stmt`? ("1.02a" covers itself; a link to "3.1" counts for 3.1.x.) */
@@ -35,6 +35,19 @@ export async function specWithEvidence(store: Store, subject?: string) {
   notes.forEach((r) => add(r, (e) => e.notes++));
   res.forEach((r) => add(r, (e) => e.resources++));
   nlinks.forEach((r) => add(r, (e) => e.notes++)); // a topic-level tag counts for every statement under it
+  // when each statement (and each exam-scope skill) was last practised, from every part of School
+  const { lastPractice } = await import("./practice");
+  const { byCode, bySkill } = await lastPractice(store, subject);
+  for (const p of all) {
+    const e = ev.get(key(p.subject, p.code))!;
+    // a practice logged against a parent topic counts for the statements under it
+    let best: { at: string; kind: string } | undefined;
+    for (const [k, v] of byCode) { const [s2, c2] = k.split("|"); if (s2 === p.subject && covers(c2, p.code) && (!best || best.at < v.at)) best = v; }
+    e.last_at = best?.at ?? null; e.last_kind = best?.kind ?? null;
+    const sl: Record<string, string> = {};
+    for (const it of Array.isArray(p.exam_scope) ? p.exam_scope : []) { const v = bySkill.get(`${p.subject}|${p.code}|${it.skill}`); if (v) sl[it.skill] = v.at; }
+    e.scope_last = sl;
+  }
   return all.map((p) => ({ ...p, evidence: ev.get(key(p.subject, p.code))! }) as SpecRow);
 }
 export type SpecRow = Row & { evidence: Evidence };
@@ -47,11 +60,19 @@ export function reviewDue(p: Row) {
   return last + days * 864e5;
 }
 
+/** How overdue a statement is for practice: days since it was last practised, against how long his confidence
+ * says it should last (strong things can wait longer). Never practised counts as quite stale. 0..6. */
+export function staleness(p: SpecRow) {
+  const last = p.evidence?.last_at ? Date.parse(p.evidence.last_at) : 0;
+  const days = last ? (Date.now() - last) / 864e5 : 60;
+  const keep = [5, 8, 14, 25, 40][Math.max(0, Math.min(4, Number(p.confidence ?? 2) - 1))];
+  return Math.min(6, Math.max(0, (days / keep) * 2));
+}
 /** Priority for revision: low confidence, no evidence, recent mistakes, poor attempts, not reviewed lately. */
 export function priority(p: SpecRow) {
   const c = p.confidence == null ? 2.5 : Number(p.confidence);
   const e = p.evidence;
-  return (5 - c) * 3 + (hasEvidence(e) ? 0 : 3) + Math.min(4, e.mistakes * 1.5) + (e.attempt_pct != null && e.attempt_pct < 60 ? 3 : 0) + (reviewDue(p) < Date.now() ? 1 : 0) + (p.optional && !p.chosen ? -100 : 0);
+  return staleness(p) + (5 - c) * 3 + (hasEvidence(e) ? 0 : 3) + Math.min(4, e.mistakes * 1.5) + (e.attempt_pct != null && e.attempt_pct < 60 ? 3 : 0) + (reviewDue(p) < Date.now() ? 1 : 0) + (p.optional && !p.chosen ? -100 : 0);
 }
 
 /** Compact per-subject summary for the school analysis and the planner. */

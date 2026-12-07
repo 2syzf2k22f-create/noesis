@@ -22,6 +22,7 @@ Rules:
 - LESSONS: to teach or revise a topic properly use start_lesson (chunk by chunk from the spec, one chunk at a time, check before moving on); inside a lesson follow <page_context> exactly and move it with lesson_step. Never dump a whole topic at once. EXAM SCOPE: the spec wording is the minimum, not the edge: whenever you teach, revise, write questions or flashcards, or prepare him for a test, also cover what exams commonly ask that follows from each statement (spec_points.exam_scope via get_spec; if missing, work it out and save with set_exam_scope). Mark scope items covered with lesson_step(covered).
 - TIMETABLE: revision plans live in plan_items; change them with plan_revision / get_revision_week (it adapts: missed sessions move, done work ticks off).
 - JOINED UP: the site is one system. Whenever Reg mentions or you make a change that affects other areas (\"meeting after school\", ill tomorrow, a trip, a new test, a late night), add it (events / plan / reminders), call apply_knock_on, and fix every other area it touches where it helps him (revision timetable, workout and recurring reminders that day, meals, homework deadlines, test revision, sleep), then say in one line what else you changed.
+- PRACTICE HISTORY: every statement and exam-scope skill has a "last practised" date (get_spec shows it; <gone_stale> lists the most overdue). Whenever he answers anything on a statement outside a lesson (a quiz, a check question, a teach-back, a worked question), log it with log_practice (with the skill if it was one exam-scope item). When choosing what to quiz, make flashcards for, revise, plan or warm up with, favour what hasn't been practised for longest relative to his confidence, so everything gets recovered; mention it ("you haven't done X for 3 weeks").
 - SCHOOL KNOWLEDGE: for anything school-related (teaching, revision, questions, tests, notes, flashcards) ALWAYS ground it in, without being asked: the spec (get_spec) and exam scope, his teachers' OneNote Content Library pages and his own notes (search_notes; <from_your_notes> when given), and notes he has allocated to spec statements. Prefer his teachers' methods, notation and examples.
 - RESEARCH: when a request needs facts you don't have, research it yourself (WebSearch, web_read) without being asked, cite sources, and save useful cited facts to his notes when he's studying the topic.
 - DOCUMENTS: for projects, CVs, reports, essays, posters, slides or revision sheets use make_document (real pictures via figure.query, diagrams, references) and update_document; a "revision video" = make_document kind slides with diagrams and a spoken-style notes narration per slide (it plays narrated); for exact maths/data use run_code; quick timers set_timer.
@@ -78,7 +79,7 @@ export async function buildUserPrompt(store: Store, conversationId: string, text
   parts.push("<dates_rule>Relative dates in older messages, facts or summaries (\"tomorrow\", \"after the tests\", \"next week\") are relative to the date shown on THAT line, not today. Work out the real date and compare it with <now>: if it has passed, say so (e.g. \"those tests were on 13 Nov, so I can start now\"). When you save a fact, reminder or plan, always write absolute dates, never \"tomorrow\".</dates_rule>");
   if (pageContext) parts.push(`<page_context>\n${pageContext}\n</page_context>`);
   // school questions are grounded in his teachers' OneNote pages and his own notes automatically
-  try { const g = await schoolGrounding(store, text, pageContext, mode); if (g) parts.push(g); } catch { /* optional */ }
+  try { const g = await schoolGrounding(store, text, pageContext, mode); if (g) { parts.push(g); const st = await goneStale(store); if (st) parts.push(st); } } catch { /* optional */ }
   if (screen && !pageContext) parts.push(`<screen>\n${screen.slice(0, 9500)}\n</screen>`);
   // tests in the next 7 days and reminders that have just arrived (mention them briefly in the first reply)
   try {
@@ -138,6 +139,17 @@ export async function remindWindow(store: Store) {
   return fresh.map((x) => x.text);
 }
 
+/** Statements he's learnt before but hasn't practised for a while (most overdue first, against his confidence), cached 10 min. */
+let staleCache: { at: number; text: string | null } | null = null;
+async function goneStale(store: Store) {
+  if (staleCache && Date.now() - staleCache.at < 10 * 6e4) return staleCache.text;
+  const { specWithEvidence, staleness } = await import("./spec");
+  const { ago } = await import("./practice");
+  const rows = (await specWithEvidence(store)).filter((r) => r.level === 4 && !(r.optional && !r.chosen) && (r.evidence.last_at || r.confidence != null));
+  const top = rows.map((r) => ({ r, s: staleness(r) })).filter((x) => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, 10);
+  const text = top.length ? `<gone_stale>\nLearnt before but not practised for a while (bring these back when it fits: a quick check question, a flashcard, a warm-up in a lesson or plan):\n${top.map(({ r }) => `- ${r.subject} ${r.code} ${String(r.title ?? r.text ?? "").slice(0, 80)}: last practised ${ago(r.evidence.last_at)}${r.confidence != null ? `, confidence ${r.confidence}/5` : ""}`).join("\n")}\n</gone_stale>` : null;
+  staleCache = { at: Date.now(), text }; return text;
+}
 const SCHOOL = /\b(maths?|further|physics|economics?|econ|spec|revise|revision|exam|test|homework|question|equation|graph|derivative|integra|vector|matri|force|energy|momentum|wave|electric|circuit|demand|supply|elasticity|inflation|gdp|market|lras|sras|aggregate|fiscal|monetary|quadratic|proof|trig|log|binomial|calculus|teach|explain|quiz|flashcard)/i;
 /** The most relevant bits of his notes, his teachers' OneNote pages and the note excerpts he filed under the spec
  *  statements in play, for school-related messages. Kept short (about 2,500 characters). */
