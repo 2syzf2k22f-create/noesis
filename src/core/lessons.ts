@@ -88,6 +88,8 @@ export async function stepLesson(store: Store, id: string, a: { action: "underst
   }
   if (a.action === "shaky" && cur) { cur.status = "shaky"; if (cur.code) { const p = (await store.list("spec_points", { eq: { subject: L.subject, code: cur.code }, limit: 1 }).catch(() => [] as Row[]))[0]; if (p && Number(p.confidence ?? 3) > 2) await store.update("spec_points", p.id, { confidence: 2 }).catch(() => null); } }
   if (a.action === "skip" && cur) { cur.status = "skipped"; idx = Math.min(chunks.length - 1, idx + 1); }
+  // just looking at a chunk and leaving it (no checks, nothing covered) puts it back to "not started"
+  if ((a.action === "back" || a.action === "goto") && cur && cur.status === "learning" && !cur.checks && !(cur.covered ?? []).length) cur.status = "todo";
   if (a.action === "back") idx = Math.max(0, idx - 1);
   if (a.action === "goto" && a.idx != null) idx = Math.max(0, Math.min(chunks.length - 1, a.idx));
   const done = idx < 0 || chunks.every((c) => c.status === "understood" || c.status === "skipped");

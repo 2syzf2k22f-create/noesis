@@ -11,7 +11,7 @@ import u from "./ui.module.css";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type A = any;
 const SUBJ = ["Maths", "Further Maths", "Physics", "Economics"];
-const STATUS_COLOR: Record<string, string> = { todo: "var(--surface-2)", learning: "var(--accent)", understood: "#30a46c", shaky: "#f5a524", skipped: "#6b7280" };
+const STATUS_COLOR: Record<string, string> = { todo: "var(--surface-2)", learning: "color-mix(in srgb, #3b82f6 55%, var(--surface-2))", understood: "#30a46c", shaky: "#f5a524", skipped: "#6b7280" };
 const api = (b: object) => fetch("/api/lessons", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
 const field: React.CSSProperties = { height: 34, padding: "0 10px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", color: "var(--text)" };
 const nowMs = () => Date.now();
@@ -163,7 +163,7 @@ function LessonView({ L, onChange }: { L: A; onChange: (L: A) => void }) {
       </div>
       {chunks.length > 0 && (
         <div style={{ display: "flex", gap: 4, overflowX: "auto", paddingBottom: 4 }}>
-          {chunks.map((c, i) => <button key={i} onClick={() => void step("goto", { idx: i })} title={`${c.code ?? ""} ${c.title}: ${c.status}`} style={{ flex: "0 0 auto", minWidth: 54, height: 30, borderRadius: 8, border: i === idx ? "2px solid var(--text)" : "1px solid var(--border)", background: STATUS_COLOR[c.status] ?? "var(--surface-2)", color: c.status === "todo" ? "var(--text)" : "#08101f", fontSize: 11, fontWeight: 600 }}>{c.code ?? i + 1}</button>)}
+          {chunks.map((c, i) => <button key={i} onClick={() => void step("goto", { idx: i })} title={`${c.code ?? ""} ${c.title}: ${({ todo: "not started", learning: "in progress", understood: "understood", shaky: "shaky, needs another go", skipped: "skipped" } as Record<string, string>)[c.status] ?? c.status}`} style={{ flex: "0 0 auto", minWidth: 54, height: 30, borderRadius: 8, border: i === idx ? "2px solid var(--text)" : "1px solid var(--border)", background: STATUS_COLOR[c.status] ?? "var(--surface-2)", color: c.status === "todo" || c.status === "learning" ? "var(--text)" : "#08101f", fontSize: 11, fontWeight: 600 }}>{c.code ?? i + 1}</button>)}
         </div>
       )}
       {cur && <div style={{ padding: "8px 12px", borderRadius: 10, background: "var(--surface-2)", fontSize: 13 }}><span className="label">Chunk {idx + 1} of {chunks.length}{cur.code ? ` · spec ${cur.code}` : ""}</span><div>{cur.text || cur.title}</div>{cur.scope?.length > 0 && <div style={{ marginTop: 6 }}><span className="label">What exams ask on this</span><ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>{cur.scope.map((x: A) => <li key={x.skill} style={{ listStyle: "none", marginLeft: -18 }}>{(cur.covered ?? []).includes(x.skill) ? "✅" : "⬜"} {x.trap ? "⚠ " : ""}{x.skill}{cur.covered_at?.[x.skill] ? <small className="label"> · done {new Date(cur.covered_at[x.skill]).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</small> : null}{x.example ? <small className="label"> · {x.example}</small> : null}</li>)}</ul></div>}</div>}
