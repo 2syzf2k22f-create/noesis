@@ -19,13 +19,14 @@ export const TOOLS2: Def[] = [
   {
     name: "lesson_step",
     description: "Move Reg's open lesson on: understood (he showed he gets the current chunk -> next chunk), shaky (misconception: stay and re-teach), check (record a check answer: correct true/false), back, skip, note (save a summary line).",
-    input: { lesson_id: z.string(), action: z.enum(["understood", "shaky", "check", "back", "skip", "note"]), correct: z.boolean().optional(), note: z.string().max(1000).optional(), covered: z.array(z.string()).max(30).optional().describe("exam-scope skills (exact text) he has now shown he can do") },
+    input: { lesson_id: z.string(), action: z.enum(["understood", "shaky", "check", "back", "skip", "note"]), correct: z.boolean().optional(), note: z.string().max(1000).optional(), covered: z.array(z.string()).max(30).optional().describe("exam-scope items he has now shown he can do: their numbers from the checklist (e.g. [\"2\",\"4\"]) or their text. Call with action check as soon as he gets each one, so his on-screen checklist ticks") },
     async run(ctx, a) {
       const { stepLesson } = await import("./lessons");
       const L = await stepLesson(ctx.store, a.lesson_id, { action: a.action === "note" ? "check" : a.action, correct: a.correct, note: a.note, covered: a.covered });
       if ((L as { blocked?: boolean }).blocked) return { blocked: true, still_to_cover: (L as { uncovered?: string[] }).uncovered, note: "Not moved on: teach and check these exam-scope items first." };
       const cur = (L.chunks ?? [])[L.idx];
-      return { idx: L.idx, of: (L.chunks ?? []).length, status: L.status, next_chunk: cur ? { code: cur.code, title: cur.title, text: cur.text } : null };
+      const left = (cur?.scope ?? []).map((x: { skill: string }, i: number) => ((cur.covered ?? []).includes(x.skill) ? null : `${i + 1}. ${x.skill}`)).filter(Boolean);
+      return { scope_left: left, idx: L.idx, of: (L.chunks ?? []).length, status: L.status, next_chunk: cur ? { code: cur.code, title: cur.title, text: cur.text } : null };
     },
   },
   {
