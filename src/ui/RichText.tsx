@@ -303,14 +303,21 @@ function Sandbox({ code }: { code: string }) {
   const doc = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:8px;font:14px system-ui;color:#e8ecff;background:#0d1328}canvas,svg{max-width:100%}</style></head><body>${code}<script>new ResizeObserver(()=>parent.postMessage({noesisHeight:document.documentElement.scrollHeight},"*")).observe(document.documentElement)</script></body></html>`;
   return <iframe ref={ref} title="Interactive demo" sandbox="allow-scripts" srcDoc={doc} style={{ width: "100%", height: h, border: "1px solid var(--border)", borderRadius: 10, background: "#0d1328" }} />;
 }
+const qhash = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 function Quiz({ code }: { code: string }) {
   let qs: { q: string; options?: string[]; answer?: number | string; explain?: string }[];
   try { const j = JSON.parse(code); qs = Array.isArray(j) ? j : j.questions ?? [j]; } catch { return <CodeBlock lang="quiz" code={code} />; }
   return <div style={{ display: "grid", gap: 10 }}>{qs.map((q, i) => <QuizQ key={i} n={i + 1} q={q} />)}</div>;
 }
 function QuizQ({ n, q }: { n: number; q: { q: string; options?: string[]; answer?: number | string; explain?: string } }) {
-  const [pick, setPick] = useState<number | null>(null);
-  const [shown, setShown] = useState(false);
+  // his answer is remembered (on this device) so a reload or update doesn't wipe it
+  const key = `noesis.quiz.${qhash(q.q + "|" + (q.options ?? []).join("|"))}`;
+  const [pick, setPickS] = useState<number | null>(null);
+  const [shown, setShownS] = useState(false);
+  useEffect(() => { queueMicrotask(() => { try { const v = JSON.parse(localStorage.getItem(key) ?? "null"); if (v) { if (typeof v.pick === "number") setPickS(v.pick); if (v.shown) setShownS(true); } } catch {} }); }, [key]);
+  const keep = (v: { pick?: number; shown?: boolean }) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} };
+  const setPick = (i: number) => { setPickS(i); keep({ pick: i }); };
+  const setShown = (b: boolean) => { setShownS(b); keep({ shown: b }); };
   const right = typeof q.answer === "number" ? q.answer : q.options?.findIndex((o) => o === q.answer) ?? -1;
   return (
     <div className={u.mdQuiz}>
