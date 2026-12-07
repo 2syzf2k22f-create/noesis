@@ -3,6 +3,7 @@
 // moving on), a revise mode (questions first, teach only the gaps), exam practice, and free tutor chats per
 // subject. Everything is saved on this page and resumes where it stopped.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Calculator } from "./Calculator";
 import { RoomChat, type QuickAction } from "./RoomChat";
 import { EndSession } from "./EndSession";
 import { useApollo as useApolloSafe } from "@/shell/apollo";
@@ -69,11 +70,15 @@ export function StudyRoom() {
         <span className="label">Lessons</span>
         {!lessons.length && <small className="label">None yet. Start one: pick a topic and it goes through it chunk by chunk.</small>}
         {lessons.slice(0, 30).map((l) => (
-          <button key={l.id} onClick={() => void open(l.id)} className="pill" data-active={lesson?.id === l.id} style={{ height: "auto", padding: "6px 10px", display: "grid", justifyItems: "start", textAlign: "left", gap: 2 }}>
+          <div key={l.id} style={{ position: "relative" }}>
+          <button title="Delete this lesson" onClick={async () => { if (!confirm(`Delete the lesson "${l.topic}"? Its chat and progress go with it (what you practised still counts in your history).`)) return; await api({ action: "delete", id: l.id }); if (lesson?.id === l.id) setLesson(null); setTick((t) => t + 1); }}
+            style={{ position: "absolute", top: 4, right: 4, zIndex: 1, width: 22, height: 22, borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text-dim)", fontSize: 12, cursor: "pointer", padding: 0 }}>🗑</button>
+          <button onClick={() => void open(l.id)} className="pill" data-active={lesson?.id === l.id} style={{ width: "100%", height: "auto", padding: "6px 30px 6px 10px", display: "grid", justifyItems: "start", textAlign: "left", gap: 2 }}>
             <b style={{ fontSize: 13 }}>{l.topic}</b>
             <small className="label">{l.subject} · {l.mode} · {l.understood}/{l.total} {l.status === "done" ? "✓ done" : ""}</small>
             <div style={{ height: 3, width: "100%", background: "var(--surface-2)", borderRadius: 2 }}><div style={{ height: 3, width: `${l.total ? (l.understood / l.total) * 100 : 0}%`, background: "#30a46c", borderRadius: 2 }} /></div>
           </button>
+          </div>
         ))}
         {chats.length > 0 && <span className="label">Tutor chats</span>}
         {chats.slice(0, 12).map((c) => <button key={c.id} className="pill" data-active={chat?.id === c.id} style={{ height: "auto", padding: "6px 10px", textAlign: "left", justifyContent: "flex-start" }} onClick={() => { setLesson(null); setChat({ space: c.space, id: c.id }); }}><small>{c.space.replace("tutor:", "")} · {c.title}</small></button>)}
@@ -145,6 +150,7 @@ function LessonView({ L, onChange }: { L: A; onChange: (L: A) => void }) {
   const space = `lesson:${L.id}`;
   const started = useRef(nowMs());
   const [answered, setAnswered] = useState(0);
+  const [calcOpen, setCalcOpen] = useState(false);
   const step = async (action: string, extra: object = {}) => onChange(await api({ id: L.id, ...extra, action: "step", step: action }).then((r) => (r.error ? L : r)));
   // Apollo moves the lesson on with lesson_step: refresh the stepper after each reply
   useEffect(() => { const t = setInterval(async () => { const n = await fetch(`/api/lessons?id=${L.id}`).then((r) => r.json()).catch(() => null); if (n && !n.error && (n.idx !== L.idx || JSON.stringify(n.chunks) !== JSON.stringify(L.chunks))) onChange(n); }, 5000); return () => clearInterval(t); }, [L.id, L.idx, L.chunks, onChange]);
@@ -157,6 +163,7 @@ function LessonView({ L, onChange }: { L: A; onChange: (L: A) => void }) {
       <div className={u.row} style={{ gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
         <b style={{ fontSize: 18 }}>{L.topic}</b><span className="label">{L.subject} · {L.mode === "teach" ? "Teach me" : L.mode === "revise" ? "Revise" : L.mode === "teachback" ? "Teach it back" : "Exam practice"} · {chunks.filter((c) => c.status === "understood").length}/{chunks.length} understood</span>
         <span style={{ flex: 1 }} />
+        <button className="pill" data-active={calcOpen} onClick={() => setCalcOpen(!calcOpen)} title="Scientific calculator">🧮 Calculator</button>
         <button className="pill" disabled={idx <= 0} onClick={() => void step("back")}>◀ Back</button>
         <button className="pill" disabled={done} onClick={() => void step("skip")}>Skip ▶</button>
         <button className="pill" disabled={done} onClick={() => void step("understood", { force: true })} title="Mark this chunk understood and move on">✓ Understood</button>
@@ -168,6 +175,7 @@ function LessonView({ L, onChange }: { L: A; onChange: (L: A) => void }) {
       )}
       {cur && <div style={{ padding: "8px 12px", borderRadius: 10, background: "var(--surface-2)", fontSize: 13 }}><span className="label">Chunk {idx + 1} of {chunks.length}{cur.code ? ` · spec ${cur.code}` : ""}</span><div>{cur.text || cur.title}</div>{cur.scope?.length > 0 && <div style={{ marginTop: 6 }}><span className="label">What exams ask on this</span><ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>{cur.scope.map((x: A) => <li key={x.skill} style={{ listStyle: "none", marginLeft: -18 }}>{(cur.covered ?? []).includes(x.skill) ? "✅" : "⬜"} {x.trap ? "⚠ " : ""}{x.skill}{cur.covered_at?.[x.skill] ? <small className="label"> · done {new Date(cur.covered_at[x.skill]).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</small> : null}{x.example ? <small className="label"> · {x.example}</small> : null}</li>)}</ul></div>}</div>}
       {done && chunks.length > 0 && <div style={{ padding: "8px 12px", borderRadius: 10, background: "color-mix(in srgb, #30a46c 22%, var(--surface))" }}>Topic complete. Ask for the end-of-topic quiz, save notes, or start a revise lesson on it in a few days.</div>}
+      {calcOpen && <div style={{ position: "fixed", right: 16, bottom: 90, zIndex: 50, background: "var(--bg)", width: "min(380px, calc(100vw - 32px))", boxShadow: "0 10px 40px rgba(0,0,0,.45)", borderRadius: 12 }}><Calculator onClose={() => setCalcOpen(false)} /></div>}
       <RoomChat key={space} space={space} conversationId={L.conversation_id ?? null} onConversation={(id) => { void api({ action: "attach", id: L.id, conversation_id: id }); onChange({ ...L, conversation_id: id }); }}
         mode="tutor" context={L.context} quick={quick} height="64vh" onSent={() => setAnswered((n) => n + 1)}
         empty={<div style={{ display: "grid", gap: 8 }}><p className="label">Press Start and Apollo begins with chunk {Math.min(idx + 1, chunks.length) || 1}{chunks.length ? ` of ${chunks.length}` : ""}. Answer its check question to move on.</p><button className="pill" data-active="true" style={{ justifySelf: "start" }} onClick={() => window.dispatchEvent(new CustomEvent("noesis:room-start", { detail: space }))}>▶ Start</button></div>} />
