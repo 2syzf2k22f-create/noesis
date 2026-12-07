@@ -71,7 +71,9 @@ export const TOOLS2: Def[] = [
   {
     name: "propose_note_allocation",
     description: "Propose where the parts of one of Reg's notes belong: items [{excerpt (clean, self-contained), codes [{subject, code}] (one or more spec statements), reason}]. Shown to him to confirm; nothing is filed until he does.",
-    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional(), confidence: z.enum(["high", "medium", "low"]).optional() })).max(30), general: z.array(z.object({ excerpt: z.string().max(6000), about: z.string().max(200) })).max(20).optional().describe("Parts not about any one statement (general info, course admin, exam technique, unrelated): kept in a separate General bucket for the subject") },
+    input: { note_id: z.string(), items: z.array(z.object({ excerpt: z.string().max(6000), codes: z.array(z.object({ subject: z.string(), code: z.string() })).min(1).max(6), reason: z.string().max(300).optional(), confidence: z.enum(["high", "medium", "low"]).optional() })).max(30), general: z.array(z.object({ excerpt: z.string().max(6000), about: z.string().max(200) })).max(20).optional().describe("Parts not about any one statement (general info, course admin, exam technique, unrelated): kept in a separate General bucket for the subject"),
+      checks: z.array(z.object({ quote: z.string().max(600).describe("The exact words from his note that are wrong or misleading, copied character for character so they can be found and replaced"), issue: z.string().max(400).describe("What's wrong, in one or two sentences"), fix: z.string().max(800).describe("Replacement wording for `quote` (same style, just corrected)"), source: z.string().max(200).optional().describe("What you checked it against: spec statement code, teacher's page, mark scheme, textbook fact") })).max(20).optional()
+        .describe("Fact-check of HIS note before filing: anything that contradicts the spec, his teachers' pages or established fact (wrong definitions, formulas, units, diagram labels, cause and effect the wrong way round, wrong numbers). Only real errors, not style. He accepts, rejects or edits each fix before anything is filed.") },
     async run(ctx, a) {
       const cur = await ctx.store.get("notes", a.note_id);
       if (cur?.source === "onenote") {
@@ -84,8 +86,8 @@ export const TOOLS2: Def[] = [
         await ctx.store.update("notes", a.note_id, { allocation: unsure.length ? { status: "proposed", items: unsure, at: nowIso(), auto_filed: sure.length } : { status: "filed", filed_at: nowIso(), auto_filed: sure.length }, analysed_at: nowIso() });
         return { filed: sure.length, to_confirm: unsure.length };
       }
-      await ctx.store.update("notes", a.note_id, { allocation: { finished_at: cur?.allocation?.finished_at, status: "proposed", items: a.items, at: nowIso() }, analysed_at: nowIso() });
-      return { proposed: a.items.length };
+      await ctx.store.update("notes", a.note_id, { allocation: { finished_at: cur?.allocation?.finished_at, status: "proposed", items: a.items, checks: (a.checks ?? []).map((c: Row, i: number) => ({ ...c, id: `c${i}`, state: "open" })), at: nowIso() }, analysed_at: nowIso() });
+      return { proposed: a.items.length, checks: a.checks?.length ?? 0 };
     },
   },
   {

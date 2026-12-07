@@ -228,9 +228,17 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
           <button className="pill" onClick={() => wrap("\n- [ ] ", "")}>☐</button>
         </>}
       </div>
-      <Allocation n={n} onDone={async () => { const j = await fetch(`/api/notes?id=${id}`).then((r) => r.json()); setN(j); }} />
+      <Allocation n={n} onFix={(quote, rep) => {
+        // put the corrected words into the note itself: the text body and the page's text boxes
+        const swap = (t: string | undefined) => (t && t.includes(quote) ? t.split(quote).join(rep) : t);
+        const cv = n.canvas as Canvas | undefined; let hit = String(n.body ?? "").includes(quote);
+        const els = cv?.elements.map((e) => { const h = swap(e.html), c = swap(e.content); if (h !== e.html || c !== e.content) hit = true; return { ...e, html: h, content: c }; });
+        if (!hit) return false;
+        const canvas = cv ? { ...cv, elements: els! } : undefined;
+        save({ body: canvas ? canvasText(canvas) : swap(n.body), ...(canvas ? { canvas } : {}) }); return true;
+      }} onDone={async () => { const j = await fetch(`/api/notes?id=${id}`).then((r) => r.json()); setN(j); }} />
       {mode === "page" && <NoteCanvas pageRef={pageRef} value={(n.canvas as Canvas) ?? emptyCanvas(n.body)} onChange={(cv) => save({ canvas: cv, body: canvasText(cv) })}
-        side={<RoomChat space={`notes:${n.id}`} conversationId={chat} onConversation={setChat} mode="tutor" height="calc(100vh - 90px)" context={ctx} placeholder="Ask Apollo to add to this page, e.g. a labelled Keynesian LRAS and AD diagram…" />} />}
+        side={<RoomChat space={`notes:${n.id}`} conversationId={chat} onConversation={setChat} mode="tutor" height="100%" context={ctx} placeholder="Ask Apollo to add to this page, e.g. a labelled Keynesian LRAS and AD diagram…" />} />}
       {mode !== "page" && <div style={{ display: "grid", gridTemplateColumns: mode === "split" ? "1fr 1fr" : "1fr", gap: 10 }}>
         {mode !== "read" && <textarea ref={area} value={n.body} onChange={(e) => save({ body: e.target.value })} onPaste={(e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); void pasteImg(f); } }}
           placeholder="Write here. Markdown and LaTeX work. Paste images straight in." style={{ minHeight: 440, padding: 12, borderRadius: 12, background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)", font: "14px/1.55 var(--font-mono, ui-monospace)", resize: "vertical" }} />}
@@ -272,7 +280,16 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
 }
 
 /** Apollo's suggestion for filing parts of the note under spec statements: confirm (all or some), or dismiss. */
-function Allocation({ n, onDone }: { n: A; onDone: () => void }) {
+function Allocation({ n, onDone, onFix }: { n: A; onDone: () => void; onFix: (quote: string, rep: string) => boolean }) {
+  const [checks, setChecks] = useState<A[]>(n.allocation?.checks ?? []);
+  const [own, setOwn] = useState<Record<string, string | undefined>>({});
+  useEffect(() => { queueMicrotask(() => setChecks(n.allocation?.checks ?? [])); }, [n.allocation?.checks]);
+  const answer = async (c: A, state: "accepted" | "rejected" | "own", used?: string) => {
+    if (state !== "rejected" && !onFix(c.quote, used ?? c.fix)) { alert("Couldn't find those exact words on the page any more (maybe they're split by formatting or handwritten). Change it on the page yourself, then press Rejected/done."); return; }
+    setChecks((cs) => cs.map((x) => (x.id === c.id ? { ...x, state, used } : x)));
+    await api({ action: "check_state", id: n.id, check: c.id, state, used });
+  };
+  const openChecks = (n.allocation?.status === "proposed" ? checks : []).filter((c) => c.state === "open");
   const al = n.allocation;
   const [pick, setPick] = useState<Record<string, boolean>>({});
   const [links, setLinks] = useState<A[]>([]);
@@ -282,6 +299,27 @@ function Allocation({ n, onDone }: { n: A; onDone: () => void }) {
   const on = (i: number, c: A) => pick[key(i, c)] !== false;
   return (
     <>
+      {(n.allocation?.status === "proposed" ? checks : []).length > 0 && (
+        <div style={{ padding: 12, borderRadius: 12, background: "color-mix(in srgb, var(--warn, #e0a100) 14%, var(--surface))", display: "grid", gap: 8 }}>
+          <b>🔎 Apollo checked your note: {openChecks.length ? `${openChecks.length} thing${openChecks.length === 1 ? "" : "s"} may be wrong` : "all checks answered"}</b>
+          <small className="label">Checked against the spec, your teachers&apos; pages and the facts. Accept the fix, reject it if you&apos;re right, or write your own. Filing waits until you&apos;ve answered these.</small>
+          {checks.map((c) => (
+            <div key={c.id} style={{ padding: 8, borderRadius: 8, background: "var(--surface)", display: "grid", gap: 4, opacity: c.state === "open" ? 1 : 0.6 }}>
+              <div style={{ fontSize: 13 }}><span style={{ textDecoration: "line-through", color: "var(--danger, #d83a3a)" }}>{c.quote}</span></div>
+              <div style={{ fontSize: 13 }}>→ <b>{c.state === "own" ? c.used : c.fix}</b></div>
+              <small className="label">{c.issue}{c.source ? ` (checked against ${c.source})` : ""}</small>
+              {c.state === "open" ? (own[c.id] !== undefined
+                ? <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}><input autoFocus value={own[c.id]} onChange={(e) => setOwn({ ...own, [c.id]: e.target.value })} style={{ ...field, flex: "1 1 220px", minWidth: 0 }} /><button className="pill" data-active="true" disabled={!own[c.id]?.trim()} onClick={() => void answer(c, "own", own[c.id]!.trim())}>Use mine</button><button className="pill" onClick={() => setOwn({ ...own, [c.id]: undefined })}>Cancel</button></div>
+                : <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                    <button className="pill" data-active="true" onClick={() => void answer(c, "accepted")}>✓ Accept fix</button>
+                    <button className="pill" onClick={() => void answer(c, "rejected")}>✗ Reject (mine is right)</button>
+                    <button className="pill" onClick={() => setOwn({ ...own, [c.id]: c.fix })}>✎ My own fix</button>
+                  </div>)
+                : <small className="label">{c.state === "accepted" ? "✓ Fixed on your page" : c.state === "own" ? "✓ Your fix is on your page" : "✗ Kept as you wrote it"}</small>}
+            </div>
+          ))}
+        </div>
+      )}
       {items.length > 0 && (
         <div style={{ padding: 12, borderRadius: 12, background: "color-mix(in srgb, var(--accent) 12%, var(--surface))", display: "grid", gap: 8 }}>
           <b>Apollo suggests filing parts of this note under these spec statements</b>
@@ -294,7 +332,8 @@ function Allocation({ n, onDone }: { n: A; onDone: () => void }) {
             </div>
           ))}
           <div className={u.row} style={{ gap: 6 }}>
-            <button className="pill" data-active="true" onClick={async () => { await api({ action: "allocate", id: n.id, items: items.map((it, i) => ({ excerpt: it.excerpt, codes: (it.codes ?? []).filter((c: A) => on(i, c)) })).filter((x) => x.codes.length) }); onDone(); }}>Confirm and file</button>
+            {openChecks.length > 0 && <small className="label">Answer the {openChecks.length} check{openChecks.length === 1 ? "" : "s"} above first.</small>}
+            <button className="pill" data-active="true" disabled={openChecks.length > 0} onClick={async () => { await api({ action: "allocate", id: n.id, items: items.map((it, i) => ({ excerpt: it.excerpt, codes: (it.codes ?? []).filter((c: A) => on(i, c)) })).filter((x) => x.codes.length) }); onDone(); }}>Confirm and file</button>
             <button className="pill" onClick={async () => { await api({ action: "allocation_dismiss", id: n.id }); onDone(); }}>Dismiss</button>
           </div>
         </div>

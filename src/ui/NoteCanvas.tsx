@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RichText } from "./RichText";
+import { autocorrectAtCaret } from "./autocorrect";
 import u from "./ui.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -19,17 +20,19 @@ const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const clean = (h: string) => h.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\son\w+="[^"]*"/gi, "");
 
 /** A OneNote-style text box: click anywhere in it to type there; formatting via the toolbar (bold, colours, size…). */
-function RichBox({ html, fs, editable, focus, onInput, onFocus, onBlur }: { html: string; fs: number; editable: boolean; focus?: boolean; onInput: (h: string) => void; onFocus: () => void; onBlur: (h: string) => void }) {
+function RichBox({ html, fs, editable, focus, onInput, onFocus, onBlur, autocorrect }: { html: string; fs: number; editable: boolean; focus?: boolean; autocorrect?: boolean; onInput: (h: string) => void; onFocus: () => void; onBlur: (h: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   // only push outside changes in while you're not typing (so the caret never jumps)
   useEffect(() => { const d = ref.current; if (d && document.activeElement !== d && d.innerHTML !== html) d.innerHTML = clean(html); }, [html]);
   // a box you've just made gets the caret straight away
   useEffect(() => { const d = ref.current; if (focus && d && document.activeElement !== d) { d.focus(); const r = document.createRange(); r.selectNodeContents(d); r.collapse(false); const sl = window.getSelection(); sl?.removeAllRanges(); sl?.addRange(r); } }, [focus]);
   return <div ref={ref} className="note-ink-text note-rich" contentEditable={editable} suppressContentEditableWarning spellCheck
-    onFocus={onFocus} onInput={(e) => onInput(clean((e.target as HTMLDivElement).innerHTML))} onBlur={(e) => onBlur((e.target as HTMLDivElement).innerHTML)}
+    onFocus={onFocus}
+    onKeyDown={(e) => { if (autocorrect && !e.ctrlKey && !e.metaKey && (e.key === " " || e.key === "Enter" || /^[.,;:!?)]$/.test(e.key))) autocorrectAtCaret(); }}
+    onInput={(e) => onInput(clean((e.target as HTMLDivElement).innerHTML))} onBlur={(e) => onBlur((e.target as HTMLDivElement).innerHTML)}
     style={{ minHeight: 32, outline: "none", color: "#1a1a1a", fontSize: fs, lineHeight: fs <= 20 ? "32px" : 1.3, whiteSpace: "pre-wrap", wordBreak: "break-word", cursor: editable ? "text" : "inherit" }} />;
 }
-type Tool = "select" | "pen" | "pencil" | "hl" | "erase" | "text" | "sticky" | "line" | "arrow" | "rect" | "ellipse";
+type Tool = "lasso" | "divider" | "select" | "pen" | "pencil" | "hl" | "erase" | "text" | "sticky" | "line" | "arrow" | "rect" | "ellipse";
 const SHAPES: Tool[] = ["line", "arrow", "rect", "ellipse"];
 function shapePts(t: Tool, a: [number, number], b: [number, number]): [number, number][] {
   if (t === "rect") return [a, [b[0], a[1]], b, [a[0], b[1]], a];
@@ -59,13 +62,19 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const future = useRef<Canvas[]>([]);
   const shapeStart = useRef<[number, number] | null>(null);
   // pen / highlighter / eraser settings are remembered across all notes
-  const [prefs, setPrefs] = useState({ color: "#1b2a6b", size: 2.5, penOp: 1, hlColor: "#ffe066", hlSize: 16, hlOp: 0.4 });
+  const [prefs, setPrefs] = useState({ autocorrect: true, color: "#1b2a6b", size: 2.5, penOp: 1, hlColor: "#ffe066", hlSize: 16, hlOp: 0.4 });
   useEffect(() => { queueMicrotask(() => { try { const j = JSON.parse(localStorage.getItem("noesis.inkPrefs") ?? "null"); if (j) { setPrefs((p) => ({ ...p, ...j })); if (j.eraser) setEraser(j.eraser); } } catch {} }); }, []);
   const setPref = (patch: Partial<typeof prefs> & { eraser?: { mode: "stroke" | "point"; r: number } }) => { const { eraser: er, ...rest } = patch; const next = { ...prefs, ...rest }; setPrefs(next); if (er) setEraser(er); try { localStorage.setItem("noesis.inkPrefs", JSON.stringify({ ...next, eraser: er ?? eraser })); } catch {} };
   const color = tool === "hl" ? prefs.hlColor : prefs.color, size = tool === "hl" ? prefs.hlSize : prefs.size;
   const setColor = (x: string) => setPref(tool === "hl" ? { hlColor: x } : { color: x });
   const setSize = (x: number) => setPref(tool === "hl" ? { hlSize: x } : { size: x });
   const [full, setFull] = useState(false);
+  // Apollo beside the page (full screen): resizable by dragging its edge, and can be hidden; both remembered
+  const [sideW, setSideW] = useState(380);
+  const [sideOpen, setSideOpen] = useState(true);
+  const sideDrag = useRef<{ x: number; w: number } | null>(null);
+  useEffect(() => { queueMicrotask(() => { try { const w = Number(localStorage.getItem("noesis.sideW")); if (w) setSideW(Math.min(w, Math.round(window.innerWidth * 0.6))); else setSideW(Math.round(Math.min(380, window.innerWidth * 0.3))); setSideOpen(localStorage.getItem("noesis.sideOpen") !== "0"); } catch {} }); }, []);
+  const toggleSide = (v: boolean) => { setSideOpen(v); try { localStorage.setItem("noesis.sideOpen", v ? "1" : "0"); } catch {} };
   const [board, setBoard] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
@@ -76,6 +85,12 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const [, force] = useState(0);
   const drag = useRef<{ id: string; mode: "move" | "size"; sx: number; sy: number; ox: number; oy: number; ow: number; oh: number } | null>(null);
   const hist = useRef<Canvas[]>([]);
+  // lasso: Ctrl+drag (or the Select-ink tool) draws a box; everything inside (ink and boxes) can then be dragged as one
+  const [inkSel, setInkSel] = useState<{ s: number[]; e: string[] } | null>(null);
+  const justMade = useRef(false);
+  useEffect(() => { if (tool !== "lasso" && tool !== "select") queueMicrotask(() => setInkSel(null)); }, [tool]);
+  const marq = useRef<{ a: [number, number]; b: [number, number] } | null>(null);
+  const grab = useRef<{ x: number; y: number; base: Canvas } | null>(null);
   const c = value;
   const commit = useCallback((next: Canvas) => { future.current = []; hist.current.push(c); if (hist.current.length > 50) hist.current.shift(); onChange(next); }, [c, onChange]);
   const undo = () => { const prev = hist.current.pop(); if (prev) { future.current.push(c); onChange(prev); } };
@@ -86,10 +101,27 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const saveSel = () => { const sl = window.getSelection(); if (sl?.rangeCount && (sl.anchorNode as HTMLElement | null)?.parentElement?.closest(".note-rich")) range.current = sl.getRangeAt(0).cloneRange(); };
   const restoreSel = () => { const sl = window.getSelection(); if (range.current && sl) { sl.removeAllRanges(); sl.addRange(range.current); } };
   const boxOf = () => (window.getSelection()?.anchorNode as HTMLElement | null)?.parentElement?.closest(".note-rich") as HTMLDivElement | null;
+  // formatting a highlighted bit must not leak into what you type straight after it (clicking B with nothing selected still does)
+  const leak = useRef<{ cmd: string; r: Range } | null>(null);
+  const TOGGLES = ["bold", "italic", "underline", "strikeThrough"];
+  useEffect(() => {
+    const h = (e: InputEvent) => {
+      const p = leak.current; if (!p || !e.inputType.startsWith("insert")) return;
+      const sl = window.getSelection(); if (!sl?.isCollapsed || !sl.anchorNode) return;
+      let atEnd = false;
+      try { atEnd = p.r.comparePoint(sl.anchorNode, sl.anchorOffset) === 0 && (sl.anchorNode.nodeType !== Node.TEXT_NODE || sl.anchorOffset === (sl.anchorNode.textContent ?? "").length); } catch {}
+      leak.current = null;
+      if (atEnd && document.queryCommandState(p.cmd)) document.execCommand(p.cmd);
+    };
+    document.addEventListener("beforeinput", h); return () => document.removeEventListener("beforeinput", h);
+  }, []);
   const fmt = (cmd: string, val?: string) => {
     if (!boxOf()) restoreSel();
     const box = boxOf(); if (!box) return;
+    const ranged = !window.getSelection()?.isCollapsed;
     document.execCommand("styleWithCSS", false, "true"); document.execCommand(cmd, false, val);
+    const sl = window.getSelection();
+    leak.current = ranged && TOGGLES.includes(cmd) && sl?.rangeCount && document.queryCommandState(cmd) ? { cmd, r: sl.getRangeAt(0).cloneRange() } : null;
     box.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const fmtSize = (px: number) => {
@@ -110,12 +142,34 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     const ro = new ResizeObserver(() => setScale(Math.min(1.6, Math.max(0.35, el.clientWidth / W)) * zoomRef.current));
     ro.observe(el); return () => ro.disconnect();
   }, [full, zoom]);
+  // Ctrl + wheel (or a trackpad pinch) zooms the page; the page scrolls left/right as well as up/down when zoomed in
+  useEffect(() => {
+    const el = hostRef.current; if (!el) return;
+    const w = (e: WheelEvent) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); setZoom((z) => Math.min(4, Math.max(0.25, +(z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)).toFixed(2)))); };
+    el.addEventListener("wheel", w, { passive: false }); return () => el.removeEventListener("wheel", w);
+  }, [full]);
   const pt = (e: React.PointerEvent): [number, number] => { const r = innerRef.current!.getBoundingClientRect(); return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]; };
   const grow = (y: number, cc: Canvas) => (y > cc.height - 200 ? { ...cc, height: Math.ceil((y + 600) / 100) * 100 } : cc);
 
+  const selBox = () => {
+    if (!inkSel) return null; const xs: number[] = [], ys: number[] = [];
+    inkSel.s.forEach((i) => c.strokes[i]?.pts.forEach((p) => { xs.push(p[0]); ys.push(p[1]); }));
+    inkSel.e.forEach((id) => { const el = c.elements.find((x) => x.id === id); if (el) { xs.push(el.x, el.x + el.w); ys.push(el.y, el.y + (el.h ?? 40)); } });
+    return xs.length ? { x0: Math.min(...xs) - 8, y0: Math.min(...ys) - 8, x1: Math.max(...xs) + 8, y1: Math.max(...ys) + 8 } : null;
+  };
   const down = (e: React.PointerEvent) => {
     if (e.button === 2) return;
     const [x, y] = pt(e);
+    const b = selBox();
+    if (b && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) {
+      e.preventDefault(); (e.currentTarget as Element).setPointerCapture?.(e.pointerId); grab.current = { x, y, base: c }; return;
+    }
+    if ((e.ctrlKey || e.metaKey || tool === "lasso") && (e.target === e.currentTarget || tool === "lasso")) {
+      e.preventDefault(); window.getSelection()?.removeAllRanges(); (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+      marq.current = { a: [x, y], b: [x, y] }; setInkSel(null); setSel(null); setEditing(null); force((n) => n + 1); return;
+    }
+    if (inkSel) setInkSel(null);
+    if (tool === "divider") { commit(grow(y, { ...c, strokes: [...c.strokes, { c: color, w: Math.max(2, size), pts: [[20, y], [W - 20, y]] }] })); return; }
     if (tool === "pen" || tool === "hl" || tool === "pencil") {
       e.preventDefault(); window.getSelection()?.removeAllRanges(); (e.target as Element).setPointerCapture?.(e.pointerId);
       cur.current = { c: color, sq: tool === "hl" || undefined, w: tool === "hl" ? size : tool === "pencil" ? Math.max(1, size * 0.6) : size * (e.pressure && e.pointerType === "pen" ? 0.6 + e.pressure : 1), hl: tool === "hl", op: tool === "hl" ? prefs.hlOp : tool === "pencil" ? 0.65 * prefs.penOp : prefs.penOp < 1 ? prefs.penOp : undefined, pts: [[x, y]] };
@@ -128,7 +182,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
       (e.target as Element).setPointerCapture?.(e.pointerId);
       cur.current = { c: "", w: 0, pts: [[x, y]] }; eraseAt(x, y);
     } else if (tool === "text" || tool === "sticky") {
-      newBox(x, y, tool === "sticky" ? { bg: "#fff3a3", w: 240 } : {}); setTool("select");
+      justMade.current = true; newBox(x, y, tool === "sticky" ? { bg: "#fff3a3", w: 240 } : {}); setTool("select");
     } else if (tool === "select" && e.target === e.currentTarget) { setSel(null); setEditing(null); }
   };
   const newBox = (x: number, y: number, extra: Partial<El> = {}, content = "") => {
@@ -155,6 +209,14 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     if (changed) onChange({ ...c, strokes: out });
   };
   const move = (e: React.PointerEvent) => {
+    if (marq.current) { marq.current.b = pt(e); force((n) => n + 1); return; }
+    if (grab.current && inkSel) {
+      const [x, y] = pt(e), dx = x - grab.current.x, dy = y - grab.current.y, base = grab.current.base;
+      onChange(grow(Math.max(0, ...inkSel.s.flatMap((i) => base.strokes[i]?.pts.map((p) => p[1] + dy) ?? [])), { ...base,
+        strokes: base.strokes.map((s, i) => inkSel.s.includes(i) ? { ...s, pts: s.pts.map((p) => [p[0] + dx, p[1] + dy] as [number, number]) } : s),
+        elements: base.elements.map((el) => inkSel.e.includes(el.id) ? { ...el, x: Math.max(0, el.x + dx), y: Math.max(0, el.y + dy) } : el) }));
+      return;
+    }
     if (drag.current) {
       const d = drag.current, dx = (e.clientX - d.sx) / scale, dy = (e.clientY - d.sy) / scale;
       onChange(grow(d.oy + dy, { ...c, elements: c.elements.map((el) => el.id !== d.id ? el : d.mode === "move" ? { ...el, x: Math.max(0, d.ox + dx), y: Math.max(0, d.oy + dy) } : { ...el, w: Math.max(80, d.ow + dx), h: el.type === "image" ? Math.max(40, d.oh + dy) : el.h }) }));
@@ -167,6 +229,15 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     cur.current.pts.push([x, y]); force((n) => n + 1);
   };
   const up = () => {
+    if (marq.current) {
+      const { a, b } = marq.current; marq.current = null;
+      const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+      const inR = (p: [number, number]) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+      const s = c.strokes.map((st, i) => (st.pts.some(inR) ? i : -1)).filter((i) => i >= 0);
+      const els = c.elements.filter((el) => !el.locked && el.x < x1 && el.x + el.w > x0 && el.y < y1 && el.y + (el.h ?? 40) > y0).map((el) => el.id);
+      setInkSel(s.length || els.length ? { s, e: els } : null); force((n) => n + 1); return;
+    }
+    if (grab.current) { const base = grab.current.base; grab.current = null; if (base !== c) { future.current = []; hist.current.push(base); } return; }
     if (drag.current) { hist.current.push(c); drag.current = null; return; }
     const s = cur.current; cur.current = null; const wasShape = shapeStart.current && tool === "arrow"; shapeStart.current = null;
     if (s && s.c && s.pts.length) {
@@ -193,6 +264,8 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
       if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
+      if (inkSel && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); commit({ ...c, strokes: c.strokes.filter((_, i) => !inkSel.s.includes(i)), elements: c.elements.filter((x) => !inkSel.e.includes(x.id)) }); setInkSel(null); return; }
+      if (inkSel && e.key === "Escape") { setInkSel(null); return; }
       const el = c.elements.find((x) => x.id === sel);
       if (mod && k === "c" && el) clip.current = el;
       if (mod && k === "d" && el) { e.preventDefault(); dup(el); }
@@ -212,12 +285,13 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const S = { height: 30, borderRadius: 8, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" } as const;
   const toolbar = (
     <div className={u.row} style={{ gap: 4, flexWrap: "wrap", alignItems: "center", padding: "6px 8px", borderRadius: 10, background: "var(--surface)", position: "sticky", top: 0, zIndex: 3 }}>
-      {([["select", "↖ Select", "Click a box to edit it, double-click the page to write"], ["text", "T Text", "Click anywhere to type"], ["pen", "✒ Pen", ""], ["pencil", "✏ Pencil", ""], ["hl", "🖍 Highlight", ""], ["erase", "⌫ Eraser", ""]] as const).map(([k, l, t]) => <button key={k} className="pill" title={t} data-active={tool === k} onClick={() => setTool(k)} style={{ height: 30 }}>{l}</button>)}
+      {([["select", "↖ Select", "Click a box to edit it, double-click the page to write. Ctrl + drag selects drawings to move"], ["lasso", "⬚ Select ink", "Drag a box round drawings (or hold Ctrl and drag with any tool), then drag them to move. Delete removes them"], ["text", "T Text", "Click anywhere to type"], ["pen", "✒ Pen", ""], ["pencil", "✏ Pencil", ""], ["hl", "🖍 Highlight", ""], ["erase", "⌫ Eraser", ""]] as const).map(([k, l, t]) => <button key={k} className="pill" title={t} data-active={tool === k} onClick={() => setTool(k)} style={{ height: 30 }}>{l}</button>)}
       {tool === "erase" && <>
         <select value={eraser.mode} onChange={(e) => setPref({ eraser: { ...eraser, mode: e.target.value as "stroke" | "point" } })} style={S} title="Stroke eraser removes whole strokes; point eraser rubs out just what it touches"><option value="stroke">Stroke eraser</option><option value="point">Point eraser</option></select>
         <select value={eraser.r} onChange={(e) => setPref({ eraser: { ...eraser, r: Number(e.target.value) } })} style={S}>{[[4, "Tiny"], [8, "Small"], [12, "Medium"], [22, "Large"], [40, "Huge"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
       </>}
       <select value={SHAPES.includes(tool) ? tool : ""} onChange={(e) => e.target.value && setTool(e.target.value as Tool)} style={S} title="Shapes (or hold Shift with the pen for a straight line)"><option value="">◇ Shapes</option><option value="line">／ Line</option><option value="arrow">→ Arrow</option><option value="rect">▭ Rectangle</option><option value="ellipse">◯ Ellipse</option></select>
+      <button className="pill" style={{ height: 30 }} data-active={tool === "divider"} onClick={() => setTool("divider")} title="Click where you want a line right across the page to split sections">━ Divider</button>
       <span style={{ width: 4 }} />
       {(tool === "hl" ? ["#ffe066", "#7cf27c", "#7cc8ff", "#ff8fc7", "#ffb347", "#c9a7ff"] : COLORS).map((x) => <button key={x} onClick={() => { setColor(x); if (!["pen", "pencil", "hl", ...SHAPES].includes(tool)) setTool("pen"); }} title={tool === "hl" ? "Highlighter colour" : "Pen colour"} style={{ width: 20, height: 20, borderRadius: 99, background: x, border: color === x ? "2px solid var(--accent)" : "1px solid #888" }} />)}
       <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="Any colour" style={{ width: 26, height: 26, padding: 0, border: "none", background: "none" }} />
@@ -236,10 +310,12 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
       <button className="pill" style={{ height: 30 }} data-active={dark} onClick={toggleDark} title="Dark mode for the page (ink and paper flip so everything stays visible)">{dark ? "☀ Light page" : "🌙 Dark page"}</button>
       <button className="pill" style={{ height: 30 }} onClick={undo} title="Undo (Ctrl+Z)">↶</button>
       <button className="pill" style={{ height: 30 }} onClick={redo} title="Redo (Ctrl+Y)">↷</button>
-      <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.max(0.5, +(zoom - 0.25).toFixed(2)))} title="Zoom out">−</button>
+      <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.max(0.25, +(zoom - 0.25).toFixed(2)))} title="Zoom out">−</button>
       <small className="label" style={{ minWidth: 34, textAlign: "center" }}>{Math.round(zoom * 100)}%</small>
-      <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.min(3, zoom + 0.25))} title="Zoom in">+</button>
+      <button className="pill" style={{ height: 30 }} onClick={() => setZoom(Math.min(4, zoom + 0.25))} title="Zoom in (or Ctrl + mouse wheel / pinch)">+</button>
+      {zoom !== 1 && <button className="pill" style={{ height: 30 }} onClick={() => setZoom(1)} title="Fit the page to the width">Fit</button>}
       <span style={{ flex: 1 }} />
+      {full && side && <button className="pill" data-active={sideOpen} style={{ height: 30 }} onClick={() => toggleSide(!sideOpen)} title="Show or hide Apollo beside the page (drag its edge to resize)">💬 Apollo</button>}
       <button className="pill" data-active={full} style={{ height: 30 }} onClick={() => setFull(!full)}>{full ? "⤡ Exit full screen" : "⤢ Full screen"}</button>
       {selEl && <div style={{ display: "flex", gap: 4, flexWrap: "wrap", width: "100%", alignItems: "center" }}>
         <small className="label">Selected {selEl.type === "text" ? "box" : "picture"}:</small>
@@ -251,6 +327,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
           {["#fff176", "#a5f3a1", "#9fd3ff", "#ffb3d1"].map((h) => <button key={h} title="Highlight the selected text" onMouseDown={(e) => { e.preventDefault(); fmt("hiliteColor", h); }} style={{ width: 20, height: 20, borderRadius: 4, background: h, border: "1px solid #888" }} />)}
           <button className="pill" style={{ height: 28 }} title="Remove formatting" onMouseDown={(e) => { e.preventDefault(); fmt("removeFormat"); }}>⌫ fmt</button>
           <select value="" onMouseDown={() => saveSel()} onChange={(e) => { const v = Number(e.target.value); e.target.value = ""; if (v) fmtSize(v); }} style={S} title="Size of the selected text (or the whole box if nothing's selected)"><option value="">Size</option>{[11, 13, 16, 20, 24, 32, 44, 60].map((x) => <option key={x} value={x}>{x}px</option>)}</select>
+          <button className="pill" style={{ height: 28 }} data-active={prefs.autocorrect} onMouseDown={(e) => e.preventDefault()} onClick={() => setPref({ autocorrect: !prefs.autocorrect })} title="Fix common misspellings as you type, like Word (red underlines still show other mistakes: right-click for suggestions)">✓ AutoCorrect</button>
           <button className="pill" style={{ height: 28 }} onMouseDown={(e) => { e.preventDefault(); fmt("insertUnorderedList"); }} title="Bullets">• List</button>
           <button className="pill" style={{ height: 28 }} onMouseDown={(e) => { e.preventDefault(); fmt("insertOrderedList"); }} title="Numbering">1. List</button>
           <select value={selEl.bg ?? ""} onChange={(e) => setEl(selEl.id, { bg: e.target.value || undefined })} style={S} title="Box fill"><option value="">No fill</option><option value="#fff3a3">Yellow</option><option value="#d7ecff">Blue</option><option value="#dcf5dc">Green</option><option value="#ffe0e6">Pink</option><option value="#eee">Grey</option></select>
@@ -264,12 +341,12 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     </div>
   );
   const page = (
-    <div ref={hostRef} style={{ overflow: "auto", flex: 1, minWidth: 0 }}
+    <div ref={hostRef} style={{ overflow: "auto", flex: 1, minWidth: 0, overscrollBehavior: "contain" }}
       onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length && !editing) { e.preventDefault(); void addImages(fs); } else if (!editing && clip.current && !e.clipboardData.getData("text").trim()) { e.preventDefault(); dup(clip.current); } else if (!editing && e.clipboardData.getData("text").trim() && !(e.target as HTMLElement).closest("textarea")) { e.preventDefault(); const y = Math.max(40, ...c.elements.map((x) => x.y + (x.h ?? 100))) + 20; commit(grow(y, { ...c, elements: [...c.elements, { id: rid(), type: "text", x: 40, y, w: 600, content: e.clipboardData.getData("text") }] })); } }}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const r = innerRef.current!.getBoundingClientRect(); void addImages(e.dataTransfer.files, [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]); }}>
       <div style={{ width: W * scale, height: c.height * scale, position: "relative" }}>
         <div ref={(el) => { innerRef.current = el; if (pageRef) (pageRef as React.MutableRefObject<HTMLDivElement | null>).current = el; }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-          onMouseDown={(e) => { if (tool === "text" || tool === "sticky") e.preventDefault(); }}
+          onMouseDown={(e) => { if (tool === "text" || tool === "sticky" || justMade.current) e.preventDefault(); justMade.current = false; /* the click that made a box mustn't take the caret back out of it */ }}
           onDoubleClick={(e) => { if (e.target === e.currentTarget && (tool === "select" || tool === "text")) { const [x, y] = pt(e as unknown as React.PointerEvent); newBox(x, y); } }}
           style={{ width: W, height: c.height, transform: `scale(${scale})`, transformOrigin: "0 0", position: "absolute", filter: dark ? "invert(1) hue-rotate(180deg)" : undefined, background: bg === "none" ? (c.pageColor ?? "#fffef9") : `${bg}, ${c.pageColor ?? "#fffef9"}`, color: "#1a1a1a", borderRadius: 6, touchAction: tool === "select" ? "auto" : "none", userSelect: tool === "select" || tool === "text" || tool === "sticky" ? "auto" : "none", WebkitUserSelect: tool === "select" || tool === "text" || tool === "sticky" ? "auto" : "none", cursor: tool === "erase" ? "cell" : tool === "text" || tool === "sticky" ? "text" : tool === "select" ? "default" : "crosshair", boxShadow: "0 8px 30px rgba(0,0,0,.35)" }}>
           {c.elements.map((el) => (
@@ -281,7 +358,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
               {el.type === "image"
                 ? <img src={el.src} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "contain", userSelect: "none", filter: dark ? "hue-rotate(180deg) invert(1)" : undefined }} /> // eslint-disable-line @next/next/no-img-element
                 : el.html !== undefined
-                  ? <RichBox html={el.html} fs={el.fs ?? 16} focus={editing === el.id} editable={!el.locked && (tool === "select" || tool === "text" || tool === "sticky")} onFocus={() => { setEditing(el.id); setSel(el.id); }}
+                  ? <RichBox autocorrect={prefs.autocorrect} html={el.html} fs={el.fs ?? 16} focus={editing === el.id} editable={!el.locked && (tool === "select" || tool === "text" || tool === "sticky")} onFocus={() => { setEditing(el.id); setSel(el.id); }}
                       onInput={(h) => onChange({ ...c, elements: c.elements.map((x) => (x.id === el.id ? { ...x, html: h } : x)) })}
                       onBlur={(h) => { setEditing(null); if (!h.replace(/<[^>]+>|&nbsp;|\s/g, "")) onChange({ ...c, elements: c.elements.filter((x) => x.id !== el.id) }); }} />
                 : editing === el.id
@@ -293,6 +370,8 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
           ))}
           <svg width={W} height={c.height} style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2 }}>
             {c.strokes.map((s, i) => <path key={i} d={path(s)} stroke={s.c} strokeWidth={s.w} fill="none" strokeLinecap={s.sq ? "butt" : "round"} strokeLinejoin={s.sq ? "bevel" : "round"} opacity={s.op ?? (s.hl ? 0.4 : 1)} style={s.hl ? { mixBlendMode: "multiply" } : undefined} />)}
+            {marq.current && <rect x={Math.min(marq.current.a[0], marq.current.b[0])} y={Math.min(marq.current.a[1], marq.current.b[1])} width={Math.abs(marq.current.b[0] - marq.current.a[0])} height={Math.abs(marq.current.b[1] - marq.current.a[1])} fill="rgba(30,91,216,.08)" stroke="#1e5bd8" strokeDasharray="5 4" />}
+            {(() => { const b = selBox(); return b && <rect x={b.x0} y={b.y0} width={b.x1 - b.x0} height={b.y1 - b.y0} fill="rgba(30,91,216,.05)" stroke="#1e5bd8" strokeDasharray="6 4" strokeWidth={1.5} />; })()}
             {cur.current?.c && <path d={path(cur.current)} stroke={cur.current.c} strokeWidth={cur.current.w} fill="none" strokeLinecap={cur.current.sq ? "butt" : "round"} strokeLinejoin={cur.current.sq ? "bevel" : "round"} opacity={cur.current.op ?? (cur.current.hl ? 0.4 : 1)} />}
           </svg>
         </div>
@@ -304,7 +383,18 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
       {full ? createPortal(
         <div style={{ position: "fixed", inset: 0, zIndex: 2000, background: "var(--bg)", display: "grid", gridTemplateRows: "auto 1fr", padding: 8, gap: 8 }}>
           {toolbar}
-          <div style={{ display: "flex", gap: 10, minHeight: 0 }}>{page}{side && <div style={{ width: "min(380px, 34vw)", minWidth: 280, overflow: "auto" }}>{side}</div>}</div>
+          <div style={{ display: "flex", gap: 0, minHeight: 0, minWidth: 0 }}>{page}
+            {side && sideOpen && <>
+              <div title="Drag to resize Apollo" onPointerDown={(e) => { (e.target as Element).setPointerCapture(e.pointerId); sideDrag.current = { x: e.clientX, w: sideW }; }}
+                onPointerMove={(e) => { const d = sideDrag.current; if (d) setSideW(Math.min(Math.max(240, d.w - (e.clientX - d.x)), Math.round(window.innerWidth * 0.7))); }}
+                onPointerUp={() => { sideDrag.current = null; try { localStorage.setItem("noesis.sideW", String(sideW)); } catch {} }}
+                style={{ width: 10, cursor: "col-resize", flex: "none", display: "grid", placeItems: "center", touchAction: "none" }}><span style={{ width: 4, height: 48, borderRadius: 4, background: "var(--border)" }} /></div>
+              <div style={{ width: sideW, flex: "none", minWidth: 0, minHeight: 0, display: "grid", gridTemplateRows: "auto minmax(0,1fr)", gap: 4 }}>
+                <div style={{ display: "flex", justifyContent: "flex-end" }}><button className="pill" style={{ height: 24, fontSize: 12 }} onClick={() => toggleSide(false)} title="Hide Apollo (bring it back with the Apollo button)">Hide Apollo ›</button></div>
+                <div style={{ minHeight: 0, display: "grid" }}>{side}</div>
+              </div>
+            </>}
+          </div>
         </div>, document.body,
       ) : <div style={{ display: "grid", gap: 6, minWidth: 0, maxWidth: "100%" }}>{toolbar}<div style={{ display: "flex", maxHeight: "78vh", minWidth: 0 }}>{page}</div></div>}
       {board && createPortal(<Whiteboard onClose={() => setBoard(false)} onInsert={(png) => { setBoard(false); void fetch(png).then((r) => r.blob()).then((b) => addImages([new File([b], "whiteboard.png", { type: "image/png" })])); }} />, document.body)}

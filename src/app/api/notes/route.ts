@@ -56,14 +56,20 @@ export async function POST(req: Request) {
 1. Read the whole thing first (text AND picture) and work out what it's actually about: the topic, the key ideas, definitions, worked examples, diagrams, and any exam technique.
 2. Load the spec for this subject with get_spec (and the neighbouring topics if the note crosses over). Match on MEANING, not keywords: a part belongs to a statement only if it genuinely teaches or practises what that statement asks (check the statement's exam scope / variations where relevant). Prefer the most specific statement; a part can belong to several (e.g. a diagram used in two topics, or a cross-topic synoptic point).
 3. Split the note into parts by idea, not by line. Write each part as a clean, self-contained excerpt (transcribe handwriting, write maths in LaTeX, describe diagrams fully in words so they're useful without the picture). Leave out filler (dates, "homework:", doodles).
-4. Give each part a one-line reason and a confidence (high/medium/low). If something doesn't fit any statement, say so rather than forcing it. Flag anything in the note that looks wrong against the spec (a misconception) in the reason.
-Then call propose_note_allocation ONCE with all parts. Don't file anything else: he confirms first.` } });
+4. Give each part a one-line reason and a confidence (high/medium/low). If something doesn't fit any statement, say so rather than forcing it. 
+5. FACT-CHECK his note before anything is saved: compare every claim, definition, formula, unit, number, diagram label and direction of cause and effect against the spec statements (get_spec), his teachers' pages filed under those statements (notes linked as teacher), and what you know to be true at A-level standard. For each real error put a check in \`checks\`: quote = his exact words (copied exactly, short), issue = what's wrong, fix = corrected wording, source = what you checked against. Don't flag style, spelling or things that are just less detailed; if it's all correct, send no checks. Excerpts for filing should use the CORRECTED wording.
+Then call propose_note_allocation ONCE with all parts (and checks). Don't file anything else: he confirms first.` } });
       return Response.json({ queued: true });
     }
     case "allocate": { // Reg confirmed (some of) the proposal: file each excerpt under each chosen statement
       const n = await s.get("notes", b.id);
       for (const it of (b.items ?? []) as { excerpt: string; codes: { subject: string; code: string }[] }[]) for (const c of it.codes ?? []) await s.insert("note_links", { note_id: b.id, subject: c.subject, spec_code: c.code, excerpt: String(it.excerpt).slice(0, 6000), source: b.auto ? "auto" : "confirmed" });
       await s.update("notes", b.id, { allocation: { ...(n?.allocation ?? {}), status: "filed", filed_at: nowIso() } });
+      return Response.json({ ok: true });
+    }
+    case "check_state": { // his answer to one fact-check: accepted / rejected / own (with his wording)
+      const n = await s.get("notes", b.id); const al = n?.allocation ?? {};
+      await s.update("notes", b.id, { allocation: { ...al, checks: (al.checks ?? []).map((c: Row) => (c.id === b.check ? { ...c, state: String(b.state), used: b.used ?? null } : c)) } });
       return Response.json({ ok: true });
     }
     case "allocation_dismiss": { const n = await s.get("notes", b.id); await s.update("notes", b.id, { allocation: { ...(n?.allocation ?? {}), status: "dismissed" } }); return Response.json({ ok: true }); }

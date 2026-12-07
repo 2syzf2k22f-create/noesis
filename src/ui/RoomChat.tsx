@@ -63,9 +63,9 @@ export function RoomChat({ space, conversationId, onConversation, context, mode 
   };
   const listening = orbState === "listening";
   return (
-    <div style={{ display: "grid", gridTemplateRows: "1fr auto", height, minHeight: 280, border: "1px solid var(--border)", borderRadius: 14, background: "var(--surface)", position: "relative" }}
+    <div style={{ display: "grid", gridTemplateRows: "1fr auto", height, minHeight: 280, minWidth: 0, overflow: "hidden", border: "1px solid var(--border)", borderRadius: 14, background: "var(--surface)", position: "relative" }}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void add(e.dataTransfer.files); }}>
-      <div ref={ref} style={{ overflowY: "auto", padding: 12, display: "grid", gap: 10, alignContent: "start" }}>
+      <div ref={ref} style={{ overflowY: "auto", overflowX: "hidden", minHeight: 0, padding: 12, display: "grid", gap: 10, alignContent: "start" }}>
         {!msgs.length && !live && (empty ?? <p className="label">Ask anything. You can send a photo of your working (📷), draw it (✏️) or talk (🎙).</p>)}
         {msgs.map((m) => (
           <div key={m.id} style={{ justifySelf: m.role === "user" ? "end" : "stretch", maxWidth: m.role === "user" ? "85%" : "100%", padding: m.role === "user" ? "8px 12px" : "4px 2px", borderRadius: 12, background: m.role === "user" ? "color-mix(in srgb, var(--accent) 18%, var(--surface-2))" : undefined }}>
@@ -84,11 +84,11 @@ export function RoomChat({ space, conversationId, onConversation, context, mode 
             {docs.map((d, i) => <span key={i} className="pill" style={{ height: 24, fontSize: 11 }}>{d.name} <button onClick={() => setDocs((x) => x.filter((_, j) => j !== i))} style={{ background: "none", border: 0, color: "inherit" }}>×</button></span>)}
           </div>
         )}
-        <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
+        <div style={{ display: "flex", gap: 6, alignItems: "flex-end", flexWrap: "wrap" }}>
           <textarea value={draft && listening ? draft : text} onChange={(e) => setText(e.target.value)} rows={2} placeholder={placeholder ?? "Type, paste a photo, or use the mic…"}
             onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); void add(fs); } }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
-            style={{ flex: 1, resize: "vertical", minHeight: 40, maxHeight: 200, padding: 8, borderRadius: 10, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", font: "14px var(--font-body)" }} />
+            style={{ flex: "1 1 160px", minWidth: 0, resize: "vertical", minHeight: 40, maxHeight: 200, padding: 8, borderRadius: 10, background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", font: "14px var(--font-body)" }} />
           <input ref={fileRef} type="file" accept="image/*,.pdf,.docx,.txt,.md,.csv" capture={undefined} multiple hidden onChange={(e) => { if (e.target.files) void add(e.target.files); e.target.value = ""; }} />
           <button className="pill" title="Photo of your working, or a file (you can also paste or drag one in)" onClick={() => fileRef.current?.click()} style={{ height: 40 }}>📷</button>
           <button className="pill" title="Draw your working" onClick={() => setDrawing(true)} style={{ height: 40 }}>✏️</button>
