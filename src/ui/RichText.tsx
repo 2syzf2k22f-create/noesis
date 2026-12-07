@@ -167,6 +167,7 @@ function Fence({ lang, code }: { lang: string; code: string }) {
   if (lang === "html" || lang === "sim" || lang === "demo") return <Sandbox code={code} />;
   if (lang === "quiz") return <Quiz code={code} />;
   if (lang === "steps") return <Steps code={code} />;
+  if (lang === "hint") return <Hint code={code} />;
   if (lang === "match") return <Match code={code} />;
   if (lang === "exercise") return <ExerciseFence names={code} />;
   if (lang === "order") return <Order code={code} />;
@@ -335,6 +336,17 @@ function QuizQ({ n, q }: { n: number; q: { q: string; options?: string[]; answer
       ) : <button className="pill" style={{ marginTop: 6 }} onClick={() => setShown(!shown)}>{shown ? "Hide answer" : "Show answer"}</button>}
       {pick != null && <button className="pill" style={{ marginTop: 6, height: 26, fontSize: 12 }} onClick={() => { setPickS(null); try { localStorage.removeItem(key); } catch {} }}>↺ Try again</button>}
       {(pick != null || shown) && <div style={{ marginTop: 6, fontSize: 13 }}>{pick != null && (pick === right ? <b style={{ color: "var(--good)" }}>✓ Right. </b> : <b style={{ color: "var(--danger)" }}>✗ </b>)}{!q.options?.length && q.answer != null && <RichText text={String(q.answer)} inline />} {q.explain && <RichText text={q.explain} inline />}</div>}
+    </div>
+  );
+}
+/** ```hint  a nudge kept hidden until he asks for it (several hints: separate with a line "---"; one shows per click). */
+function Hint({ code }: { code: string }) {
+  const hs = code.split(/\n-{3,}\n/).map((x) => x.trim()).filter(Boolean);
+  const [n, setN] = useState(0);
+  return (
+    <div className={u.mdQuiz} style={{ display: "grid", gap: 6 }}>
+      {hs.slice(0, n).map((h, i) => <div key={i} style={{ fontSize: 14 }}><b>💡 Hint {hs.length > 1 ? `${i + 1}: ` : ""}</b><RichText text={h} inline={!h.includes("\n")} /></div>)}
+      {n < hs.length && <button className="pill" style={{ justifySelf: "start", height: 28 }} onClick={() => setN(n + 1)}>💡 {n === 0 ? "Stuck? Show a hint" : "Another hint"}</button>}
     </div>
   );
 }
