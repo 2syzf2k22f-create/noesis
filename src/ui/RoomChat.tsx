@@ -3,6 +3,7 @@
 // floating chat box. Its conversations are saved under the page's space and resume where they stopped.
 // Photos of working (camera, paste, drag and drop), a drawing pad, documents, the mic, quick actions,
 // full rich display (maths, diagrams, graphs, quizzes), and scrolling that stays where you put it.
+import { mergeLocal } from "@/ui/mergeLocal";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApollo } from "@/shell/apollo";
 import { readAttachment, type Attached } from "@/shell/files";
@@ -11,7 +12,7 @@ import { MathPreview } from "./MathTools";
 import { useStickyScroll } from "./useStickyScroll";
 import u from "./ui.module.css";
 
-type Msg = { id: string; role: string; content: string };
+type Msg = { id: string; role: string; content: string; at?: number };
 export type QuickAction = { label: string; text: string; title?: string };
 
 export function RoomChat({ space, conversationId, onConversation, context, mode = "tutor", quick = [], placeholder, height = 520, empty, onSent }: {
@@ -41,7 +42,7 @@ export function RoomChat({ space, conversationId, onConversation, context, mode 
   useEffect(() => {
     if (!conversationId) { queueMicrotask(() => setMsgs([])); return; }
     let ok = true;
-    fetch(`/api/chats/${conversationId}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (ok && j?.messages) setMsgs(j.messages); }).catch(() => {});
+    fetch(`/api/chats/${conversationId}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (ok && j?.messages) setMsgs((prev) => mergeLocal(prev, j.messages, (m) => m.id.startsWith("l"))); }).catch(() => {});
     return () => { ok = false; };
   }, [conversationId, changes, mine?.pending, tick]);
   // replies that finish later (after a PC approval etc.)
@@ -52,7 +53,7 @@ export function RoomChat({ space, conversationId, onConversation, context, mode 
   const send = useCallback((t: string, extra?: { images?: string[] }) => {
     const pics = extra?.images ?? imgs, ds = docs;
     if (!t.trim() && !pics.length && !ds.length) return;
-    setMsgs((m) => [...m, { id: `l${Date.now()}`, role: "user", content: `${t}${pics.length ? ` [${pics.length} image${pics.length > 1 ? "s" : ""}]` : ""}${ds.map((d) => ` [file: ${d.name}]`).join("")}` }]);
+    setMsgs((m) => [...m, { id: `l${Date.now()}`, role: "user", at: Date.now(), content: `${t}${pics.length ? ` [${pics.length} image${pics.length > 1 ? "s" : ""}]` : ""}${ds.map((d) => ` [file: ${d.name}]`).join("")}` }]);
     setText(""); setImgs([]); setDocs([]);
     submit(t.trim() || "Here's my working: mark it line by line.", { mode, space, conversationId, context, images: pics, files: ds.map((d) => ({ name: d.name, kind: d.kind, text: d.text ?? "" })) });
     onSent?.(t);

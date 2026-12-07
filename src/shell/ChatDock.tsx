@@ -3,6 +3,7 @@
 // a description of the page with each question), or anything at all, or "take me to…".
 // Apollo can move/resize it, open it next to something it's explaining, and highlight things.
 
+import { mergeLocal } from "@/ui/mergeLocal";
 import { FxButton, MathPreview } from "@/ui/MathTools";
 import { RichText } from "@/ui/RichText";
 import { usePathname } from "next/navigation";
@@ -14,7 +15,7 @@ import { findTarget, uiStore, useUi, type Box } from "./uiStore";
 import { ACCEPT, readAttachment, type Attached } from "./files";
 import s from "./dock.module.css";
 
-type Msg = { id: string; role: string; content: string };
+type Msg = { id: string; role: string; content: string; at?: number };
 const DEFAULT_BOX: Box = { x: 104, y: 12, w: 400, h: 480 };
 
 export function ChatDock() {
@@ -39,7 +40,7 @@ export function ChatDock() {
   useEffect(() => {
     if (!open || !conv) return;
     let live = true;
-    fetch(`/api/chats/${conv}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live && j?.messages) setMsgs(j.messages.slice(-40)); }).catch(() => {});
+    fetch(`/api/chats/${conv}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live && j?.messages) setMsgs((prev) => mergeLocal(prev, j.messages.slice(-40), (m) => m.id.startsWith("local-"))); }).catch(() => {});
     return () => { live = false; };
   }, [open, conv, changes, reply?.pending, tick]);
   // pick up replies that arrive on their own (e.g. Apollo finishing a task after you allowed a PC command)
@@ -67,7 +68,7 @@ export function ChatDock() {
     const pics = imgs;
     setImgs([]);
     const ds = docs; setDocs([]); setFileErr(null);
-    setMsgs((m) => [...m, { id: `local-${m.length}`, role: "user", content: `${t}${pics.length ? ` [${pics.length} image${pics.length > 1 ? "s" : ""}]` : ""}${ds.map((d) => ` [file: ${d.name}]`).join("")}` }]);
+    setMsgs((m) => [...m, { id: `local-${m.length}`, role: "user", at: Date.now(), content: `${t}${pics.length ? ` [${pics.length} image${pics.length > 1 ? "s" : ""}]` : ""}${ds.map((d) => ` [file: ${d.name}]`).join("")}` }]);
     uiStore.setChat({ open: true });
     submit(t || (ds.length ? "Have a look at this." : ""), pics.length || ds.length ? { images: pics, files: ds.map((d) => ({ name: d.name, kind: d.kind, text: d.text ?? "" })) } : undefined);
   };
