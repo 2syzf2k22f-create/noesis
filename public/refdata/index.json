@@ -1,0 +1,1022 @@
+[
+{
+"key": "aqa-physics-74071-JUN16",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2016",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74071-JUN17",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2017",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74071-JUN18",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2018",
+"n": 11,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74071-JUN19",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2019",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74071-JUN22",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2022",
+"n": 20,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74071-JUN23",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2023",
+"n": 16,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74071-JUN24",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2024",
+"n": 18,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74071-JUN25",
+"title": "AQA AS Physics Paper 1 (7407/1), June 2025",
+"n": 18,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74071-NOV20",
+"title": "AQA AS Physics Paper 1 (7407/1), November 2020",
+"n": 16,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74071-NOV21",
+"title": "AQA AS Physics Paper 1 (7407/1), November 2021",
+"n": 17,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74071-SPEC",
+"title": "AQA AS Physics Paper 1 (7407/1), Specimen",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74072-JUN16",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2016",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74072-JUN17",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2017",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74072-JUN18",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2018",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74072-JUN19",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2019",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74072-JUN22",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2022",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74072-JUN23",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2023",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74072-JUN24",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2024",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74072-JUN25",
+"title": "AQA AS Physics Paper 2 (7407/2), June 2025",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74072-NOV20",
+"title": "AQA AS Physics Paper 2 (7407/2), November 2020",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74072-NOV21",
+"title": "AQA AS Physics Paper 2 (7407/2), November 2021",
+"n": 35,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74072-SPEC",
+"title": "AQA AS Physics Paper 2 (7407/2), Specimen",
+"n": 34,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74081-JUN17",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2017",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-JUN18",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2018",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-JUN19",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2019",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-JUN22",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2022",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-JUN23",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2023",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-JUN24",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2024",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74081-JUN25",
+"title": "AQA A-level Physics Paper 1 (7408/1), June 2025",
+"n": 33,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74081-NOV20",
+"title": "AQA A-level Physics Paper 1 (7408/1), November 2020",
+"n": 30,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-NOV21",
+"title": "AQA A-level Physics Paper 1 (7408/1), November 2021",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74081-SPEC",
+"title": "AQA A-level Physics Paper 1 (7408/1), Specimen",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74082-JUN17",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2017",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-JUN18",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2018",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-JUN19",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2019",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-JUN22",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2022",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-JUN23",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2023",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-JUN24",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2024",
+"n": 32,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74082-JUN25",
+"title": "AQA A-level Physics Paper 2 (7408/2), June 2025",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74082-NOV20",
+"title": "AQA A-level Physics Paper 2 (7408/2), November 2020",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-NOV21",
+"title": "AQA A-level Physics Paper 2 (7408/2), November 2021",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74082-SPEC",
+"title": "AQA A-level Physics Paper 2 (7408/2), Specimen",
+"n": 31,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083A-JUN17",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2017",
+"n": 3,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-JUN18",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2018",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-JUN19",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2019",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-JUN22",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2022",
+"n": 10,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-JUN23",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2023",
+"n": 10,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-JUN24",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2024",
+"n": 11,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083A-JUN25",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), June 2025",
+"n": 12,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083A-NOV20",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), November 2020",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-NOV21",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), November 2021",
+"n": 10,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083A-SPEC",
+"title": "AQA A-level Physics Paper 3 Section A (practical skills and data analysis) (7408/3A), Specimen",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN17",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2017",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN18",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2018",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN19",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2019",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN22",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2022",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN23",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2023",
+"n": 10,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN24",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2024",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BA-JUN25",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), June 2025",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BA-NOV20",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), November 2020",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-NOV21",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), November 2021",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BA-SPEC",
+"title": "AQA A-level Physics Paper 3 Section B: Astrophysics (7408/3BA), Specimen",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN17",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2017",
+"n": 4,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN18",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2018",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN19",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2019",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN22",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2022",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN23",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2023",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN24",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2024",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BB-JUN25",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), June 2025",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BB-NOV20",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), November 2020",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BB-NOV21",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), November 2021",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BB-SPEC",
+"title": "AQA A-level Physics Paper 3 Section B: Medical physics (7408/3BB), Specimen",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN17",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2017",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN18",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2018",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN19",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2019",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN22",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2022",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN23",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2023",
+"n": 11,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN24",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2024",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BC-JUN25",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), June 2025",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BC-NOV20",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), November 2020",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BC-NOV21",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), November 2021",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BC-SPEC",
+"title": "AQA A-level Physics Paper 3 Section B: Engineering physics (7408/3BC), Specimen",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN17",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2017",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN18",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2018",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN19",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2019",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN22",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2022",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN23",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2023",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN24",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2024",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BD-JUN25",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), June 2025",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BD-NOV20",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), November 2020",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-NOV21",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), November 2021",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BD-SPEC",
+"title": "AQA A-level Physics Paper 3 Section B: Turning points in physics (7408/3BD), Specimen",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN17",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2017",
+"n": 5,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN18",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2018",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN19",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2019",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": true
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN22",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2022",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN23",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2023",
+"n": 6,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN24",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2024",
+"n": 9,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-JUN25",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), June 2025",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-NOV20",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), November 2020",
+"n": 7,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-NOV21",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), November 2021",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+},
+{
+"key": "aqa-physics-74083BE-SPEC",
+"title": "AQA A-level Physics Paper 3 Section B: Electronics (7408/3BE), Specimen",
+"n": 8,
+"has": {
+"QP": true,
+"MS": true,
+"ER": false
+}
+}
+]
