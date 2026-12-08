@@ -85,7 +85,7 @@ export function StudyRoom() {
       </aside>
       <main style={{ minWidth: 0 }}>
         {lesson ? <LessonView key={lesson.id} L={lesson} onChange={(L) => { setLesson(L); setTick((t) => t + 1); }} />
-          : chat ? <div style={{ display: "grid", gap: 8 }}><b>Tutor · {chat.space.replace("tutor:", "")}</b><RoomChat key={chat.space + (chat.id ?? "")} space={chat.space} conversationId={chat.id} onConversation={(id) => { setChat({ ...chat, id }); setTick((t) => t + 1); }} mode="tutor" quick={CHAT_QUICK} context={`Free tutor chat for ${chat.space.replace("tutor:", "")}. Teach step by step, one idea at a time, end with a check question; mark photos of working line by line.`} height="70vh" /></div>
+          : chat ? <div style={{ display: "grid", gap: 8 }}><b>Tutor · {chat.space.replace("tutor:", "")}</b><RoomChat key={chat.space + (chat.id ?? "")} space={chat.space} conversationId={chat.id} onConversation={(id) => { setChat({ ...chat, id }); setTick((t) => t + 1); }} mode="tutor" quick={CHAT_QUICK} context={`Free tutor chat for ${chat.space.replace("tutor:", "")}. Teach step by step, one idea at a time, end with a check question; mark photos of working line by line.`} height="max(380px, calc(100vh - 230px))" /></div>
             : <Welcome onNew={() => setCreating(true)} />}
       </main>
       {creating && <NewLesson onClose={() => setCreating(false)} onMade={(L) => { setCreating(false); setLesson(L); setChat(null); setTick((t) => t + 1); }} />}
@@ -177,7 +177,7 @@ function LessonView({ L, onChange }: { L: A; onChange: (L: A) => void }) {
       {done && chunks.length > 0 && <div style={{ padding: "8px 12px", borderRadius: 10, background: "color-mix(in srgb, #30a46c 22%, var(--surface))" }}>Topic complete. Ask for the end-of-topic quiz, save notes, or start a revise lesson on it in a few days.</div>}
       {calcOpen && <div style={{ position: "fixed", right: 16, bottom: 90, zIndex: 50, background: "var(--bg)", width: "min(380px, calc(100vw - 32px))", boxShadow: "0 10px 40px rgba(0,0,0,.45)", borderRadius: 12 }}><Calculator onClose={() => setCalcOpen(false)} /></div>}
       <RoomChat key={space} space={space} conversationId={L.conversation_id ?? null} onConversation={(id) => { void api({ action: "attach", id: L.id, conversation_id: id }); onChange({ ...L, conversation_id: id }); }}
-        mode="tutor" context={L.context} quick={quick} height="64vh" onSent={() => setAnswered((n) => n + 1)}
+        mode="tutor" context={L.context} quick={quick} height="max(380px, calc(100vh - 330px))" onSent={() => setAnswered((n) => n + 1)}
         empty={<div style={{ display: "grid", gap: 8 }}><p className="label">Press Start and Apollo begins with chunk {Math.min(idx + 1, chunks.length) || 1}{chunks.length ? ` of ${chunks.length}` : ""}. Answer its check question to move on.</p><button className="pill" data-active="true" style={{ justifySelf: "start" }} onClick={() => window.dispatchEvent(new CustomEvent("noesis:room-start", { detail: space }))}>▶ Start</button></div>} />
       <RoomStarter space={space} L={L} />
       <EndSession active kind="lesson" area="school" unit="messages" stats={{ answered, lines: [`${chunks.filter((c) => c.status === "understood").length}/${chunks.length} chunks understood · it resumes from here next time`] }} onEnd={() => { const m = Math.round((nowMs() - started.current) / 60000); if (m >= 1) void api({ action: "minutes", id: L.id, minutes: m }); started.current = nowMs(); }} />

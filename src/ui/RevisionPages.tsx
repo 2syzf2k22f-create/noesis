@@ -31,7 +31,7 @@ export function RevisionPages() {
               <small className="label">{p.subject}{p.spec_code ? ` · ${p.spec_code}` : ""}</small>
               <b style={{ fontSize: 17 }}>{p.topic}</b>
               {p.summary && <span style={{ fontSize: 13, color: "var(--text-dim)" }}>{p.summary}</span>}
-              <small className="label">{p.sections.length} sections · {p.spec_codes?.length ?? 0} statements · updated {new Date(p.updated_at).toLocaleDateString("en-GB")}</small>
+              <small className="label">{p.sections.length} sections · {p.spec_codes?.length ?? 0} statements {p.updated_at && !isNaN(Date.parse(p.updated_at)) ? ` · updated ${new Date(p.updated_at).toLocaleDateString("en-GB")}` : ""}</small>
             </button>
           ))}
         </div>

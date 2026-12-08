@@ -48,15 +48,22 @@ export function PageLoader({ slug, fallbackTitle, blurb, space, crumb, children 
   };
   return (
     <article className={s.space} data-ui="page">
-      <PageHead slug={space ?? slug} title={spec?.title ?? fallbackTitle} sub={spec?.subtitle ?? blurb}
-        kicker={`${crumb ?? "Space"}${stored && stored !== "missing" ? ` · custom layout v${stored.version}` : ""}`} />
-      {space && <SubNav space={space} />}
+      <div data-ui="page-top">
+        <PageHead slug={space ?? slug} title={spec?.title ?? fallbackTitle} sub={spec?.subtitle ?? blurb}
+          kicker={`${crumb ?? "Space"}${stored && stored !== "missing" ? ` · custom layout v${stored.version}` : ""}`} />
+        {space && <SubNav space={space} />}
+        {spec && !draft && (
+          <details data-ui="page-menu">
+            <summary title="Page options" aria-label="Page options">⋯</summary>
+            <div>
+              <button className={s.editLayout} data-ui="edit-layout" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; setDraft(JSON.parse(JSON.stringify(spec))); }} title="Rearrange, resize, add or remove boxes">
+                Edit layout
+              </button>
+            </div>
+          </details>
+        )}
+      </div>
       {children}
-      {spec && !draft && (
-        <button className={s.editLayout} data-ui="edit-layout" onClick={() => setDraft(JSON.parse(JSON.stringify(spec)))} title="Rearrange, resize, add or remove boxes">
-          Edit layout
-        </button>
-      )}
       {draft && (
         <LayoutToolbar saving={saving} custom={custom}
           onAdd={(b: Block) => setDraft({ ...draft, blocks: [...draft.blocks, b] })}

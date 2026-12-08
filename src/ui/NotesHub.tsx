@@ -249,20 +249,26 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
         <button className="pill" onClick={() => ask("Quiz me on this note: 5 questions, one at a time, mark each answer.")}>Quiz me</button>
         <button className="pill" onClick={() => ask("Explain the hardest part of this note more clearly, with an example.")}>Explain</button>
         <button className="pill" onClick={() => ask("Fill the gaps in this note against the spec (get_spec for its code) and add what's missing, clearly marked as added.")}>Fill gaps</button>
-        <button className="pill" onClick={() => ask("Tidy this note: fix structure, headings and maths formatting without changing my meaning. Save it.")}>Tidy up</button>
-        <button className="pill" onClick={() => ask("Rewrite this note in Cornell format (cues | notes table + summary) and save it.")}>→ Cornell</button>
-        <button className="pill" onClick={() => ask("Make a one-screen summary of this note with the key formulas and common mistakes, and save it as a new topic note.")}>Summarise</button>
-        <button className="pill" onClick={() => ask("Draw a diagram (```mermaid mind map or flowchart) of how the ideas in this note connect, and add it to the end of the note.")}>Mind map</button>
         <button className="pill" data-active={n.review} onClick={() => save({ review: !n.review })} title="Comes back in your spaced-repetition reviews">🔁 {n.review ? "In reviews" : "Add to reviews"}</button>
-        <button className="pill" onClick={() => { const t = String(n.body).replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/[#*`$|]/g, " "); const s = new SpeechSynthesisUtterance(`${n.title}. ${t}`); s.lang = "en-GB"; speechSynthesis.cancel(); speechSynthesis.speak(s); }}>🔊 Read aloud</button>
-        <button className="pill" onClick={() => { const blob = new Blob([`# ${n.title}\n\n${n.body}`], { type: "text/markdown" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${n.title}.md`; a.click(); }}>⬇ .md</button>
-        <button className="pill" onClick={() => window.print()}>🖨 Print / PDF</button>
-        <button className="pill" onClick={async () => setVers((await api({ action: "versions", id })).versions)}>⟲ History</button>
+        <details data-ui="more-menu" style={{ position: "relative" }}>
+          <summary className="pill" style={{ listStyle: "none", cursor: "pointer" }}>More ▾</summary>
+          <div onClick={(e) => { if ((e.target as HTMLElement).closest("button")) (e.currentTarget.parentElement as HTMLDetailsElement).open = false; }}
+            style={{ position: "absolute", zIndex: 40, top: "calc(100% + 6px)", left: 0, display: "grid", gap: 4, padding: 6, minWidth: 180, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 10px 30px rgba(0,0,0,.3)" }}>
+            <button className="pill" onClick={() => ask("Tidy this note: fix structure, headings and maths formatting without changing my meaning. Save it.")}>Tidy up</button>
+            <button className="pill" onClick={() => ask("Rewrite this note in Cornell format (cues | notes table + summary) and save it.")}>→ Cornell</button>
+            <button className="pill" onClick={() => ask("Make a one-screen summary of this note with the key formulas and common mistakes, and save it as a new topic note.")}>Summarise</button>
+            <button className="pill" onClick={() => ask("Draw a diagram (```mermaid mind map or flowchart) of how the ideas in this note connect, and add it to the end of the note.")}>Mind map</button>
+            <button className="pill" onClick={() => { const t = String(n.body).replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/[#*`$|]/g, " "); const s = new SpeechSynthesisUtterance(`${n.title}. ${t}`); s.lang = "en-GB"; speechSynthesis.cancel(); speechSynthesis.speak(s); }}>🔊 Read aloud</button>
+            <button className="pill" onClick={() => { const blob = new Blob([`# ${n.title}\n\n${n.body}`], { type: "text/markdown" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${n.title}.md`; a.click(); }}>⬇ .md</button>
+            <button className="pill" onClick={() => window.print()}>🖨 Print / PDF</button>
+            <button className="pill" onClick={async () => setVers((await api({ action: "versions", id })).versions)}>⟲ History</button>
+          </div>
+        </details>
         <button className="pill" onClick={async () => { if (confirm("Move this note to the bin?")) { await api({ action: "delete", id }); onDeleted(); } }}>🗑</button>
       </div>
       {vers && <div style={{ display: "grid", gap: 4, padding: 10, borderRadius: 10, background: "var(--surface)" }}>{!vers.length && <span className="label">No earlier versions yet.</span>}{vers.map((v) => <div key={v.i} className={u.row}><small className="label" style={{ flex: 1 }}>{new Date(v.at).toLocaleString("en-GB")} · {v.words} words · {v.preview}</small><button className="pill" onClick={async () => { await api({ action: "restore_version", id, i: v.i }); setVers(null); const j = await fetch(`/api/notes?id=${id}`).then((r) => r.json()); setN(j); }}>Restore</button></div>)}<button className="pill" onClick={() => setVers(null)} style={{ justifySelf: "start" }}>Close</button></div>}
-      <div style={{ padding: 10, borderRadius: 12, background: "var(--surface)", display: "grid", gap: 6 }}>
-        <span className="label">Links and videos for {n.topic || "this topic"}</span>
+      <details open={(n.resources ?? []).length > 0 || undefined} style={{ padding: 10, borderRadius: 12, background: "var(--surface)", display: "grid", gap: 6 }}>
+        <summary className="label" style={{ cursor: "pointer" }}>Links and videos for {n.topic || "this topic"}{(n.resources ?? []).length ? ` (${(n.resources ?? []).length})` : ""}</summary>
         {(n.resources ?? []).map((r: A) => <a key={r.id} href={r.url} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>{/youtu/.test(r.url) ? "▶ " : "🔗 "}{r.title}</a>)}
         <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
           <input value={link.title} onChange={(e) => setLink({ ...link, title: e.target.value })} placeholder="Title" style={{ ...field, width: 180 }} />
@@ -270,7 +276,7 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
           <button className="pill" disabled={!/^https?:\/\//.test(link.url)} onClick={async () => { const r = await api({ action: "link", id, ...link }); setN({ ...n, resources: [...(n.resources ?? []), r] }); setLink({ title: "", url: "" }); }}>Add</button>
           <button className="pill" onClick={() => ask("Find 3 good free resources (videos and pages) for this note's topic at A-level and save them to resource_links with subject, topic and spec_code.")}>Find some for me</button>
         </div>
-      </div>
+      </details>
       <details open={chatOpen} onToggle={(e) => setChatOpen((e.target as HTMLDetailsElement).open)} id={`note-chat-${n.id}`}>
         <summary className="label" style={{ cursor: "pointer" }}>Chat about this note (Apollo&apos;s answers to the buttons above appear here)</summary>
         <div style={{ marginTop: 8 }}><RoomChat space={`notes:${n.id}`} conversationId={chat} onConversation={setChat} mode="tutor" context={ctx} height={380} /></div>

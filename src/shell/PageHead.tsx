@@ -31,7 +31,12 @@ export function PageHead({ slug, title, sub, kicker }: { slug: string; title: st
       <div data-ui="page-title">
         <div className="label" data-ui="kicker">{kicker}</div>
         <h1 className="display">{title}</h1>
-        {sub && <p className={s.spaceBlurb}>{sub}</p>}
+        {sub && (
+          <details data-ui="page-info">
+            <summary title={sub} aria-label="About this page">ⓘ</summary>
+            <p className={s.spaceBlurb}>{sub}</p>
+          </details>
+        )}
       </div>
       <div data-ui="barcode" aria-hidden>
         <i style={{ ["--seed" as string]: serial }} />

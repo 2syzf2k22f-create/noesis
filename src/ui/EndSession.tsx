@@ -48,7 +48,7 @@ export function EndSession({ active, kind, area = "mind", stats, onEnd, onAgain,
     <>
       {active && !summary && (
         <button className="pill" onClick={end} title="End session (Esc or Ctrl+E)" data-testid="end-session"
-          style={{ position: "fixed", right: 18, bottom: 18, zIndex: 310, height: 40, padding: "0 16px", background: "var(--danger)", borderColor: "var(--danger)", color: "#fff", boxShadow: "0 6px 20px rgba(0,0,0,.35)" }}>
+          style={{ position: "fixed", left: 96, bottom: 14, zIndex: 310, height: 34, padding: "0 14px", background: "var(--danger)", borderColor: "var(--danger)", color: "#fff", boxShadow: "0 6px 20px rgba(0,0,0,.35)" }}>
           ■ End session{stats.answered ? ` · ${stats.answered} ${unit}` : ""}
         </button>
       )}
