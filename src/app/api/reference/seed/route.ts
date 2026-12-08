@@ -6,7 +6,7 @@ import type { Row } from "@/core/store";
 import { storeOr503 } from "@/core/api";
 
 type Q = { number: string; question: string; mark_scheme: string; examiner: string; marks: number | null; spec_code: string | null; topic: string | null };
-type Paper = { key: string; title: string; level: string; paper: string; ref: string; series: string; code: string; general_report: string; questions: Q[] };
+type Paper = { subject?: string; board?: string; source?: string; key: string; title: string; level: string; paper: string; ref: string; series: string; code: string; general_report: string; questions: Q[] };
 
 async function loaded(s: Exclude<ReturnType<typeof storeOr503>, Response>) {
   const rows = await s.list("sources", { eq: { kind: "past paper" }, limit: 2000 }).catch(() => [] as Row[]);
@@ -26,19 +26,20 @@ export async function POST(req: NextRequest) {
   const s = storeOr503();
   if (s instanceof Response) return s;
   const { key } = await req.json().catch(() => ({}));
-  if (typeof key !== "string" || !/^aqa-physics-[0-9A-Z]+-[A-Z0-9]+$/.test(key)) return Response.json({ error: "bad key" }, { status: 400 });
+  if (typeof key !== "string" || !/^(aqa-physics|ocr-maths|ocr-fm|edexcel-econ)-[0-9A-Za-z]+-[A-Za-z0-9]+$/.test(key)) return Response.json({ error: "bad key" }, { status: 400 });
   if ((await loaded(s)).has(key)) return Response.json({ ok: true, skipped: true });
   const p = (await fetch(new URL(`/refdata/${key}.json`, req.url)).then((r) => r.json()).catch(() => null)) as Paper | null;
   if (!p) return Response.json({ error: "not found" }, { status: 404 });
-  const src = await s.insert("sources", { ref_key: key, url: `https://filestore.aqa.org.uk (${p.ref}, ${p.series})`, title: p.title, kind: "past paper", subject: "Physics", board: "AQA", topic: p.paper });
+  const subject = p.subject ?? "Physics", board = p.board ?? "AQA";
+  const src = await s.insert("sources", { ref_key: key, url: `${p.source ?? "https://filestore.aqa.org.uk"} (${p.ref}, ${p.series})`, title: p.title, kind: "past paper", subject, board, topic: p.paper });
   const label = `${p.title}`;
   let i = 0;
-  if (p.general_report) await s.insert("note_chunks", { source_id: src.id, source_title: `Examiners' report: ${label}`, idx: i++, text: `EXAMINERS' REPORT (general comments), ${label}\n${p.general_report.slice(0, 3500)}`, subject: "Physics", board: "AQA", topic: p.paper });
+  if (p.general_report) await s.insert("note_chunks", { source_id: src.id, source_title: `Examiners' report: ${label}`, idx: i++, text: `EXAMINERS' REPORT (general comments), ${label}\n${p.general_report.slice(0, 3500)}`, subject, board, topic: p.paper });
   for (const q of p.questions) {
     const head = `REAL PAST PAPER QUESTION ${q.number}, ${label}${q.marks ? ` [${q.marks} marks]` : ""}${q.topic ? ` (topic: ${q.topic})` : ""}`;
     const body = [head, q.question && `QUESTION:\n${q.question}`, q.mark_scheme && `MARK SCHEME:\n${q.mark_scheme}`, q.examiner && `EXAMINERS' COMMENTS:\n${q.examiner}`].filter(Boolean).join("\n\n");
-    await s.insert("note_chunks", { source_id: src.id, source_title: `${label} Q${q.number}`, idx: i++, text: body.slice(0, 9000), subject: "Physics", board: "AQA", topic: q.topic ?? p.paper });
-    await s.insert("questions", { subject: "Physics", board: "AQA", topic: q.topic, spec_code: q.spec_code, source: "past paper", source_key: key, paper: `${p.ref} ${p.paper}`, year: p.series, number: q.number, question: q.question || "(question text not available; see mark scheme)", marks: q.marks, mark_scheme: q.mark_scheme || null, examiner_report: q.examiner || null, difficulty: null, tags: `real past paper,${p.level}` });
+    await s.insert("note_chunks", { source_id: src.id, source_title: `${label} Q${q.number}`, idx: i++, text: body.slice(0, 9000), subject, board, topic: q.topic ?? p.paper });
+    await s.insert("questions", { subject, board, topic: q.topic, spec_code: q.spec_code, source: "past paper", source_key: key, paper: `${p.ref} ${p.paper}`, year: p.series, number: q.number, question: q.question || "(question text not available; see mark scheme)", marks: q.marks, mark_scheme: q.mark_scheme || null, examiner_report: q.examiner || null, difficulty: null, tags: `real past paper,${p.level}` });
   }
   return Response.json({ ok: true, key, questions: p.questions.length });
 }

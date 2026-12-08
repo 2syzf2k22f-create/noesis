@@ -6,7 +6,7 @@ export function RefSeeder() {
   useEffect(() => {
     let stop = false;
     (async () => {
-      try { if (localStorage.getItem("noesis.refseed") === "v1") return; } catch {}
+      try { if (localStorage.getItem("noesis.refseed") === "v2") return; } catch {}
       const st = await fetch("/api/reference/seed").then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!st?.total) return;
       for (const key of st.todo as string[]) {
@@ -14,7 +14,7 @@ export function RefSeeder() {
         const r = await fetch("/api/reference/seed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) }).catch(() => null);
         if (!r?.ok) return; // try again next load
       }
-      try { localStorage.setItem("noesis.refseed", "v1"); } catch {}
+      try { localStorage.setItem("noesis.refseed", "v2"); } catch {}
     })();
     return () => { stop = true; };
   }, []);
