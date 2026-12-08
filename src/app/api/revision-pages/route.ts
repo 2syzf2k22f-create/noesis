@@ -5,10 +5,20 @@ import { storeOr503 } from "@/core/api";
 import meas from "@/data/revision/meas.json";
 import mech from "@/data/revision/mech.json";
 import elec from "@/data/revision/elec2.json";
+import part from "@/data/revision/part.json";
+import quant from "@/data/revision/quant.json";
+import wave from "@/data/revision/wave.json";
+import mat from "@/data/revision/mat.json";
+import osc from "@/data/revision/osc.json";
+import therm from "@/data/revision/therm.json";
+import field from "@/data/revision/field.json";
+import cap from "@/data/revision/cap.json";
+import mag from "@/data/revision/mag.json";
+import nuc from "@/data/revision/nuc.json";
 
 // Pages written with the app (not by Apollo): added, or brought up to date, the first time the list loads.
 // Matched by subject + topic; `sources` holds a version tag so each page is written once per version.
-const BUNDLED = [meas, mech, elec] as unknown as Row[];
+const BUNDLED = [meas, mech, elec, part, quant, wave, mat, osc, therm, field, cap, mag, nuc] as unknown as Row[];
 let seeded = false;
 async function seed(s: Exclude<ReturnType<typeof storeOr503>, Response>) {
   if (seeded) return;
