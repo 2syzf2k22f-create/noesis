@@ -263,7 +263,7 @@ export function compileFn(expr: string): ((x: number) => number) | null {
   if (words.some((w) => !ok.has(w.toLowerCase()))) return null;
   try {
     const body = e.replace(/\bln\b/g, "log").replace(/\bpi\b/gi, "PI").replace(/\be\b/g, "E").replace(/\bsec\b/g, "1/cos").replace(/\bcsc\b/g, "1/sin").replace(/\bcot\b/g, "1/tan");
-    // eslint-disable-next-line no-new-func
+     
     const f = new Function("x", `with (Math) { return (${body}); }`) as (x: number) => number;
     f(1); return f;
   } catch { return null; }
@@ -307,6 +307,15 @@ function Sandbox({ code }: { code: string }) {
   return <iframe ref={ref} title="Interactive demo" sandbox="allow-scripts" srcDoc={doc} style={{ width: "100%", height: h, border: "1px solid var(--border)", borderRadius: 10, background: "#0d1328" }} />;
 }
 /** State for an activity that survives leaving the page / reloading (kept on this device). */
+/** Tell Apollo what Reg has put in an activity (inputs and clicks aren't in the page text it reads). */
+function useReport(key: string, summary: string | null) {
+  useEffect(() => {
+    void import("@/shell/screen").then(({ screenContext }) => screenContext.set(`his answers in activity ${key}`, summary));
+    return () => { void import("@/shell/screen").then(({ screenContext }) => screenContext.set(`his answers in activity ${key}`, null)); };
+  }, [key, summary]);
+}
+const plain = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 160);
+
 function useKept<T>(key: string, init: () => T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(init);
   useEffect(() => { queueMicrotask(() => { try { const j = localStorage.getItem(key); if (j) setV(JSON.parse(j)); } catch {} }); }, [key]);
@@ -328,6 +337,7 @@ function QuizQ({ n, q }: { n: number; q: { q: string; options?: string[]; answer
   const setPick = (i: number) => { setPickS(i); keep({ pick: i }); };
   const setShown = (b: boolean) => { setShownS(b); keep({ shown: b }); };
   const right = typeof q.answer === "number" ? q.answer : q.options?.findIndex((o) => o === q.answer) ?? -1;
+  useReport(key, pick != null && q.options ? `Quiz question "${plain(q.q)}": he chose "${plain(q.options[pick])}" (${pick === right ? "correct" : `wrong; correct is "${plain(q.options[right] ?? "")}"`})` : null);
   return (
     <div className={u.mdQuiz}>
       <div><b>{n}.</b> <RichText text={q.q} inline /></div>
@@ -420,6 +430,7 @@ function MatchInner({ d, code }: { d: { title?: string; pairs: { left: string; r
   const right = Object.entries(links).filter(([l, r]) => Number(l) === r).length;
   const COLS = ["#3ee0ff", "#f5a524", "#30a46c", "#e5484d", "#9b8cff", "#ff8fd0", "#8fd14f", "#5b8def"];
   const colorOf = (l: number) => COLS[Object.keys(links).map(Number).indexOf(l) % COLS.length];
+  useReport(`match.${hash(code)}`, Object.keys(links).length ? `Match-up "${d.title ?? "Match them up"}" (${checked ? "he pressed Check" : "not checked yet"}): ${d.pairs.map((p, i) => `"${plain(p.left)}" → ${links[i] != null ? `"${plain(d.pairs[links[i]].right)}" ${links[i] === i ? "✓" : `✗ (should be "${plain(p.right)}")`}` : "(not matched)"}`).join("; ")}. Score ${right}/${d.pairs.length}.` : null);
   return (
     <div className={u.mdQuiz}>
       <b>{d.title ?? "Match them up"}</b> <small className="label">click one on the left, then its match on the right</small>
@@ -449,6 +460,7 @@ function OrderInner({ d, code }: { d: { title?: string; items: string[] }; code:
   const setCur = (c: number[]) => setSt({ ...st, cur: c, checked: false });
   const setChecked = (c: boolean) => setSt({ ...st, checked: c });
   const mv = (k: number, dir: number) => { const n = [...cur]; const t = k + dir; if (t < 0 || t >= n.length) return; [n[k], n[t]] = [n[t], n[k]]; setCur(n); };
+  useReport(`order.${hash(code)}`, `Put-in-order "${d.title ?? ""}" (${checked ? "he pressed Check" : "not checked yet"}): his order is ${cur.map((j, k) => `${k + 1}. "${plain(d.items[j])}"${j === k ? " ✓" : " ✗"}`).join("; ")}. Correct order: ${d.items.map((x, k) => `${k + 1}. "${plain(x)}"`).join("; ")}.`);
   return (
     <div className={u.mdQuiz}>
       <b>{d.title ?? "Put these in order"}</b>
@@ -468,6 +480,7 @@ function Cloze({ code }: { code: string }) {
   const setChecked = (c: boolean) => setSt({ ...st, checked: c });
   let k = -1;
   const ok = (i: number) => answers[i].includes(vals[i].trim().toLowerCase().replace(/\s+/g, " "));
+  useReport(`cloze.${hash(code)}`, vals.some((v) => v.trim()) ? `Fill-the-gaps "${plain(code.replace(/\[\[([^\]|]+)[^\]]*\]\]/g, "___"))}" (${checked ? "he pressed Check" : "not checked yet"}): ${vals.map((v, i) => `gap ${i + 1}: "${v.trim() || "(blank)"}" ${ok(i) ? "✓" : `✗ (answer "${shownAns[i]}")`}`).join("; ")}.` : null);
   return (
     <div className={u.mdQuiz}>
       <div style={{ lineHeight: 2.2 }}>{parts.map((x, i) => { if (!x.startsWith("[[")) return <RichText key={i} text={x} inline />; k++; const n = k; return <input key={i} value={vals[n]} onChange={(e) => { const v = [...vals]; v[n] = e.target.value; setVals(v); }} style={{ width: Math.max(60, answers[n][0].length * 10), margin: "0 4px", padding: "2px 6px", borderRadius: 6, border: `1px solid ${checked ? (ok(n) ? "var(--good)" : "var(--danger)") : "var(--border)"}`, background: "var(--bg)", color: "var(--text)" }} placeholder="…" />; })}</div>
@@ -489,6 +502,7 @@ function LabelDiagramInner({ d, code }: { d: { image: string; title?: string; la
   const setVals = (v: string[]) => setSt({ ...st, vals: v, checked: false });
   const setChecked = (c: boolean) => setSt({ ...st, checked: c });
   const ok = (i: number) => vals[i].trim().toLowerCase() === d.labels[i].answer.trim().toLowerCase();
+  useReport(`label.${hash(code)}`, vals.some((v) => v.trim()) ? `Label-the-diagram "${d.title ?? ""}" (${checked ? "he pressed Check" : "not checked yet"}): ${vals.map((v, i) => `label ${i + 1}: "${v.trim() || "(blank)"}" ${ok(i) ? "✓" : `✗ (answer "${d.labels[i].answer}")`}`).join("; ")}.` : null);
   return (
     <div className={u.mdQuiz}>
       <b>{d.title ?? "Label the diagram"}</b>
