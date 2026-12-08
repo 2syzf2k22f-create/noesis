@@ -93,6 +93,8 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
   const grab = useRef<{ x: number; y: number; base: Canvas } | null>(null);
   const c = value;
   const commit = useCallback((next: Canvas) => { future.current = []; hist.current.push(c); if (hist.current.length > 50) hist.current.shift(); onChange(next); }, [c, onChange]);
+  // erasing and dragging change the page live, so remember the page as it was before they start
+  const snap = () => { future.current = []; hist.current.push(c); if (hist.current.length > 50) hist.current.shift(); };
   const undo = () => { const prev = hist.current.pop(); if (prev) { future.current.push(c); onChange(prev); } };
   const redo = () => { const nx = future.current.pop(); if (nx) { hist.current.push(c); onChange(nx); } };
   const dup = (el: El) => { const id = rid(); commit({ ...c, elements: [...c.elements, { ...el, id, x: el.x + 24, y: el.y + 24, locked: false }] }); setSel(id); };
@@ -162,7 +164,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     const [x, y] = pt(e);
     const b = selBox();
     if (b && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) {
-      e.preventDefault(); (e.currentTarget as Element).setPointerCapture?.(e.pointerId); grab.current = { x, y, base: c }; return;
+      e.preventDefault(); (e.currentTarget as Element).setPointerCapture?.(e.pointerId); snap(); grab.current = { x, y, base: c }; return;
     }
     if ((e.ctrlKey || e.metaKey || tool === "lasso") && (e.target === e.currentTarget || tool === "lasso")) {
       e.preventDefault(); window.getSelection()?.removeAllRanges(); (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -180,7 +182,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
       shapeStart.current = [x, y]; cur.current = { c: color, w: size, pts: [[x, y]] }; force((n) => n + 1);
     } else if (tool === "erase") {
       (e.target as Element).setPointerCapture?.(e.pointerId);
-      cur.current = { c: "", w: 0, pts: [[x, y]] }; eraseAt(x, y);
+      snap(); cur.current = { c: "", w: 0, pts: [[x, y]] }; eraseAt(x, y);
     } else if (tool === "text" || tool === "sticky") {
       justMade.current = true; newBox(x, y, tool === "sticky" ? { bg: "#fff3a3", w: 240 } : {}); setTool("select");
     } else if (tool === "select" && e.target === e.currentTarget) { setSel(null); setEditing(null); }
@@ -246,7 +248,7 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
     }
     force((n) => n + 1);
   };
-  const startDrag = (e: React.PointerEvent, el: El, mode: "move" | "size") => { e.stopPropagation(); (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { id: el.id, mode, sx: e.clientX, sy: e.clientY, ox: el.x, oy: el.y, ow: el.w, oh: el.h ?? 200 }; setSel(el.id); };
+  const startDrag = (e: React.PointerEvent, el: El, mode: "move" | "size") => { e.stopPropagation(); (e.target as Element).setPointerCapture?.(e.pointerId); snap(); drag.current = { id: el.id, mode, sx: e.clientX, sy: e.clientY, ox: el.x, oy: el.y, ow: el.w, oh: el.h ?? 200 }; setSel(el.id); };
   const addImages = async (files: Iterable<File>, at?: [number, number]) => {
     let y = at?.[1] ?? Math.max(40, ...c.elements.map((e) => e.y + (e.h ?? 120)), ...c.strokes.flatMap((s) => s.pts.map((p) => p[1]))) + 30;
     let next = c;
@@ -405,29 +407,46 @@ export function NoteCanvas({ value, onChange, side, pageRef }: { value: Canvas; 
 /** A full-screen whiteboard: write and draw as big as you like, Clear wipes it, Insert puts a picture of it in the note. */
 export function Whiteboard({ onClose, onInsert }: { onClose: () => void; onInsert: (png: string) => void }) {
   const cv = useRef<HTMLCanvasElement>(null);
-  const [color, setColor] = useState("#111111");
+  const [color, setColor] = useState(() => { try { return localStorage.getItem("noesis.boardDark") === "1" ? "#f2f2f2" : "#111111"; } catch { return "#111111"; } });
   const [erase, setErase] = useState(false);
   const [size, setSize] = useState(4);
   const drawing = useRef(false);
   const last = useRef<[number, number] | null>(null);
-  useEffect(() => { const c = cv.current!; c.width = window.innerWidth * 1.5; c.height = (window.innerHeight - 60) * 1.5; const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }, []);
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem("noesis.boardDark") === "1"; } catch { return false; } });
+  const paper = dark ? "#16181d" : "#fff";
+  const hist = useRef<ImageData[]>([]), fut = useRef<ImageData[]>([]);
+  const g2 = () => { const c = cv.current!; return [c, c.getContext("2d", { willReadFrequently: true })!] as const; };
+  const snap = () => { const [c, g] = g2(); hist.current.push(g.getImageData(0, 0, c.width, c.height)); if (hist.current.length > 40) hist.current.shift(); fut.current = []; };
+  const undo = () => { const [c, g] = g2(); const h = hist.current.pop(); if (h) { fut.current.push(g.getImageData(0, 0, c.width, c.height)); g.putImageData(h, 0, 0); } };
+  const redo = () => { const [c, g] = g2(); const h = fut.current.pop(); if (h) { hist.current.push(g.getImageData(0, 0, c.width, c.height)); g.putImageData(h, 0, 0); } };
+  // dark mode flips the board's pixels (black ink ↔ white) so what you've drawn stays visible; undo history is flipped too
+  const flip = (d: ImageData) => { const a = d.data; for (let i = 0; i < a.length; i += 4) { a[i] = 255 - a[i]; a[i + 1] = 255 - a[i + 1]; a[i + 2] = 255 - a[i + 2]; } return d; };
+  const toggleDark = () => { const [c, g] = g2(); g.putImageData(flip(g.getImageData(0, 0, c.width, c.height)), 0, 0); hist.current.forEach(flip); fut.current.forEach(flip); setColor((x) => x === "#111111" ? "#f2f2f2" : x === "#f2f2f2" ? "#111111" : x); setDark(!dark); try { localStorage.setItem("noesis.boardDark", dark ? "0" : "1"); } catch {} };
+  useEffect(() => { const [c, g] = g2(); c.width = window.innerWidth * 1.5; c.height = (window.innerHeight - 60) * 1.5; g.fillStyle = paper; g.fillRect(0, 0, c.width, c.height); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(); if (mod && key === "z" && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); undo(); } else if (mod && (key === "y" || (key === "z" && e.shiftKey))) { e.preventDefault(); e.stopImmediatePropagation(); redo(); } };
+    window.addEventListener("keydown", k, true); return () => window.removeEventListener("keydown", k, true);
+  });
   const p = (e: React.PointerEvent): [number, number] => { const r = cv.current!.getBoundingClientRect(); return [(e.clientX - r.left) * (cv.current!.width / r.width), (e.clientY - r.top) * (cv.current!.height / r.height)]; };
-  const clear = () => { const c = cv.current!; const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); };
+  const clear = () => { snap(); const [c, g] = g2(); g.fillStyle = paper; g.fillRect(0, 0, c.width, c.height); };
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 2100, background: "#fff", display: "grid", gridTemplateRows: "auto 1fr" }}>
-      <div style={{ display: "flex", gap: 6, padding: 8, alignItems: "center", flexWrap: "wrap", background: "#f1f3f8", color: "#111" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 2100, background: paper, display: "grid", gridTemplateRows: "auto 1fr" }}>
+      <div style={{ display: "flex", gap: 6, padding: 8, alignItems: "center", flexWrap: "wrap", background: dark ? "#23262e" : "#f1f3f8", color: dark ? "#eee" : "#111" }}>
         <b style={{ marginRight: 8 }}>Whiteboard</b>
-        {["#111111", "#1e5bd8", "#d83a3a", "#1f9d55", "#e07b00"].map((c) => <button key={c} onClick={() => { setColor(c); setErase(false); }} style={{ width: 26, height: 26, borderRadius: 99, background: c, border: color === c && !erase ? "3px solid #3ee0ff" : "1px solid #888" }} />)}
+        {[dark ? "#f2f2f2" : "#111111", "#1e5bd8", "#d83a3a", "#1f9d55", "#e07b00"].map((c) => <button key={c} onClick={() => { setColor(c); setErase(false); }} style={{ width: 26, height: 26, borderRadius: 99, background: c, border: color === c && !erase ? "3px solid #3ee0ff" : "1px solid #888" }} />)}
         <select value={size} onChange={(e) => setSize(Number(e.target.value))}>{[2, 4, 8, 14, 24].map((x) => <option key={x} value={x}>{x}px</option>)}</select>
         <button className="pill" data-active={erase} onClick={() => setErase(!erase)}>Eraser</button>
+        <button className="pill" onClick={undo} title="Undo (Ctrl+Z)">↶</button>
+        <button className="pill" onClick={redo} title="Redo (Ctrl+Y)">↷</button>
         <button className="pill" onClick={clear}>🧽 Clear</button>
+        <button className="pill" data-active={dark} onClick={toggleDark} title="Dark board">{dark ? "☀ Light" : "🌙 Dark"}</button>
         <span style={{ flex: 1 }} />
         <button className="pill" onClick={() => onInsert(cv.current!.toDataURL("image/png"))}>Insert into note</button>
         <button className="pill" data-active="true" onClick={onClose}>Close</button>
       </div>
       <canvas ref={cv} style={{ width: "100%", height: "100%", touchAction: "none", cursor: "crosshair" }}
-        onPointerDown={(e) => { drawing.current = true; last.current = p(e); cv.current!.setPointerCapture(e.pointerId); }}
-        onPointerMove={(e) => { if (!drawing.current) return; const g = cv.current!.getContext("2d")!; const q = p(e); g.strokeStyle = erase ? "#fff" : color; g.lineWidth = (erase ? size * 6 : size) * (e.pointerType === "pen" && e.pressure ? 0.5 + e.pressure : 1) * 1.5; g.lineCap = "round"; g.beginPath(); g.moveTo(...last.current!); g.lineTo(...q); g.stroke(); last.current = q; }}
+        onPointerDown={(e) => { snap(); drawing.current = true; last.current = p(e); cv.current!.setPointerCapture(e.pointerId); }}
+        onPointerMove={(e) => { if (!drawing.current) return; const g = cv.current!.getContext("2d")!; const q = p(e); g.strokeStyle = erase ? paper : color; g.lineWidth = (erase ? size * 6 : size) * (e.pointerType === "pen" && e.pressure ? 0.5 + e.pressure : 1) * 1.5; g.lineCap = "round"; g.beginPath(); g.moveTo(...last.current!); g.lineTo(...q); g.stroke(); last.current = q; }}
         onPointerUp={() => { drawing.current = false; }} />
     </div>
   );

@@ -114,6 +114,10 @@ export function DrawPad({ onClose, onDone }: { onClose: () => void; onDone: (png
   const hist = useRef<ImageData[]>([]);
   const drawing = useRef(false);
   useEffect(() => { const c = cv.current!; const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }, []);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); const h = hist.current.pop(); if (h) cv.current?.getContext("2d")!.putImageData(h, 0, 0); } };
+    window.addEventListener("keydown", k, true); return () => window.removeEventListener("keydown", k, true);
+  }, []);
   const pt = (e: React.PointerEvent) => { const r = cv.current!.getBoundingClientRect(); return [(e.clientX - r.left) * (cv.current!.width / r.width), (e.clientY - r.top) * (cv.current!.height / r.height)]; };
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 340, background: "rgba(0,0,0,.6)", display: "grid", placeItems: "center" }}>
