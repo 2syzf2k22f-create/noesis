@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { VIDEOS, type VideoMeta } from "@/data/videos";
 
-export type Beat = { say: string; key?: string; ask?: { q: string; a: string } };
+export type Beat = { say: string; key?: string; tag?: "learn" | "sheet" | "both"; ask?: { q: string; a: string } };
 export type Scene = { title: string; codes?: string[]; svg: string; beats: Beat[] };
 export type Video = { id: string; title: string; subject: string; topic: string; codes: string[]; scenes: Scene[] };
 
@@ -200,7 +200,10 @@ function Player({ meta, onBack }: { meta: VideoMeta; onBack: () => void }) {
           )}
         </div>
         {cc && <div className="vid-cc">{beat.say}</div>}
-        <div className="vid-keyrow">{beat.key ? <div key={`${pos.s}-${pos.b}`} className="vid-key"><span>Exam wording</span>{beat.key}</div> : <small className="label">Exam wording appears here when it matters.</small>}</div>
+        <div className="vid-keyrow">
+          {beat.tag && <div key={`t${pos.s}-${pos.b}`} className={`vid-tag vid-${beat.tag}`}>{beat.tag === "learn" ? "🧠 Learn this: not given in the exam" : beat.tag === "sheet" ? "📄 On your formula sheet: know how to use it" : "🧠 Learn the definition word for word · 📄 the equation is on your sheet"}</div>}
+          {beat.key ? <div key={`${pos.s}-${pos.b}`} className="vid-key"><span>Exam wording</span>{beat.key}</div> : !beat.tag && <small className="label">Exam wording appears here when it matters.</small>}
+        </div>
         <div style={{ height: 6, borderRadius: 3, background: "var(--surface-2)", cursor: "pointer" }} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); go(Math.floor(((e.clientX - r.left) / r.width) * flat.length)); }}>
           <div style={{ height: 6, borderRadius: 3, width: `${((idx + 1) / flat.length) * 100}%`, background: "var(--accent)" }} />
         </div>
@@ -241,7 +244,11 @@ const CSS = `
 .vid-stage .pulse.on{animation:vidpulse 1.6s ease-in-out infinite}
 @keyframes vidpulse{50%{opacity:.45}}
 .vid-chapter{position:absolute;left:14px;top:10px;font:600 12px system-ui;color:#555;background:rgba(255,255,255,.8);padding:3px 8px;border-radius:99px}
-.vid-keyrow{min-height:52px;display:flex;align-items:center}
+.vid-keyrow{min-height:52px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vid-tag{font:700 14px system-ui;padding:8px 12px;border-radius:10px;border:2px solid #1b1b1b;box-shadow:3px 3px 0 #1b1b1b;animation:vidkey .4s ease;color:#1b1b1b}
+.vid-learn{background:#ffd6e0}
+.vid-sheet{background:#d6ecff}
+.vid-both{background:linear-gradient(90deg,#ffd6e0,#d6ecff)}
 .vid-key{font:600 15px/1.35 system-ui;color:#1b1b1b;background:#fff3b0;border:2px solid #1b1b1b;border-radius:10px;padding:8px 10px;box-shadow:3px 3px 0 #1b1b1b;animation:vidkey .4s ease}
 .vid-key span{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#7a5d00}
 @keyframes vidkey{from{transform:translateY(-8px);opacity:0}}
