@@ -2,11 +2,32 @@
 import { connection, type NextRequest } from "next/server";
 import { nowIso, type Row } from "@/core/store";
 import { storeOr503 } from "@/core/api";
+import meas from "@/data/revision/meas.json";
+import mech from "@/data/revision/mech.json";
+import elec from "@/data/revision/elec2.json";
+
+// Pages written with the app (not by Apollo): added, or brought up to date, the first time the list loads.
+// Matched by subject + topic; `sources` holds a version tag so each page is written once per version.
+const BUNDLED = [meas, mech, elec] as unknown as Row[];
+let seeded = false;
+async function seed(s: Exclude<ReturnType<typeof storeOr503>, Response>) {
+  if (seeded) return;
+  const rows = await s.list("revision_pages", { limit: 500 }).catch(() => [] as Row[]);
+  for (const b of BUNDLED) {
+    const cur = rows.find((r) => r.subject === b.subject && r.topic === b.topic && !r.deleted_at);
+    if (cur?.sources === b.sources) continue;
+    const data = { subject: b.subject, topic: b.topic, spec_code: b.spec_code, spec_codes: b.spec_codes, summary: b.summary, sections: b.sections, sources: b.sources };
+    if (cur) await s.update("revision_pages", cur.id, { ...data, updated_at: nowIso() });
+    else await s.insert("revision_pages", { ...data, deleted_at: null });
+  }
+  seeded = true;
+}
 
 export async function GET(req: NextRequest) {
   await connection();
   const s = storeOr503();
   if (s instanceof Response) return s;
+  await seed(s).catch(() => null);
   const id = req.nextUrl.searchParams.get("id");
   if (id) { const p = await s.get("revision_pages", id); return p && !p.deleted_at ? Response.json(p) : Response.json({ error: "not found" }, { status: 404 }); }
   const rows = (await s.list("revision_pages", { order: { col: "updated_at", asc: false }, limit: 500 }).catch(() => [] as Row[])).filter((p) => !p.deleted_at);
