@@ -25,7 +25,7 @@ export const TOOLS2: Def[] = [
       const row = { subject: a.subject, topic: a.topic, spec_code: a.spec_code ?? null, summary: a.summary ?? null, sections: a.sections, spec_codes: codes, updated_at: nowIso(), deleted_at: null };
       const ex = a.id ? await ctx.store.get("revision_pages", a.id) : (await ctx.store.list("revision_pages", { eq: { subject: a.subject }, limit: 500 }).catch(() => [] as Row[])).find((p) => !p.deleted_at && (a.spec_code ? p.spec_code === a.spec_code : p.topic === a.topic));
       const saved = ex ? await ctx.store.update("revision_pages", ex.id, row) : await ctx.store.insert("revision_pages", row);
-      return { id: saved.id, sections: a.sections.length, statements: codes.length, link: `/s/school/revisionpages?page=${saved.id}` };
+      return { id: saved?.id, sections: a.sections.length, statements: codes.length, link: `/s/school/revisionpages?page=${saved?.id}` };
     },
   },
   {
