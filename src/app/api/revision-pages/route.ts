@@ -21,10 +21,16 @@ import e12b from "@/data/revision/e12b.json";
 import e13 from "@/data/revision/e13.json";
 import e14 from "@/data/revision/e14.json";
 import e31 from "@/data/revision/e31.json";
+import e33 from "@/data/revision/e33.json";
+import e34a from "@/data/revision/e34a.json";
+import e34b from "@/data/revision/e34b.json";
+import e34c from "@/data/revision/e34c.json";
+import e35 from "@/data/revision/e35.json";
+import e36 from "@/data/revision/e36.json";
 
 // Pages written with the app (not by Apollo): added, or brought up to date, the first time the list loads.
 // Matched by subject + topic; `sources` holds a version tag so each page is written once per version.
-const BUNDLED = [meas, mech, elec, part, quant, wave, mat, osc, therm, field, cap, mag, nuc, e11, e12a, e12b, e13, e14, e31] as unknown as Row[];
+const BUNDLED = [meas, mech, elec, part, quant, wave, mat, osc, therm, field, cap, mag, nuc, e11, e12a, e12b, e13, e14, e31, e33, e34a, e34b, e34c, e35, e36] as unknown as Row[];
 let seeded = false;
 async function seed(s: Exclude<ReturnType<typeof storeOr503>, Response>) {
   if (seeded) return;
