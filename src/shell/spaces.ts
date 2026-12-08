@@ -46,6 +46,7 @@ export const SPACES: Space[] = [
     { id: "tutor", name: "Tutor", blurb: "Chunk-by-chunk lessons, revise and exam modes, tutor chats (saved here)" },
     { id: "notes", name: "Notes", blurb: "Lesson and topic notes, notes to flashcards, websites" },
     { id: "revisionpages", name: "Revision pages", blurb: "Full revision notes per topic: explanations, diagrams, exam technique, mark schemes and model answers" },
+    { id: "videos", name: "Videos", blurb: "Animated, narrated revision videos for each spec topic, with quick checks" },
     { id: "homework", name: "Homework", blurb: "What's set and when it's due" },
     { id: "timetable", name: "Timetable", blurb: "Lessons, exams and deadlines" },
     { id: "resources", name: "Resources", blurb: "Links and videos per topic" },

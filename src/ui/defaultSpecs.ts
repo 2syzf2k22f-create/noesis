@@ -214,6 +214,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     subtitle: "Full revision notes for each topic, section by section in spec order: explanations, diagrams and graphs, worked examples, exam technique, and practice questions with mark schemes and model answers.",
     blocks: [{ type: "revisionpages", span: 12 }],
   },
+  "school--videos": {
+    title: "Videos",
+    subtitle: "Animated revision videos that walk through each spec point in exam language, with diagrams, worked examples and quick checks.",
+    blocks: [{ type: "revisionvideos", span: 12 }],
+  },
   "school--notes": {
     title: "Notes",
     subtitle: "Lesson and topic notes by subject and topic, with maths, diagrams, links and videos. Apollo turns them into flashcards, quizzes you on them and fills the gaps.",

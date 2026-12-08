@@ -16,6 +16,17 @@ export function RevisionPages() {
   useEffect(() => { void fetch("/api/revision-pages").then((r) => r.json()).then((j) => setList(Array.isArray(j) ? j : [])).catch(() => setList([])); }, []);
   const open = async (id: string) => { const p = await fetch(`/api/revision-pages?id=${id}`).then((r) => r.json()); if (!p.error) { setPage(p); window.scrollTo({ top: 0 }); } };
   useEffect(() => { const id = new URLSearchParams(location.search).get("page"); if (id) void fetch(`/api/revision-pages?id=${id}`).then((r) => r.json()).then((p) => { if (!p.error) setPage(p); }); }, []);
+  // Deep link from elsewhere (timetable, spec, videos): ?subject=&topic= or ?code= opens the best-matching page.
+  useEffect(() => {
+    const q = new URLSearchParams(location.search), code = q.get("code"), topic = (q.get("topic") ?? "").toLowerCase(), sj = q.get("subject");
+    if (!list || (!code && !topic)) return;
+    const pool = list.filter((p) => !sj || p.subject === sj);
+    const words = topic.split(/\W+/).filter((w) => w.length > 3);
+    const score = (p: A) => (code && (p.spec_code === code || (p.spec_codes ?? []).some((c: string) => c === code || code.startsWith(c) || c.startsWith(code)) || (p.sections ?? []).some((x: A) => (x.codes ?? []).includes(code))) ? 10 : 0)
+      + words.filter((w) => `${p.topic} ${(p.sections ?? []).map((x: A) => x.heading).join(" ")}`.toLowerCase().includes(w)).length;
+    const best = pool.map((p) => [score(p), p] as const).sort((a, b) => b[0] - a[0])[0];
+    queueMicrotask(() => { if (best && best[0] > 0) void open(best[1].id); else if (sj) setSubject(sj); });
+  }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = (list ?? []).filter((p) => !subject || p.subject === subject);
   if (page) return <Reader p={page} onBack={() => setPage(null)} />;
   return (

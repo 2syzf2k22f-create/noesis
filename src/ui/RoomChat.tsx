@@ -119,22 +119,54 @@ export function DrawPad({ onClose, onDone }: { onClose: () => void; onDone: (png
     window.addEventListener("keydown", k, true); return () => window.removeEventListener("keydown", k, true);
   }, []);
   const pt = (e: React.PointerEvent) => { const r = cv.current!.getBoundingClientRect(); return [(e.clientX - r.left) * (cv.current!.width / r.width), (e.clientY - r.top) * (cv.current!.height / r.height)]; };
+  // A floating window: drag it by the title bar, resize it from the corner. Position and size are remembered.
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number }>(() => {
+    try { const b = JSON.parse(localStorage.getItem("noesis:drawpad") ?? ""); if (b && b.w > 200) return b; } catch {}
+    const w = Math.min(920, (typeof window !== "undefined" ? window.innerWidth : 1000) - 24);
+    return { x: Math.max(12, ((typeof window !== "undefined" ? window.innerWidth : 1000) - w) / 2), y: 60, w, h: Math.round(w * 0.62) };
+  });
+  useEffect(() => { try { localStorage.setItem("noesis:drawpad", JSON.stringify(box)); } catch {} }, [box]);
+  const wrap = useRef<HTMLDivElement>(null);
+  // Keep the canvas bitmap matched to its on-screen size so strokes never stretch; old drawing is kept when it grows.
+  useEffect(() => {
+    const el = wrap.current, c = cv.current; if (!el || !c) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect(), d = Math.min(2, window.devicePixelRatio || 1);
+      const W = Math.max(50, Math.round(r.width * d)), H = Math.max(50, Math.round(r.height * d));
+      if (W === c.width && H === c.height) return;
+      const old = document.createElement("canvas"); old.width = c.width; old.height = c.height; old.getContext("2d")!.drawImage(c, 0, 0);
+      c.width = W; c.height = H; const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); g.drawImage(old, 0, 0);
+      hist.current = [];
+    });
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
+  const drag = (e: React.PointerEvent, mode: "move" | "size") => {
+    if ((e.target as HTMLElement).closest("button") ) return;
+    e.preventDefault(); const sx = e.clientX, sy = e.clientY, b0 = box;
+    const mv = (ev: PointerEvent) => { const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      setBox(mode === "move" ? { ...b0, x: Math.min(window.innerWidth - 80, Math.max(-b0.w + 120, b0.x + dx)), y: Math.min(window.innerHeight - 40, Math.max(0, b0.y + dy)) }
+        : { ...b0, w: Math.max(280, b0.w + dx), h: Math.max(200, b0.h + dy) }); };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+  };
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 340, background: "rgba(0,0,0,.6)", display: "grid", placeItems: "center" }}>
-      <div onClick={(e) => e.stopPropagation()} className="panel" style={{ background: "var(--bg)", padding: 12, display: "grid", gap: 8, width: "min(920px, 96vw)" }}>
-        <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
-          <b style={{ flex: 1 }}>Draw your working</b>
+    <div className="panel" style={{ position: "fixed", left: box.x, top: box.y, width: box.w, zIndex: 1000, background: "var(--bg)", padding: 10, display: "grid", gap: 8, boxShadow: "0 12px 40px rgba(0,0,0,.45)" }}>
+        <div className={u.row} style={{ gap: 6, flexWrap: "wrap", cursor: "move", touchAction: "none" }} onPointerDown={(e) => drag(e, "move")}>
+          <b style={{ flex: 1 }}>Draw your working <span className="label" style={{ fontWeight: 400 }}>· drag to move, corner to resize</span></b>
           {["#111111", "#1e5bd8", "#d83a3a", "#1f9d55"].map((c) => <button key={c} onClick={() => { setColor(c); setSize(3); }} style={{ width: 22, height: 22, borderRadius: 99, background: c, border: color === c ? "2px solid var(--accent)" : "1px solid #888" }} />)}
           <button className="pill" onClick={() => { setColor("#ffffff"); setSize(18); }}>Eraser</button>
           <button className="pill" onClick={() => { const c = cv.current!.getContext("2d")!; const h = hist.current.pop(); if (h) c.putImageData(h, 0, 0); }}>Undo</button>
           <button className="pill" onClick={() => { const c = cv.current!; const g = c.getContext("2d")!; hist.current.push(g.getImageData(0, 0, c.width, c.height)); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }}>Clear</button>
           <button className="pill" data-active="true" onClick={() => onDone(cv.current!.toDataURL("image/png"))}>Attach</button>
+          <button className="pill" onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <canvas ref={cv} width={1400} height={850} style={{ width: "100%", background: "#fff", borderRadius: 8, touchAction: "none", cursor: "crosshair" }}
+        <div ref={wrap} style={{ height: box.h, position: "relative" }}>
+        <canvas ref={cv} width={1400} height={850} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", background: "#fff", borderRadius: 8, touchAction: "none", cursor: "crosshair" }}
           onPointerDown={(e) => { const c = cv.current!; const g = c.getContext("2d")!; hist.current.push(g.getImageData(0, 0, c.width, c.height)); if (hist.current.length > 30) hist.current.shift(); drawing.current = true; const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); c.setPointerCapture(e.pointerId); }}
           onPointerMove={(e) => { if (!drawing.current) return; const g = cv.current!.getContext("2d")!; const [x, y] = pt(e); g.lineTo(x, y); g.strokeStyle = color; g.lineWidth = size * (e.pressure ? 0.5 + e.pressure : 1); g.lineCap = "round"; g.lineJoin = "round"; g.stroke(); }}
           onPointerUp={() => { drawing.current = false; }} />
-      </div>
+        <div onPointerDown={(e) => drag(e, "size")} title="Resize" style={{ position: "absolute", right: -6, bottom: -6, width: 22, height: 22, cursor: "nwse-resize", touchAction: "none", background: "linear-gradient(135deg, transparent 50%, var(--accent) 50%)", borderRadius: 4 }} />
+        </div>
     </div>
   );
 }

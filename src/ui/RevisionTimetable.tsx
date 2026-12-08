@@ -3,7 +3,7 @@
 // homework. Make it yourself (click a free slot, drag to move) or generate it from everything School knows,
 // and it keeps itself honest: done work ticks itself off, missed sessions move to the next free slot, and
 // topics you're ahead on get lighter. Each session says why it's there and starts the right activity.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApollo } from "@/shell/apollo";
 import { RoomChat } from "./RoomChat";
@@ -13,7 +13,7 @@ import u from "./ui.module.css";
 type A = any;
 const SUBJ = ["Maths", "Further Maths", "Physics", "Economics"];
 const COLOR: Record<string, string> = { Maths: "#3ee0ff", "Further Maths": "#9b8cff", Physics: "#f5a524", Economics: "#30a46c" };
-const METHODS: [string, string][] = [["lesson", "Learn (lesson)"], ["questions", "Practice questions"], ["games", "Practice games (match, order, gaps, label)"], ["exam", "Exam questions"], ["past paper", "Past paper"], ["flashcards", "Flashcards"], ["blurt", "Blurt"], ["reviews", "Due reviews"], ["homework", "Homework"], ["notes", "Make notes"], ["reading", "Reading"]];
+const METHODS: [string, string][] = [["lesson", "Learn (lesson)"], ["questions", "Practice questions"], ["games", "Practice games (match, order, gaps, label)"], ["exam", "Exam questions"], ["past paper", "Past paper"], ["flashcards", "Flashcards"], ["blurt", "Blurt"], ["reviews", "Due reviews"], ["homework", "Homework"], ["notes", "Make notes"], ["reading", "Reading"], ["video", "Watch a revision video"], ["page", "Read the revision page"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const H0 = 7, H1 = 22, PX = 46; // 07:00-22:00, px per hour
 const api = (b: object) => fetch("/api/revision", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
@@ -23,6 +23,35 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 const mondayOf = (d: Date) => iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - ((d.getDay() + 6) % 7) * 864e5));
 const addD = (d: string, n: number) => iso(new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5));
 const field: React.CSSProperties = { height: 32, padding: "0 8px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", color: "var(--text)" };
+const enc = encodeURIComponent;
+/** Where a session connects to elsewhere in Noesis. */
+export const links = (p: A) => ({
+  page: `/s/school/revisionpages?subject=${enc(p.subject ?? "")}&topic=${enc(p.topic ?? "")}${p.spec_code ? `&code=${enc(p.spec_code)}` : ""}`,
+  video: `/s/school/videos?subject=${enc(p.subject ?? "")}&topic=${enc(p.topic ?? "")}${p.spec_code ? `&code=${enc(p.spec_code)}` : ""}`,
+  spec: `/s/school/spec?subject=${enc(p.subject ?? "")}${p.spec_code ? `&code=${enc(p.spec_code)}` : ""}`,
+  cards: `/s/review?review=${enc(`school::${p.subject ?? ""}`)}`,
+  notes: `/s/school/notes?q=${enc(p.topic ?? "")}`,
+  questions: `/s/school/questions?subject=${enc(p.subject ?? "")}&q=${enc(p.topic ?? "")}`,
+  tutor: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|teach`)}&plan=${p.id}`,
+});
+/** Quick add: "thu 17:30 45m physics circuits questions" or "tomorrow 4pm 1h maths integration". */
+export function parseQuick(text: string, weekFrom: string) {
+  const t = text.toLowerCase(); const out: A = {};
+  const di = DAYS.findIndex((d) => new RegExp(`\\b${d.toLowerCase()}`).test(t));
+  const today = todayIso();
+  if (/\btoday\b/.test(t)) out.date = today; else if (/\btomorrow\b/.test(t)) out.date = addD(today, 1); else if (di >= 0) out.date = addD(weekFrom, di);
+  const tm = t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b(?!\s*(?:m|min|h|hr|hours?|mins?)\b)/);
+  if (tm && (tm[2] || tm[3] || Number(tm[1]) >= 7)) { let h = Number(tm[1]); if (tm[3] === "pm" && h < 12) h += 12; if (!tm[3] && h < 7) h += 12; out.start_time = hm(h * 60 + Number(tm[2] ?? 0)); }
+  const dm = t.match(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|m|min|mins)\b/); if (dm) out.minutes = Math.round(Number(dm[1]) * (dm[2].startsWith("h") ? 60 : 1));
+  const sj = [...SUBJ].sort((a, b) => b.length - a.length).find((x) => t.includes(x.toLowerCase())) ?? (/\b(fm|further)\b/.test(t) ? "Further Maths" : /\becon/.test(t) ? "Economics" : /\bphys/.test(t) ? "Physics" : undefined); if (sj) out.subject = sj;
+  const me = METHODS.find(([k, l]) => t.includes(k) || t.includes(l.toLowerCase().split(" ")[0])); if (me) out.method = me[0];
+  const code = text.match(/\b\d+(?:\.\d+)+[a-z]?\b/); if (code) out.spec_code = code[0];
+  let topic = text;
+  for (const re of [/\b(mon|tue|wed|thu|fri|sat|sun)\w*\b/gi, /\b(today|tomorrow)\b/gi, /\b\d{1,2}(:\d{2})?\s*(am|pm)?\b/gi, /\d+(\.\d+)?\s*(h|hr|hrs|hours?|m|min|mins)\b/gi, /\b(further maths|maths|physics|economics|fm|econ)\b/gi, /\b\d+(\.\d+)+[a-z]?\b/g]) topic = topic.replace(re, " ");
+  if (me) topic = topic.replace(new RegExp(`\\b${me[0]}\\b`, "i"), " ");
+  topic = topic.replace(/\s+/g, " ").trim(); if (topic) out.topic = topic[0].toUpperCase() + topic.slice(1);
+  return out;
+}
 const todayIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 
 export function RevisionTimetable() {
@@ -32,7 +61,7 @@ export function RevisionTimetable() {
   const [d, setD] = useState<A>(null);
   const [tick, setTick] = useState(0);
   const [sel, setSel] = useState<A | null>(null);
-  const [adding, setAdding] = useState<{ date: string; start: string } | null>(null);
+  const [adding, setAdding] = useState<{ date: string; start: string; minutes?: number; preset?: A } | null>(null);
   const [gen, setGen] = useState(false);
   const [msg, setMsg] = useState("");
   const [view, setView] = useState<"week" | "list">("week");
@@ -41,6 +70,33 @@ export function RevisionTimetable() {
   useEffect(() => { fetch(`/api/revision?from=${from}`).then((r) => r.json()).then(setD).catch(() => {}); }, [from, tick, changes]);
   useEffect(() => { fetch("/api/chats?space=plan:").then((r) => r.json()).then((j) => { if (Array.isArray(j) && j[0]) setChatId(j[0].id); }).catch(() => {}); }, []);
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addD(from, i)), [from]);
+  // ---- fast editing: undo, copy/paste, hover targets, drag-to-create, resize ----
+  const undo = useRef<(() => Promise<unknown>)[]>([]);
+  const clip = useRef<A | null>(null);
+  const hover = useRef<{ id?: string; date?: string; start?: string }>({});
+  const [ghost, setGhost] = useState<{ date: string; a: number; b: number } | null>(null);
+  const [rs, setRs] = useState<{ id: string; minutes: number } | null>(null);
+  const resizing = useRef(false);
+  const [quick, setQuick] = useState("");
+  const keep = (p: A) => ({ date: p.date, start_time: p.start_time, minutes: p.minutes, subject: p.subject, topic: p.topic, spec_code: p.spec_code, method: p.method, locked: p.locked, notes: p.notes, reason: p.reason });
+  const add = useCallback(async (b: A, note = "added") => { const r = await api({ action: "add", ...b }); const id = r?.id ?? r?.row?.id; if (id) undo.current.push(() => api({ action: "delete", id })); setMsg(`${note} · Ctrl+Z to undo`); return r; }, []);
+  const upd = useCallback(async (p: A, patch: A) => { const prev = Object.fromEntries(Object.keys(patch).map((k) => [k, p[k] ?? null])); await api({ action: "update", id: p.id, ...patch }); undo.current.push(() => api({ action: "update", id: p.id, ...prev })); }, []);
+  const del = useCallback(async (p: A) => { await api({ action: "delete", id: p.id }); undo.current.push(() => api({ action: "add", ...keep(p) })); setMsg(`Deleted ${p.topic} · Ctrl+Z to undo`); }, []);
+  const many = useCallback(async (ops: (() => Promise<unknown>)[], label: string) => { const before = undo.current.length; for (const o of ops) await o(); const mine = undo.current.splice(before); undo.current.push(async () => { for (const u2 of mine.reverse()) await u2(); }); setMsg(`${label} · Ctrl+Z to undo`); reload(); }, [reload]);
+  useEffect(() => {
+    const k = async (e: KeyboardEvent) => {
+      const tg = e.target as HTMLElement; if (tg.closest("input, textarea, select, [contenteditable=true]")) return;
+      const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), all: A[] = d?.sessions ?? [];
+      const hp = all.find((p) => p.id === hover.current.id);
+      if (mod && key === "z" && !e.shiftKey) { const f = undo.current.pop(); if (f) { e.preventDefault(); await f(); setMsg("Undone."); reload(); } }
+      else if (mod && key === "c" && hp) { clip.current = keep(hp); setMsg(`Copied ${hp.topic}. Hover a slot and press Ctrl+V.`); }
+      else if (mod && key === "v" && clip.current && hover.current.date) { e.preventDefault(); await add({ ...clip.current, date: hover.current.date, start_time: hover.current.start ?? clip.current.start_time, locked: true }, "Pasted"); reload(); }
+      else if (mod && key === "d" && hp) { e.preventDefault(); await add({ ...keep(hp), date: addD(hp.date, 1) }, "Duplicated to the next day"); reload(); }
+      else if ((key === "delete" || key === "backspace") && hp) { e.preventDefault(); await del(hp); reload(); }
+    };
+    const h = (e: KeyboardEvent) => void k(e);
+    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
+  }, [d, add, del, reload]);
   if (!d) return <div className="label">Loading your timetable…</div>;
   const t0 = todayIso();
   const next = d.sessions.find((p: A) => p.status === "planned" && (p.date > t0 || (p.date === t0 && (!p.end_time || p.end_time > new Date().toTimeString().slice(0, 5)))));
@@ -52,7 +108,7 @@ export function RevisionTimetable() {
       questions: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|exam`)}&plan=${p.id}`,
       exam: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|exam`)}&plan=${p.id}`,
       blurt: `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|revise`)}&plan=${p.id}`,
-      games: "/s/school/questions", "past paper": "/s/school/papers", flashcards: `/s/review?review=${enc(`school::${p.subject ?? ""}`)}`, reviews: "/s/review?review=all", homework: "/s/school/homework", notes: "/s/school/notes",
+      video: links(p).video, page: links(p).page, games: "/s/school/questions", "past paper": "/s/school/papers", flashcards: `/s/review?review=${enc(`school::${p.subject ?? ""}`)}`, reviews: "/s/review?review=all", homework: "/s/school/homework", notes: "/s/school/notes",
     }[String(p.method) as "lesson"] ?? `/s/school/tutor?new=${enc(`${p.subject}|${p.spec_code ?? p.topic}|revise`)}&plan=${p.id}`;
     router.push(go);
   };
@@ -60,8 +116,12 @@ export function RevisionTimetable() {
     e.preventDefault();
     const id = e.dataTransfer.getData("text/plain"); if (!id) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const m = Math.round(((e.clientY - r.top) / PX) * 60 / 15) * 15 + H0 * 60;
-    await api({ action: "update", id, date, start_time: hm(Math.max(H0 * 60, Math.min(H1 * 60 - 15, m))) });
+    const off = Number(e.dataTransfer.getData("noesis/offset") || 0);
+    const m = Math.round((((e.clientY - r.top - off) / PX) * 60) / 15) * 15 + H0 * 60;
+    const st = hm(Math.max(H0 * 60, Math.min(H1 * 60 - 15, m)));
+    const p = d.sessions.find((x: A) => x.id === id); if (!p) return;
+    if (e.altKey || e.ctrlKey) await add({ ...keep(p), date, start_time: st, locked: true }, "Copied");
+    else await upd(p, { date, start_time: st });
     reload();
   };
   return (
@@ -76,9 +136,17 @@ export function RevisionTimetable() {
         <button className="pill" data-active={view === "list"} onClick={() => setView("list")}>List</button>
         <button className="pill" data-active="true" onClick={() => setGen(true)}>⚙ Generate…</button>
         <button className="pill" onClick={async () => { const r = await api({ action: "rebalance" }); setMsg(`Rebalanced: ${r.ticked} ticked off, ${r.missed} missed, ${r.moved} moved, ${r.thinned} lightened.`); reload(); }}>↻ Rebalance</button>
+        <button className="pill" title="Copy every session in this week onto next week" onClick={() => void many(d.sessions.filter((p: A) => p.date >= from && p.date <= addD(from, 6) && p.status !== "missed").map((p: A) => () => add({ ...keep(p), date: addD(p.date, 7), locked: true })), "Copied this week to next week")}>⧉ Copy to next week</button>
+        <button className="pill" title="Bring last week's sessions into this week" onClick={async () => { const prev = await fetch(`/api/revision?from=${addD(from, -7)}`).then((r) => r.json()); const src = (prev.sessions ?? []).filter((p: A) => p.date >= addD(from, -7) && p.date < from && p.status !== "missed"); void many(src.map((p: A) => () => add({ ...keep(p), date: addD(p.date, 7), locked: true })), `Copied ${src.length} sessions from last week`); }}>⤵ Copy last week</button>
+        <Templates from={from} sessions={d.sessions.filter((p: A) => p.date >= from && p.date <= addD(from, 6))} onApply={(items) => void many(items.map((it) => () => add({ ...it, locked: true })), "Applied template")} />
+        <button className="pill" title="Delete every unlocked planned session in this week" onClick={() => { const ss = d.sessions.filter((p: A) => p.date >= from && p.date <= addD(from, 6) && p.status === "planned" && !p.locked); if (ss.length && confirm(`Clear ${ss.length} unlocked sessions this week? (Ctrl+Z undoes it.)`)) void many(ss.map((p: A) => () => del(p)), `Cleared ${ss.length} sessions`); }}>🧹 Clear week</button>
         <a className="pill" href="/api/revision?view=ics" download>📅 Export</a>
         <button className="pill" onClick={() => window.print()}>🖨 Print</button>
       </div>
+      <form onSubmit={async (e) => { e.preventDefault(); const q = parseQuick(quick, from); if (!q.date || !q.start_time) { setAdding({ date: q.date ?? todayIso(), start: q.start_time ?? "17:00", minutes: q.minutes, preset: q }); return; } await add({ subject: "Maths", method: "questions", minutes: 45, locked: true, ...q, topic: q.topic ?? q.subject ?? "Revision" }, `Added ${q.subject ?? ""} ${q.topic ?? ""} ${q.date} ${q.start_time}`); setQuick(""); (document.activeElement as HTMLElement | null)?.blur(); reload(); }} style={{ display: "flex", gap: 6 }}>
+        <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder='Quick add: "thu 5pm 45m physics circuits questions" or "tomorrow 19:00 1h econ 3.4.5 page"' style={{ ...field, flex: 1 }} />
+        <button className="pill" type="submit" disabled={!quick.trim()}>＋ Add</button>
+      </form>
       {msg && <small className="label">{msg}</small>}
       {d.sessions.some((p: A) => p.status === "proposed") && (
         <div style={{ padding: 10, borderRadius: 12, background: "color-mix(in srgb, var(--accent) 14%, var(--surface))", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -107,30 +175,41 @@ export function RevisionTimetable() {
             {days.map((dd, i) => (
               <div key={dd} style={{ padding: "4px 6px", fontSize: 12, borderBottom: "1px solid var(--border)", background: dd === t0 ? "color-mix(in srgb, var(--accent) 14%, transparent)" : undefined }}>
                 <b>{DAYS[i]} {Number(dd.slice(8))}</b>
-                {d.tests.filter((t: A) => t.date === dd).map((t: A) => <div key={t.id} style={{ color: "var(--danger)", fontSize: 11 }}>📝 {t.title}</div>)}
+                {d.tests.filter((t: A) => t.date === dd).map((t: A) => <div key={t.id} title="Click to add a revision session on each of the 3 evenings before this test" onClick={() => void many([1, 2, 3].map((k) => () => add({ date: addD(dd, -k), start_time: k === 1 ? "18:00" : "17:30", minutes: k === 1 ? 45 : 60, subject: t.subject ?? null, topic: t.title, method: k === 1 ? "blurt" : k === 2 ? "exam" : "page", locked: true, reason: `before ${t.title}` })), `Planned 3 sessions before ${t.title}`)} style={{ color: "var(--danger)", fontSize: 11, cursor: "pointer" }}>📝 {t.title} <u>plan</u></div>)}
                 {d.homework.filter((h: A) => h.due === dd).map((h: A) => <div key={h.id} style={{ fontSize: 11, opacity: 0.8 }}>📚 due: {h.title}</div>)}
               </div>
             ))}
             <div style={{ position: "relative", height: (H1 - H0) * PX }}>{Array.from({ length: H1 - H0 }, (_, i) => <div key={i} style={{ position: "absolute", top: i * PX - 6, right: 4, fontSize: 10, opacity: 0.6 }}>{String(H0 + i).padStart(2, "0")}:00</div>)}</div>
             {days.map((dd) => (
               <div key={dd} onDragOver={(e) => e.preventDefault()} onDrop={(e) => void drop(e, dd)}
-                onClick={(e) => { if (e.target !== e.currentTarget) return; const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); const m = Math.floor(((e.clientY - r.top) / PX) * 60 / 15) * 15 + H0 * 60; setAdding({ date: dd, start: hm(m) }); }}
+                onPointerMove={(e) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); hover.current = { ...hover.current, date: dd, start: hm(Math.floor(((e.clientY - r.top) / PX) * 4) * 15 + H0 * 60) }; if (e.target === e.currentTarget) hover.current.id = undefined; }}
+                onPointerDown={(e) => { if (e.target !== e.currentTarget || e.button !== 0) return; const el = e.currentTarget as HTMLElement; const r = el.getBoundingClientRect(); const at = (y: number) => Math.max(0, Math.min((H1 - H0) * 4, Math.floor(((y - r.top) / PX) * 4))); const a = at(e.clientY); setGhost({ date: dd, a, b: a + 1 });
+                  const mv = (ev: PointerEvent) => setGhost({ date: dd, a, b: Math.max(a + 1, at(ev.clientY) + 1) });
+                  const up = (ev: PointerEvent) => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); setGhost(null); const b = Math.max(a + 1, at(ev.clientY) + 1); const n = (b - a) * 15; setAdding({ date: dd, start: hm(a * 15 + H0 * 60), minutes: n > 15 ? n : undefined }); };
+                  window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); }}
                 style={{ position: "relative", height: (H1 - H0) * PX, borderLeft: "1px solid var(--border)", backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX}px)`, cursor: "copy" }}>
                 {(d.busy[dd] ?? []).map((b: A, i: number) => <div key={i} title={b.why} style={{ position: "absolute", left: 2, right: 2, top: ((mins(b.start) - H0 * 60) / 60) * PX, height: Math.max(10, ((mins(b.end) - mins(b.start)) / 60) * PX), background: "repeating-linear-gradient(45deg, color-mix(in srgb, var(--text) 7%, transparent) 0 6px, transparent 6px 12px)", borderRadius: 6, fontSize: 10, padding: "1px 4px", opacity: 0.8, pointerEvents: "none", overflow: "hidden" }}>{b.why}</div>)}
+                {ghost?.date === dd && <div style={{ position: "absolute", left: 3, right: 3, top: (ghost.a / 4) * PX, height: ((ghost.b - ghost.a) / 4) * PX, borderRadius: 7, border: "2px dashed var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)", fontSize: 11, padding: 3, pointerEvents: "none" }}>{hm(ghost.a * 15 + H0 * 60)} · {(ghost.b - ghost.a) * 15} min</div>}
                 {d.sessions.filter((p: A) => p.date === dd && p.start_time).map((p: A) => {
-                  const top = ((mins(p.start_time) - H0 * 60) / 60) * PX, h = Math.max(18, (Number(p.minutes ?? 45) / 60) * PX - 2);
+                  const mm = rs && rs.id === p.id ? rs.minutes : Number(p.minutes ?? 45);
+                  const top = ((mins(p.start_time) - H0 * 60) / 60) * PX, h = Math.max(18, (mm / 60) * PX - 2);
                   const c = COLOR[p.subject] ?? "#8892b0";
                   return (
-                    <div key={p.id} draggable={p.status === "planned"} onDragStart={(e) => e.dataTransfer.setData("text/plain", p.id)} onClick={() => setSel(p)} title={`${p.topic}\n${p.reason ?? ""}`}
+                    <div key={p.id} draggable={p.status === "planned" && !rs} onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData("text/plain", p.id); e.dataTransfer.setData("noesis/offset", String(e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top)); e.dataTransfer.effectAllowed = "copyMove"; }} onPointerEnter={() => { hover.current.id = p.id; }} onPointerLeave={() => { if (hover.current.id === p.id) hover.current.id = undefined; }} onClick={() => setSel(p)} title={`${p.topic}\n${p.reason ?? ""}`}
                       style={{ position: "absolute", left: 3, right: 3, top, height: h, borderRadius: 7, padding: "2px 6px", fontSize: 11, lineHeight: 1.25, overflow: "hidden", cursor: "pointer", background: `color-mix(in srgb, ${c} ${p.status === "done" ? 55 : p.status === "proposed" ? 10 : 28}%, var(--surface))`, borderLeft: `3px solid ${c}`, outline: p.status === "proposed" ? `1.5px dashed ${c}` : undefined, opacity: p.status === "missed" ? 0.45 : 1, textDecoration: p.status === "missed" ? "line-through" : undefined }}>
-                      <b>{p.status === "done" ? "✓ " : p.status === "partial" ? "◐ " : p.locked ? "🔒 " : ""}{p.subject ?? ""}</b> {p.start_time}<br />{p.topic}{p.method ? <span style={{ opacity: 0.75 }}> · {p.method}</span> : null}
+                      <b>{p.status === "done" ? "✓ " : p.status === "partial" ? "◐ " : p.locked ? "🔒 " : ""}{p.subject ?? ""}</b> {p.start_time}{rs?.id === p.id ? ` · ${mm} min` : ""}<br />{p.topic}{p.method ? <span style={{ opacity: 0.75 }}> · {p.method}</span> : null}
+                      {p.status === "planned" && <div title="Drag to change length" onClick={(e) => e.stopPropagation()} draggable={false} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); resizing.current = true; const y0 = e.clientY, m0 = Number(p.minutes ?? 45); let cur = m0; setRs({ id: p.id, minutes: m0 });
+                        const mv = (ev: PointerEvent) => { cur = Math.max(15, Math.round((m0 + ((ev.clientY - y0) / PX) * 60) / 15) * 15); setRs({ id: p.id, minutes: cur }); };
+                        const up = async () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); resizing.current = false; if (cur !== m0) { await upd(p, { minutes: cur }); reload(); } setRs(null); };
+                        window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); }}
+                        style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 7, cursor: "ns-resize", background: `linear-gradient(transparent, color-mix(in srgb, ${c} 45%, transparent))` }} />}
                     </div>
                   );
                 })}
               </div>
             ))}
           </div>
-          <small className="label">Click an empty slot to add a session · drag a session to move it · striped blocks are lessons, workouts and events.</small>
+          <small className="label">Click or drag down an empty slot to add · drag a session to move (hold Alt/Ctrl to copy) · drag its bottom edge to resize · hover + Ctrl+C / Ctrl+V to copy-paste, Ctrl+D duplicates to tomorrow, Delete removes, Ctrl+Z undoes · click a 📝 test to plan 3 sessions before it.</small>
         </div>
       ) : (
         <div style={{ display: "grid", gap: 6 }}>
@@ -154,8 +233,8 @@ export function RevisionTimetable() {
             quick={[{ label: "I missed today", text: "I couldn't revise today: move today's sessions sensibly and tell me the new plan." }, { label: "Lighter week", text: "Make next week lighter (max 90 min a day) but keep test topics." }, { label: "Plan for my next test", text: "Re-plan to focus on my next test." }, { label: "Why these topics?", text: "Explain why this week's sessions were chosen." }]} />
         </div>
       </details>
-      {sel && <SessionCard p={sel} onClose={() => setSel(null)} onStart={() => start(sel)} onChanged={() => { setSel(null); reload(); }} />}
-      {adding && <AddSession at={adding} onClose={() => setAdding(null)} onAdded={() => { setAdding(null); reload(); }} />}
+      {sel && <SessionCard p={sel} onClose={() => setSel(null)} onStart={() => start(sel)} onChanged={() => { setSel(null); reload(); }} onGo={(h) => router.push(h)} onCopy={(dates) => void many(dates.map((dt) => () => add({ ...keep(sel), date: dt, locked: true })), `Copied to ${dates.length} more day${dates.length > 1 ? "s" : ""}`).then(() => setSel(null))} />}
+      {adding && <AddSession at={adding} recent={d.sessions} onClose={() => setAdding(null)} onAdd={async (rows) => { await many(rows.map((r) => () => add(r)), rows.length > 1 ? `Added ${rows.length} sessions` : `Added ${rows[0].topic}`); setAdding(null); }} />}
       {gen && <GeneratePanel s={d.settings} onClose={() => setGen(false)} onDone={(r) => { setGen(false); setMsg(`Made ${r.created} sessions (${r.from} to ${r.to}). Top priorities: ${r.top?.slice(0, 3).map((t: A) => `${t.subject} ${t.topic}`).join(", ")}.`); reload(); }} />}
     </div>
   );
@@ -169,7 +248,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
     </div>
   );
 }
-function SessionCard({ p, onClose, onStart, onChanged }: { p: A; onClose: () => void; onStart: () => void; onChanged: () => void }) {
+function SessionCard({ p, onClose, onStart, onChanged, onGo, onCopy }: { p: A; onClose: () => void; onStart: () => void; onChanged: () => void; onGo: (href: string) => void; onCopy: (dates: string[]) => void }) {
+  const L = links(p);
   const [date, setDate] = useState(p.date), [time, setTime] = useState(p.start_time ?? ""), [m, setM] = useState(p.minutes ?? 45), [method, setMethod] = useState(p.method ?? "questions"), [notes, setNotes] = useState(p.notes ?? "");
   const up = async (b: object) => { await api({ action: "update", id: p.id, ...b }); onChanged(); };
   const [focus, setFocus] = useState(false);
@@ -193,28 +273,78 @@ function SessionCard({ p, onClose, onStart, onChanged }: { p: A; onClose: () => 
         <select value={m} onChange={(e) => setM(Number(e.target.value))} style={field}>{[15, 20, 25, 30, 40, 45, 50, 60, 75, 90, 120].map((x) => <option key={x} value={x}>{x} min</option>)}</select>
         <select value={method} onChange={(e) => setMethod(e.target.value)} style={field}>{METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       </div>
+      <span className="label">Open for this topic</span>
+      <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+        <button className="pill" onClick={() => onGo(L.page)}>📄 Revision page</button>
+        <button className="pill" onClick={() => onGo(L.video)}>🎬 Video</button>
+        <button className="pill" onClick={() => onGo(L.tutor)}>🎓 Tutor lesson</button>
+        <button className="pill" onClick={() => onGo(L.questions)}>❓ Questions</button>
+        <button className="pill" onClick={() => onGo(L.cards)}>🗂 Flashcards</button>
+        <button className="pill" onClick={() => onGo(L.notes)}>📝 Notes</button>
+        <button className="pill" onClick={() => onGo(L.spec)}>📋 Spec</button>
+      </div>
+      <span className="label">Copy this session</span>
+      <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+        <button className="pill" onClick={() => onCopy([addD(p.date, 1)])}>Tomorrow</button>
+        <button className="pill" onClick={() => onCopy([addD(p.date, 7)])}>Next week</button>
+        <button className="pill" onClick={() => onCopy([1, 2, 3, 4].map((k) => addD(p.date, 7 * k)))}>Weekly × 4</button>
+        <button className="pill" onClick={() => onCopy([1, 3, 7, 14].map((k) => addD(p.date, k)))} title="Spaced repetition: 1, 3, 7 and 14 days later">Spaced (1·3·7·14 d)</button>
+        <button className="pill" onClick={() => { const ds: string[] = []; for (let k = 1; k < 7; k++) { const x = addD(p.date, k); const wd = (new Date(`${x}T12:00:00Z`).getUTCDay() + 6) % 7; if (wd < 5) ds.push(x); if (wd === 4) break; } onCopy(ds); }}>Rest of weekdays</button>
+      </div>
       <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes for this session" rows={2} style={{ ...field, height: "auto", padding: 8 }} />
       <button className="pill" onClick={() => void up({ date, start_time: time || null, minutes: m, method, notes })} style={{ justifySelf: "start" }}>Save changes</button>
     </Modal>
   );
 }
-function AddSession({ at, onClose, onAdded }: { at: { date: string; start: string }; onClose: () => void; onAdded: () => void }) {
-  const [f, setF] = useState({ subject: "Maths", topic: "", spec_code: "", method: "questions", minutes: 45, start_time: at.start, date: at.date, locked: true });
+function AddSession({ at, recent, onClose, onAdd }: { at: { date: string; start: string; minutes?: number; preset?: A }; recent: A[]; onClose: () => void; onAdd: (rows: A[]) => void }) {
+  const [f, setF] = useState(() => ({ subject: "Maths", topic: "", spec_code: "", method: "questions", minutes: at.minutes ?? 45, start_time: at.start, date: at.date, locked: true, ...(at.preset ?? {}) }));
+  const [repeat, setRepeat] = useState(0), [days, setDays] = useState<number[]>([]);
   const [sug, setSug] = useState<A[]>([]);
   useEffect(() => { fetch("/api/revision?view=suggest").then((r) => r.json()).then((j) => setSug(Array.isArray(j) ? j : [])).catch(() => {}); }, []);
+  const recents = useMemo(() => { const seen = new Set<string>(); return recent.filter((p) => p.topic && !seen.has(`${p.subject}|${p.topic}`) && seen.add(`${p.subject}|${p.topic}`)).slice(-8).reverse(); }, [recent]);
+  const rows = () => { const base = { ...f, spec_code: f.spec_code || null, topic: f.topic || f.subject }; const ds = new Set([f.date]); const wd0 = (new Date(`${f.date}T12:00:00Z`).getUTCDay() + 6) % 7;
+    for (const dd of days) ds.add(addD(f.date, (dd - wd0 + 7) % 7)); const out: A[] = [];
+    for (const d0 of ds) for (let w = 0; w <= repeat; w++) out.push({ ...base, date: addD(d0, 7 * w) }); return out; };
   return (
-    <Modal title={`Add a session · ${new Date(`${at.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" })}`} onClose={onClose}>
+    <Modal title={`Add a session · ${new Date(`${f.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" })}`} onClose={onClose}>
+      <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj]}` }}>{sj}</button>)}</div>
       <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
-        <select value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} style={field}>{SUBJ.map((s) => <option key={s}>{s}</option>)}</select>
+        <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} style={field} />
         <input type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} style={field} />
-        <select value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} style={field}>{[15, 20, 25, 30, 45, 60, 90].map((x) => <option key={x} value={x}>{x} min</option>)}</select>
+        <select value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} style={field}>{[...new Set([15, 20, 25, 30, 45, 60, 75, 90, 120, f.minutes])].sort((x, y) => x - y).map((x) => <option key={x} value={x}>{x} min</option>)}</select>
         <select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })} style={field}>{METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       </div>
-      <input value={f.topic} onChange={(e) => setF({ ...f, topic: e.target.value })} placeholder="Topic" style={field} />
+      <input autoFocus value={f.topic} onChange={(e) => setF({ ...f, topic: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && (f.topic || f.spec_code)) onAdd(rows()); }} placeholder="Topic (Enter to add)" style={field} />
       <input value={f.spec_code} onChange={(e) => setF({ ...f, spec_code: e.target.value })} placeholder="Spec code (optional), e.g. 1.02" style={field} />
+      {recents.length > 0 && <><span className="label">Recent</span><div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{recents.map((c) => <button key={c.id} className="pill" style={{ height: "auto", minHeight: 26, fontSize: 12, borderLeft: `3px solid ${COLOR[c.subject] ?? "#888"}` }} onClick={() => setF({ ...f, subject: c.subject ?? f.subject, topic: c.topic, spec_code: c.spec_code ?? "", method: c.method ?? f.method })}>{c.subject} {String(c.topic).slice(0, 26)}</button>)}</div></>}
       {sug.length > 0 && <><span className="label">Suggested (most needed first)</span><div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{sug.slice(0, 10).map((c: A) => <button key={`${c.subject}${c.code}`} className="pill" style={{ height: "auto", minHeight: 26, fontSize: 12 }} title={c.why.join(" · ")} onClick={() => setF({ ...f, subject: c.subject, topic: c.topic, spec_code: c.code ?? "" })}>{c.subject} {c.code} {String(c.topic).slice(0, 28)}</button>)}</div></>}
-      <button className="pill" data-active="true" style={{ justifySelf: "start" }} onClick={async () => { await api({ action: "add", ...f, spec_code: f.spec_code || null }); onAdded(); }}>Add</button>
+      <span className="label">Also on</span>
+      <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{DAYS.map((dn, i) => <button key={dn} className="pill" data-active={days.includes(i)} onClick={() => setDays(days.includes(i) ? days.filter((x) => x !== i) : [...days, i])}>{dn}</button>)}
+        <label className="label" style={{ marginLeft: 8 }}>Repeat <select value={repeat} onChange={(e) => setRepeat(Number(e.target.value))} style={field}>{[0, 1, 2, 3, 5, 7, 11].map((x) => <option key={x} value={x}>{x ? `${x + 1} weeks` : "just this week"}</option>)}</select></label>
+      </div>
+      <div className={u.row} style={{ gap: 6, alignItems: "center" }}>
+        <button className="pill" data-active="true" onClick={() => onAdd(rows())}>Add {rows().length > 1 ? `${rows().length} sessions` : ""}</button>
+        <label className="label" style={{ display: "flex", gap: 4 }}><input type="checkbox" checked={f.locked} onChange={(e) => setF({ ...f, locked: e.target.checked })} />Lock (generator won&apos;t move it)</label>
+      </div>
     </Modal>
+  );
+}
+/** Saved week templates (kept on this device): save the visible week, apply one to the visible week. */
+function Templates({ from, sessions, onApply }: { from: string; sessions: A[]; onApply: (items: A[]) => void }) {
+  const KEY = "noesis:tt-templates";
+  const [open, setOpen] = useState(false);
+  const read = (): Record<string, A[]> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { return {}; } };
+  const [all, setAll] = useState<Record<string, A[]>>({});
+  const save = () => { const name = prompt("Name this template", "Normal school week"); if (!name) return; const items = sessions.filter((p) => p.start_time).map((p) => ({ dow: Math.round((Date.parse(p.date) - Date.parse(from)) / 864e5), start_time: p.start_time, minutes: p.minutes, subject: p.subject, topic: p.topic, spec_code: p.spec_code, method: p.method })); const n = { ...read(), [name]: items }; try { localStorage.setItem(KEY, JSON.stringify(n)); } catch {} setAll(n); };
+  return (
+    <span style={{ position: "relative" }}>
+      <button className="pill" onClick={() => { if (!open) setAll(read()); setOpen(!open); }}>📐 Templates</button>
+      {open && <div className="panel" style={{ position: "absolute", top: 36, right: 0, zIndex: 50, background: "var(--bg)", padding: 10, display: "grid", gap: 6, minWidth: 260 }}>
+        <button className="pill" onClick={save}>Save this week as a template ({sessions.length})</button>
+        {Object.entries(all).map(([k, items]) => <div key={k} className={u.row} style={{ gap: 4 }}><button className="pill" style={{ flex: 1 }} onClick={() => { onApply(items.map(({ dow, ...r }) => ({ ...r, date: addD(from, dow) }))); setOpen(false); }}>Apply “{k}” ({items.length})</button><button className="pill" onClick={() => { const n = read(); delete n[k]; try { localStorage.setItem(KEY, JSON.stringify(n)); } catch {} setAll(n); }}>✕</button></div>)}
+        {!Object.keys(all).length && <small className="label">No templates yet.</small>}
+      </div>}
+    </span>
   );
 }
 function GeneratePanel({ s, onClose, onDone }: { s: A; onClose: () => void; onDone: (r: A) => void }) {

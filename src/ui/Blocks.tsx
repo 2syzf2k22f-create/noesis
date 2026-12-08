@@ -23,6 +23,7 @@ const ShareManager = dynamic(() => import("./ShareManager").then((m) => m.ShareM
 const ContinueBlock = dynamic(() => import("./ContinueBlock").then((m) => m.ContinueBlock), { loading: () => <div className="label">Loading…</div> });
 const StudyRoom = dynamic(() => import("./StudyRoom").then((m) => m.StudyRoom), { loading: () => <div className="label">Loading…</div> });
 const RevisionTimetable = dynamic(() => import("./RevisionTimetable").then((m) => m.RevisionTimetable), { loading: () => <div className="label">Loading…</div> });
+const RevisionVideos = dynamic(() => import("./RevisionVideos").then((m) => m.RevisionVideos), { loading: () => <div className="label">Loading…</div> });
 const RevisionPages = dynamic(() => import("./RevisionPages").then((m) => m.RevisionPages), { loading: () => <div className="label">Loading…</div> });
 const NotesHub = dynamic(() => import("./NotesHub").then((m) => m.NotesHub), { loading: () => <div className="label">Loading…</div> });
 const DocumentsBlock = dynamic(() => import("./DocumentsBlock").then((m) => m.DocumentsBlock), { loading: () => <div className="label">Loading…</div> });
@@ -627,6 +628,7 @@ function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "revisiontimetable": return <RevisionTimetable />;
     case "noteshub": return <NotesHub />;
     case "revisionpages": return <RevisionPages />;
+    case "revisionvideos": return <RevisionVideos />;
     case "documents": return <DocumentsBlock />;
     case "srcharts": return <SrCharts p={p} />;
     case "usagejobs": return <UsageJobs ctx={ctx} />;
