@@ -1,0 +1,83 @@
+"use client";
+// School > Revision pages: a full revision page per topic, in spec order. Each section says which spec statements
+// it covers, then explanation, diagrams and graphs, worked examples, exam technique, and practice questions with
+// the mark scheme and a model answer hidden until he's tried them. Contents bar to jump around; print-friendly.
+import { useEffect, useState } from "react";
+import { RichText } from "./RichText";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type A = any;
+const SUBJ = ["Maths", "Further Maths", "Physics", "Economics"];
+
+export function RevisionPages() {
+  const [list, setList] = useState<A[] | null>(null);
+  const [subject, setSubject] = useState("");
+  const [page, setPage] = useState<A | null>(null);
+  useEffect(() => { void fetch("/api/revision-pages").then((r) => r.json()).then((j) => setList(Array.isArray(j) ? j : [])).catch(() => setList([])); }, []);
+  const open = async (id: string) => { const p = await fetch(`/api/revision-pages?id=${id}`).then((r) => r.json()); if (!p.error) { setPage(p); window.scrollTo({ top: 0 }); } };
+  useEffect(() => { const id = new URLSearchParams(location.search).get("page"); if (id) void fetch(`/api/revision-pages?id=${id}`).then((r) => r.json()).then((p) => { if (!p.error) setPage(p); }); }, []);
+  const shown = (list ?? []).filter((p) => !subject || p.subject === subject);
+  if (page) return <Reader p={page} onBack={() => setPage(null)} />;
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button className="pill" data-active={!subject} onClick={() => setSubject("")}>All</button>
+        {SUBJ.map((s) => <button key={s} className="pill" data-active={subject === s} onClick={() => setSubject(s)}>{s}</button>)}
+      </div>
+      {list === null ? <span className="label">Loading…</span> : !shown.length ? <span className="label">No revision pages yet. Ask Apollo (or Claude) to write one for a topic.</span> : (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+          {shown.map((p) => (
+            <button key={p.id} onClick={() => void open(p.id)} style={{ textAlign: "left", padding: 14, borderRadius: 14, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", cursor: "pointer", display: "grid", gap: 6 }}>
+              <small className="label">{p.subject}{p.spec_code ? ` · ${p.spec_code}` : ""}</small>
+              <b style={{ fontSize: 17 }}>{p.topic}</b>
+              {p.summary && <span style={{ fontSize: 13, color: "var(--text-dim)" }}>{p.summary}</span>}
+              <small className="label">{p.sections.length} sections · {p.spec_codes?.length ?? 0} statements · updated {new Date(p.updated_at).toLocaleDateString("en-GB")}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Reader({ p, onBack }: { p: A; onBack: () => void }) {
+  const secs: A[] = p.sections ?? [];
+  const [cur, setCur] = useState(0);
+  useEffect(() => {
+    const els = secs.map((_, i) => document.getElementById(`rv-${i}`)).filter(Boolean) as HTMLElement[];
+    const io = new IntersectionObserver((es) => { const v = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]; if (v) setCur(Number(v.target.id.slice(3))); }, { rootMargin: "-20% 0px -70% 0px" });
+    els.forEach((e) => io.observe(e)); return () => io.disconnect();
+  }, [secs]);
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }} className="no-print">
+        <button className="pill" onClick={onBack}>◀ All revision pages</button>
+        <span style={{ flex: 1 }} />
+        <button className="pill" onClick={() => window.print()}>🖨 Print / PDF</button>
+      </div>
+      <header style={{ display: "grid", gap: 4 }}>
+        <small className="label">{p.subject}{p.spec_code ? ` · spec ${p.spec_code}` : ""}</small>
+        <h2 style={{ margin: 0, fontSize: 28 }}>{p.topic}</h2>
+        {p.summary && <p style={{ margin: 0, color: "var(--text-dim)" }}>{p.summary}</p>}
+      </header>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 220px) minmax(0, 1fr)", gap: 16, alignItems: "start" }} className="rvGrid">
+        <nav style={{ position: "sticky", top: 12, display: "grid", gap: 2, maxHeight: "calc(100vh - 40px)", overflowY: "auto", padding: 8, borderRadius: 12, background: "var(--surface)", border: "1px solid var(--border)" }} className="no-print">
+          <small className="label" style={{ padding: "2px 6px" }}>Contents</small>
+          {secs.map((s, i) => <a key={i} href={`#rv-${i}`} style={{ padding: "5px 8px", borderRadius: 8, fontSize: 13, textDecoration: "none", color: "var(--text)", background: cur === i ? "color-mix(in srgb, var(--accent) 22%, transparent)" : undefined, fontWeight: cur === i ? 600 : 400 }}>{i + 1}. {s.heading}</a>)}
+        </nav>
+        <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
+          {secs.map((s, i) => (
+            <section key={i} id={`rv-${i}`} style={{ scrollMarginTop: 12, padding: "16px 20px", borderRadius: 16, background: "var(--surface)", border: "1px solid var(--border)", minWidth: 0 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
+                <h3 style={{ margin: 0, fontSize: 21 }}>{i + 1}. {s.heading}</h3>
+                {(s.codes ?? []).map((c: string) => <span key={c} className="pill" style={{ height: 22, fontSize: 11, cursor: "default" }}>spec {c}</span>)}
+              </div>
+              <RichText text={s.body ?? ""} />
+            </section>
+          ))}
+        </div>
+      </div>
+      <style>{`@media (max-width: 820px) { .rvGrid { grid-template-columns: 1fr !important; } .rvGrid nav { position: static !important; } } @media print { .no-print, nav, aside, header ~ .rvGrid > nav { display: none !important; } .rvGrid { grid-template-columns: 1fr !important; } section { break-inside: avoid-page; } }`}</style>
+    </div>
+  );
+}

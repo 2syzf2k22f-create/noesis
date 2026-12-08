@@ -168,6 +168,8 @@ function Fence({ lang, code }: { lang: string; code: string }) {
   if (lang === "quiz") return <Quiz code={code} />;
   if (lang === "steps") return <Steps code={code} />;
   if (lang === "hint") return <Hint code={code} />;
+  if (lang === "tip" || lang === "exam" || lang === "mistake" || lang === "key" || lang === "definition") return <Callout kind={lang} code={code} />;
+  if (lang === "answer" || lang === "markscheme") return <Reveal code={code} />;
   if (lang === "match") return <Match code={code} />;
   if (lang === "exercise") return <ExerciseFence names={code} />;
   if (lang === "order") return <Order code={code} />;
@@ -338,6 +340,17 @@ function QuizQ({ n, q }: { n: number; q: { q: string; options?: string[]; answer
       {(pick != null || shown) && <div style={{ marginTop: 6, fontSize: 13 }}>{pick != null && (pick === right ? <b style={{ color: "var(--good)" }}>✓ Right. </b> : <b style={{ color: "var(--danger)" }}>✗ </b>)}{!q.options?.length && q.answer != null && <RichText text={String(q.answer)} inline />} {q.explain && <RichText text={q.explain} inline />}</div>}
     </div>
   );
+}
+/** Coloured boxes: ```tip / ```exam (exam technique), ```mistake (common mistake), ```key (key point), ```definition. */
+const CALL: Record<string, [string, string]> = { tip: ["💡 Exam tip", "#3b82f6"], exam: ["🎯 Exam technique", "#3b82f6"], mistake: ["⚠ Common mistake", "#e5484d"], key: ["⭐ Key point", "#30a46c"], definition: ["📖 Definition", "#9b8cff"] };
+function Callout({ kind, code }: { kind: string; code: string }) {
+  const [label, col] = CALL[kind] ?? CALL.tip;
+  return <div style={{ margin: "8px 0", padding: "8px 12px", borderRadius: 10, borderLeft: `4px solid ${col}`, background: `color-mix(in srgb, ${col} 12%, transparent)` }}><b style={{ fontSize: 13, color: col }}>{label}</b><div style={{ marginTop: 2 }}><RichText text={code} /></div></div>;
+}
+/** ```answer  a mark scheme / model answer hidden until he's tried the question. */
+function Reveal({ code }: { code: string }) {
+  const [open, setOpen] = useState(false);
+  return <div className={u.mdQuiz}>{open ? <><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><b style={{ fontSize: 13 }}>✅ Mark scheme &amp; model answer</b><button className="pill" style={{ height: 24, fontSize: 11 }} onClick={() => setOpen(false)}>Hide</button></div><div style={{ marginTop: 4 }}><RichText text={code} /></div></> : <button className="pill" style={{ height: 28 }} onClick={() => setOpen(true)}>✅ Show mark scheme &amp; model answer</button>}</div>;
 }
 /** ```hint  a nudge kept hidden until he asks for it (several hints: separate with a line "---"; one shows per click). */
 function Hint({ code }: { code: string }) {

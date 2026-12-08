@@ -209,6 +209,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
         fields: [{ name: "subject", type: "select", options: SUBJ }, { name: "marks", label: "Marks", type: "text" }, { name: "q", label: "Question", type: "textarea" }, { name: "a", label: "My answer", type: "textarea" }] } },
     ],
   },
+  "school--revisionpages": {
+    title: "Revision pages",
+    subtitle: "Full revision notes for each topic, section by section in spec order: explanations, diagrams and graphs, worked examples, exam technique, and practice questions with mark schemes and model answers.",
+    blocks: [{ type: "revisionpages", span: 12 }],
+  },
   "school--notes": {
     title: "Notes",
     subtitle: "Lesson and topic notes by subject and topic, with maths, diagrams, links and videos. Apollo turns them into flashcards, quizzes you on them and fills the gaps.",

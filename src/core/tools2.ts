@@ -17,6 +17,18 @@ const section = z.object({ heading: z.string().max(200).optional(), body: z.stri
 
 export const TOOLS2: Def[] = [
   {
+    name: "save_revision_page",
+    description: "Create or replace a full revision page for a topic (School > Revision pages). Cover EVERY spec statement in the topic and every exam-scope item (get_spec first), in spec order, one section per subtopic. Each section body is Markdown and should have: clear explanation, definitions (```definition), diagrams/graphs (```svg with labelled axes, ```plot, ```mermaid), equations in LaTeX, worked examples, ```exam technique / ```tip, ```mistake, and 1-3 exam-style practice questions each followed by ```answer (mark scheme as marking points with [1] each + a model answer). Ground it in his teachers' pages and the board's mark-scheme language.",
+    input: { subject: z.enum(["Maths", "Further Maths", "Physics", "Economics"]), topic: z.string().max(200), spec_code: z.string().max(30).optional(), summary: z.string().max(600).optional(), sections: z.array(z.object({ heading: z.string().max(200), codes: z.array(z.string().max(30)).max(20).optional(), body: z.string().max(60000) })).min(1).max(40), id: z.string().optional().describe("to replace an existing page") },
+    async run(ctx, a) {
+      const codes = [...new Set(a.sections.flatMap((x: { codes?: string[] }) => x.codes ?? []))];
+      const row = { subject: a.subject, topic: a.topic, spec_code: a.spec_code ?? null, summary: a.summary ?? null, sections: a.sections, spec_codes: codes, updated_at: nowIso(), deleted_at: null };
+      const ex = a.id ? await ctx.store.get("revision_pages", a.id) : (await ctx.store.list("revision_pages", { eq: { subject: a.subject }, limit: 500 }).catch(() => [] as Row[])).find((p) => !p.deleted_at && (a.spec_code ? p.spec_code === a.spec_code : p.topic === a.topic));
+      const saved = ex ? await ctx.store.update("revision_pages", ex.id, row) : await ctx.store.insert("revision_pages", row);
+      return { id: saved.id, sections: a.sections.length, statements: codes.length, link: `/s/school/revisionpages?page=${saved.id}` };
+    },
+  },
+  {
     name: "log_practice",
     description: "Record that Reg just practised / was tested on / learnt a spec statement (and optionally one exam-scope skill of it): a quiz or check question in chat, a teach-back, explaining it to him, a worked question. Call it EVERY time he answers something about a statement outside a lesson (lessons log themselves via lesson_step). This is what 'last practised' and bringing back stale topics run on.",
     input: { items: z.array(z.object({ subject: z.enum(["Maths", "Further Maths", "Physics", "Economics"]), code: z.string().max(30), skill: z.string().max(400).optional().describe("exam-scope item text, if it was one"), kind: z.enum(["quiz", "check", "teach_back", "question", "notes", "other"]), correct: z.boolean().optional() })).min(1).max(30) },
