@@ -43,6 +43,7 @@ export function RevisionPages() {
 function Reader({ p, onBack }: { p: A; onBack: () => void }) {
   const secs: A[] = p.sections ?? [];
   const [cur, setCur] = useState(0);
+  const [menu, setMenu] = useState(false);
   useEffect(() => {
     const els = secs.map((_, i) => document.getElementById(`rv-${i}`)).filter(Boolean) as HTMLElement[];
     const io = new IntersectionObserver((es) => { const v = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]; if (v) setCur(Number(v.target.id.slice(3))); }, { rootMargin: "-20% 0px -70% 0px" });
@@ -76,6 +77,14 @@ function Reader({ p, onBack }: { p: A; onBack: () => void }) {
             </section>
           ))}
         </div>
+      </div>
+      {/* floating contents: always reachable however far down you are */}
+      <div className="no-print" style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: 16, zIndex: 40, display: "grid", justifyItems: "center", gap: 6 }}>
+        {menu && <div style={{ display: "grid", gap: 2, padding: 8, borderRadius: 12, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 10px 40px rgba(0,0,0,.45)", maxHeight: "60vh", overflowY: "auto", width: "min(340px, calc(100vw - 32px))" }}>
+          {secs.map((x, i) => <a key={i} href={`#rv-${i}`} onClick={() => setMenu(false)} style={{ padding: "6px 10px", borderRadius: 8, fontSize: 13, textDecoration: "none", color: "var(--text)", background: cur === i ? "color-mix(in srgb, var(--accent) 22%, transparent)" : undefined }}>{i + 1}. {x.heading}</a>)}
+          <a href="#" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); setMenu(false); }} style={{ padding: "6px 10px", fontSize: 12, color: "var(--text-dim)", textDecoration: "none" }}>↑ Back to top</a>
+        </div>}
+        <button className="pill" data-active="true" onClick={() => setMenu(!menu)} style={{ height: 34, boxShadow: "0 6px 20px rgba(0,0,0,.35)", maxWidth: "calc(100vw - 32px)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>☰ {cur + 1}/{secs.length} · {secs[cur]?.heading}</button>
       </div>
       <style>{`@media (max-width: 820px) { .rvGrid { grid-template-columns: 1fr !important; } .rvGrid nav { position: static !important; } } @media print { .no-print, nav, aside, header ~ .rvGrid > nav { display: none !important; } .rvGrid { grid-template-columns: 1fr !important; } section { break-inside: avoid-page; } }`}</style>
     </div>
