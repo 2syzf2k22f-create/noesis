@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueryResult } from "@/core/query";
 import { useApollo } from "@/shell/apollo";
 import { BlockView, type BlockCtx } from "./Blocks";
@@ -41,12 +41,29 @@ export function useBlockData(blocks: Block[]) {
 
 export function BlockFrame({ block, ctx, bare }: { block: Block; ctx: BlockCtx; bare?: boolean }) {
   if (bare || block.type === "heading") return <BlockView block={block} ctx={ctx} />;
+  // secondary tools (forms, paste-to-Apollo boxes) fold to a one-line header; props.fold overrides
+  const fold = block.title && ((block.props as { fold?: boolean } | undefined)?.fold ?? (block.type === "form" || block.type === "ask"));
+  if (fold) return <FoldFrame block={block} ctx={ctx} />;
   return (
     <section className={`panel ${u.block}`} data-type={block.type} data-ui="block">
       <i data-ui="ticks" aria-hidden />
       {block.title && <header className="label" data-ui="block-head">{block.title}</header>}
       <BlockView block={block} ctx={ctx} />
     </section>
+  );
+}
+
+function FoldFrame({ block, ctx }: { block: Block; ctx: BlockCtx }) {
+  const key = `noesis.fold.${block.type}.${block.title}`;
+  const [open, setOpen] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- read the remembered state after hydration
+  useEffect(() => { try { if (localStorage.getItem(key) === "1") setOpen(true); } catch {} }, [key]);
+  return (
+    <details className={`panel ${u.block}`} data-type={block.type} data-ui="block" data-fold open={open} style={{ minHeight: 0 }}
+      onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; setOpen(o); try { localStorage.setItem(key, o ? "1" : "0"); } catch {} }}>
+      <summary className="label" data-ui="block-head" style={{ cursor: "pointer", listStyle: "none" }}>{open ? "▾" : "▸"} {block.title}</summary>
+      {open && <BlockView block={block} ctx={ctx} />}
+    </details>
   );
 }
 
@@ -65,9 +82,26 @@ export function SpecView({ spec, edit }: { spec: PageSpec; edit?: EditOps }) {
     next.splice(to, 0, b);
     edit.onChange(next);
   };
+  // masonry: each box takes only the height it needs and the grid packs them (no empty filler)
+  const gridRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const g = gridRef.current;
+    if (!g || edit) return;
+    const fit = () => {
+      for (const c of [...g.children] as HTMLElement[]) {
+        const inner = c.firstElementChild as HTMLElement | null;
+        if (!inner) continue;
+        c.style.gridRowEnd = `span ${Math.max(1, Math.ceil((inner.getBoundingClientRect().height + 10) / 4))}`;
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    for (const c of [...g.children]) if (c.firstElementChild) ro.observe(c.firstElementChild);
+    return () => ro.disconnect();
+  });
   const spanOf = (b: Block) => b.span ?? (b.type === "heading" || b.type === "text" ? 12 : 4);
   return (
-    <div className={u.grid} data-editing={!!edit}>
+    <div ref={gridRef} className={u.grid} data-editing={!!edit} data-masonry={!edit || undefined}>
       {blocks.map((b, i) => (
         <div key={(b.id ?? "") + i} className={u.cell} data-narrow={spanOf(b) <= 3}
           style={{ ["--span" as string]: spanOf(b), ["--rows" as string]: b.rows ?? 1 }}

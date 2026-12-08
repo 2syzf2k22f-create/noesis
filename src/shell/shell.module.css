@@ -1124,3 +1124,13 @@
 @media (min-width: 1600px) {
   :global(html[data-nav="top"]) .navItem span { display: inline; }
 }
+
+/* ===== slim chrome: one 48px strip on top, a thin icon rail on the left, the rest is the page ===== */
+.orbStage[data-docked="true"] { left: 28px; top: 25px; }
+.shell[data-home="false"] .nav { left: 4px; top: 52px; width: 48px; gap: 2px; padding-top: 4px; }
+.shell[data-home="false"] .navItem { width: 36px; height: 36px; }
+.shell[data-home="false"] .navItem :global(svg) { width: 17px; height: 17px; }
+.shell[data-home="false"] .content { padding: 50px 0 0 56px; }
+.shell[data-home="false"] .corner { top: 7px; right: 10px; gap: 6px; }
+.shell[data-home="false"] .cornerBtn { width: 34px; height: 34px; }
+.shell[data-home="false"] .cornerMenu { top: 42px; }

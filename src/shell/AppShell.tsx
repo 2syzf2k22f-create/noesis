@@ -33,7 +33,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   // Docking is a transform (no canvas resize), so the scale depends on the stage's size.
   useEffect(() => {
     const el = stageRef.current!;
-    const set = () => el.style.setProperty("--dock-scale", String(92 / el.offsetWidth));
+    const set = () => el.style.setProperty("--dock-scale", String(44 / el.offsetWidth));
     set();
     const ro = new ResizeObserver(set);
     ro.observe(el);

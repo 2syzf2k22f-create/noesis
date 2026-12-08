@@ -65,8 +65,9 @@ export function NotesHub() {
         <div className={u.row} style={{ gap: 6, flexWrap: "nowrap" }}>
           <button className="pill" data-active="true" style={{ flex: 1, height: 36 }} onClick={() => void create("Blank")}>＋ New note</button>
           <button className="pill" style={{ height: 36 }} onClick={() => void create("Lesson")} title="A lesson note dated today">＋ Lesson</button>
-
-        </div>
+          <details data-ui="more-menu" style={{ position: "relative" }}>
+            <summary className="pill" style={{ height: 36, listStyle: "none", cursor: "pointer" }} title="Import, OneNote, mind map, templates">⋯</summary>
+            <div style={{ position: "absolute", zIndex: 40, top: "calc(100% + 6px)", right: 0, width: 300, display: "grid", gap: 8, padding: 10, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 10px 30px rgba(0,0,0,.3)" }}>
         <div className={u.row} style={{ gap: 6, flexWrap: "nowrap" }}>
           <label className="pill" style={{ height: 30, cursor: "pointer", flex: 1, justifyContent: "center", fontSize: 12 }} title="Import a page (OneNote export: PDF, Word or .mht, or screenshots): in OneNote use File > Export (PDF, Word or Single File Web Page .mht), or screenshots. Several files make one page.">📥 Import page<input type="file" multiple hidden accept=".pdf,.docx,.mht,.mhtml,.html,.htm,.txt,.md,image/*" onChange={async (e) => {
             const fs = [...(e.target.files ?? [])]; e.target.value = ""; if (!fs.length) return;
@@ -74,22 +75,6 @@ export function NotesHub() {
             catch (err) { alert(`Couldn't import that file: ${(err as Error).message}`); }
           }} /></label>
           <button className="pill" style={{ height: 30, flex: 1, justifyContent: "center", fontSize: 12 }} title="Pulls new and changed pages from your OneNote class notebooks' Content Library (also runs automatically weekdays 07:40 and 16:10 while your PC is on)" onClick={async () => { const r = await api({ action: "pull_onenote" }); alert(r.queued ? "Checking OneNote for new and changed pages on your PC now." : r.note ?? "Couldn't start."); }}>⟳ Refresh OneNote</button>
-        </div>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes…" style={field} />
-        <div style={{ display: "flex", gap: 6 }}>
-          <select value={subject} onChange={(e) => setSubject(e.target.value)} style={{ ...field, flex: 1, height: 32 }} aria-label="Subject">{["all", ...SUBJ].map((s) => <option key={s} value={s}>{s === "all" ? "All subjects" : s}</option>)}</select>
-          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ ...field, flex: 1, height: 32 }} aria-label="Show">{[["all", "All notes"], ["lesson", "Lessons"], ["topic", "Topics"], ["pinned", "📌 Pinned"], ["review", "🔁 In reviews"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        </div>
-        <small className="label">{shown.length} note{shown.length === 1 ? "" : "s"}</small>
-        <div style={{ display: "grid", gap: 8, maxHeight: "68vh", overflowY: "auto" }}>
-          {shown.filter((n) => n.pinned).length > 0 && <div><span className="label">Pinned</span>{shown.filter((n) => n.pinned).map((n) => <NoteRow key={n.id} n={n} active={openId === n.id} onClick={() => setOpenId(n.id)} />)}</div>}
-          {tree.map(([topic, ns]) => (
-            <details key={topic} open={tree.length < 8 || ns.some((n) => n.id === openId)}>
-              <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600 }}>{topic} <small className="label">({ns.length})</small></summary>
-              {ns.map((n) => <NoteRow key={n.id} n={n} active={openId === n.id} onClick={() => setOpenId(n.id)} />)}
-            </details>
-          ))}
-          {!shown.length && <small className="label">No notes here yet. Start one, or ask Apollo to write notes from a lesson or a tutor session.</small>}
         </div>
         <details style={{ padding: 8, borderRadius: 10, background: "var(--surface)", fontSize: 13 }}>
           <summary className="label" style={{ cursor: "pointer" }}>📘 Teacher OneNote (for Apollo) · {teacher.length} page{teacher.length === 1 ? "" : "s"}</summary>
@@ -104,6 +89,26 @@ export function NotesHub() {
         </details>
         <button className="pill" onClick={() => setMap(subject === "all" ? "Maths" : subject)}>🧠 Spec mind map{subject !== "all" ? ` (${subject})` : ""}</button>
         <details><summary className="label" style={{ cursor: "pointer" }}>New from a template</summary><div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 6 }}>{Object.keys(TEMPLATES).map((t) => <button key={t} className="pill" style={{ height: 26, fontSize: 12 }} onClick={() => { const topic = prompt("Topic?") ?? ""; void create(t, { topic }); }}>{t}</button>)}</div></details>
+            </div>
+          </details>
+
+        </div>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all notes…" style={field} />
+        <div style={{ display: "flex", gap: 6 }}>
+          <select value={subject} onChange={(e) => setSubject(e.target.value)} style={{ ...field, flex: 1, height: 32 }} aria-label="Subject">{["all", ...SUBJ].map((s) => <option key={s} value={s}>{s === "all" ? "All subjects" : s}</option>)}</select>
+          <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ ...field, flex: 1, height: 32 }} aria-label="Show">{[["all", "All notes"], ["lesson", "Lessons"], ["topic", "Topics"], ["pinned", "📌 Pinned"], ["review", "🔁 In reviews"]].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </div>
+        <small className="label">{shown.length} note{shown.length === 1 ? "" : "s"}</small>
+        <div style={{ display: "grid", gap: 4, maxHeight: "calc(100vh - 250px)", overflowY: "auto" }}>
+          {shown.filter((n) => n.pinned).length > 0 && <div><span className="label">Pinned</span>{shown.filter((n) => n.pinned).map((n) => <NoteRow key={n.id} n={n} active={openId === n.id} onClick={() => setOpenId(n.id)} />)}</div>}
+          {tree.map(([topic, ns]) => (
+            <details key={topic} open={tree.length < 8 || ns.some((n) => n.id === openId)}>
+              <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600 }}>{topic} <small className="label">({ns.length})</small></summary>
+              {ns.map((n) => <NoteRow key={n.id} n={n} active={openId === n.id} onClick={() => setOpenId(n.id)} />)}
+            </details>
+          ))}
+          {!shown.length && <small className="label">No notes here yet. Start one, or ask Apollo to write notes from a lesson or a tutor session.</small>}
+        </div>
       </aside>
       <main style={{ minWidth: 0 }}>
         {openId ? <NoteEditor key={openId} id={openId} onChanged={reload} onDeleted={() => { setOpenId(null); reload(); }} submit={submit} />
@@ -137,7 +142,7 @@ function SpecMap({ subject, onClose }: { subject: string; onClose: () => void })
   );
 }
 const NoteRow = ({ n, active, onClick }: { n: A; active: boolean; onClick: () => void }) => (
-  <button onClick={onClick} className="pill" data-active={active} style={{ display: "grid", justifyItems: "start", textAlign: "left", height: "auto", padding: "6px 10px", width: "100%", marginTop: 4, borderLeft: n.color ? `3px solid ${n.color}` : undefined }}>
+  <button onClick={onClick} className="pill" data-active={active} style={{ display: "grid", justifyItems: "start", textAlign: "left", height: "auto", padding: "4px 10px", width: "100%", marginTop: 3, borderLeft: n.color ? `3px solid ${n.color}` : undefined }}>
     <b style={{ fontSize: 13 }}>{n.pinned ? "📌 " : ""}{n.title}</b>
     <small className="label">{n.kind === "lesson" ? "lesson" : "topic"}{n.subject ? ` · ${n.subject}` : ""}{n.spec_code ? ` · ${n.spec_code}` : ""} · {n.words} words</small>
   </button>
@@ -197,17 +202,24 @@ function NoteEditor({ id, onChanged, onDeleted, submit }: { id: string; onChange
     <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
       <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
         <input value={n.title} onChange={(e) => save({ title: e.target.value })} style={{ ...field, flex: "1 1 260px", height: 38, fontSize: 18, fontWeight: 600 }} />
+        <details data-ui="more-menu" style={{ position: "relative" }}>
+          <summary className="pill" style={{ listStyle: "none", cursor: "pointer", maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title="Subject, topic, spec code, tags, pin, colour">{[n.subject, n.kind === "lesson" ? "Lesson" : "Topic", n.topic, n.spec_code].filter(Boolean).join(" · ") || "Details"} ▾</summary>
+          <div style={{ position: "absolute", zIndex: 40, top: "calc(100% + 6px)", right: 0, width: 340, display: "grid", gap: 8, padding: 10, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 10px 30px rgba(0,0,0,.3)" }}>
+            <div className={u.row} style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         <button className="pill" data-active={n.pinned} onClick={() => save({ pinned: !n.pinned })}>📌</button>
         {COLORS.map((c) => <button key={c || "none"} title="Colour" onClick={() => save({ color: c || null })} style={{ width: 18, height: 18, borderRadius: 99, background: c || "var(--surface-2)", border: n.color === c ? "2px solid var(--text)" : "1px solid var(--border)" }} />)}
         <small className="label">{saved} · {words} words</small>
-      </div>
-      <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+            </div>
+      <div style={{ display: "grid", gap: 6 }}>
         <select value={n.subject ?? ""} onChange={(e) => save({ subject: e.target.value || null })} style={field}><option value="">No subject</option>{SUBJ.map((s) => <option key={s}>{s}</option>)}</select>
         <select value={n.kind} onChange={(e) => save({ kind: e.target.value })} style={field}><option value="topic">Topic note</option><option value="lesson">Lesson note</option></select>
         <input value={n.topic ?? ""} onChange={(e) => save({ topic: e.target.value })} placeholder="Topic" style={{ ...field, width: 170 }} />
         <input value={n.spec_code ?? ""} onChange={(e) => save({ spec_code: e.target.value || null })} placeholder="Spec code" style={{ ...field, width: 100 }} />
         {n.kind === "lesson" && <input type="date" value={n.lesson_date ?? ""} onChange={(e) => save({ lesson_date: e.target.value || null })} style={field} />}
         <input value={(n.tags ?? []).join(", ")} onChange={(e) => save({ tags: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="tags, comma separated" style={{ ...field, minWidth: 0, width: 180 }} />
+      </div>
+          </div>
+        </details>
       </div>
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
         {[["page", "✒ Page"], ["edit", "Text"], ["split", "Split"], ["read", "Read"]].map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k as "edit")}>{l}</button>)}

@@ -528,3 +528,11 @@
 @media (min-width: 821px) and (max-width: 1100px) {
   .extras .chip { max-width: 110px; }
 }
+
+/* slim chrome: Apollo box and chips live in one 48px strip */
+.collapsed { left: 58px; top: 6px; }
+.collapsed .inputRow { padding: 3px 6px; align-items: center; border-radius: 10px; }
+.collapsed .inputRow textarea { padding: 4px; font-size: 13.5px; }
+.collapsed .mic, .collapsed .send { width: 28px; height: 28px; }
+.extras { top: 8px; right: 96px; }
+.chip { height: 30px; }

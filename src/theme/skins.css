@@ -1087,3 +1087,12 @@ html .pill[data-active="true"][style*="height:auto"] {
   color: var(--text) !important; border-color: var(--accent) !important;
 }
 html .pill[data-active="true"][style*="height: auto"] * { color: inherit; }
+
+/* ===== slim chrome (all skins): thin rail, tight blocks ===== */
+html [data-home="false"] [data-ui="nav"] {
+  top: 52px !important; left: 4px !important; width: 48px !important; bottom: auto !important;
+  padding: 4px 0 !important; border-radius: 24px !important; max-height: calc(100dvh - 60px); overflow-y: auto; scrollbar-width: none;
+}
+html [data-home="false"] [data-ui="nav-item"] { width: 36px !important; height: 36px !important; }
+html [data-home="false"] [data-ui="nav-item"] span, html [data-home="false"] [data-ui="nav-item"] [data-ui="idx"] { display: none !important; }
+html [data-ui="page"] [data-ui="block"] { padding: 12px 14px !important; }
