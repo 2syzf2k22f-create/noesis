@@ -1,5 +1,6 @@
 "use client";
 
+import { RefSeeder } from "./RefSeeder";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
@@ -88,6 +89,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       <HoverTip />
       <PanelLayer />
       <CommandPalette />
+      <RefSeeder />
     </div>
   );
 }

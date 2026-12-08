@@ -29,6 +29,26 @@ export const TOOLS2: Def[] = [
     },
   },
   {
+    name: "search_past_papers",
+    description: "Search REAL AQA Physics past papers (A-level 7408 and AS 7407, specimen to 2025): each result is a real question with its official mark scheme and the examiners' comments on how students answered. Use it whenever you teach, test, mark, write questions, flashcards or revision material, or prepare him for a test in Physics: to show how a topic is actually examined, to mark his answers against real mark-scheme wording, and to warn him about the mistakes examiners report. Filter by spec code prefix (e.g. '3.4.1'), topic words, or paper/year. Cite as e.g. 'AQA June 2019 7408/1 Q03'.",
+    input: { query: z.string().max(300).optional().describe("words to find in the question / mark scheme"), spec_code: z.string().max(30).optional().describe("spec code or prefix, e.g. 3.5.1"), paper: z.string().max(60).optional().describe("e.g. 7408/1, 7408/3A, 7407/2"), year: z.string().max(30).optional().describe("e.g. June 2019"), limit: z.number().int().min(1).max(12).optional(), with_answers: z.boolean().optional().describe("include mark scheme + examiner comments (default true); set false when giving him the question to attempt") },
+    async run(ctx, a) {
+      const rows = (await ctx.store.list("questions", { eq: { source: "past paper" }, limit: 5000 }).catch(() => [] as Row[])).filter((q) => !q.deleted_at);
+      const words = (a.query ?? "").toLowerCase().match(/[a-z0-9.]{3,}/g) ?? [];
+      const hit = rows.map((q) => {
+        if (a.spec_code && !String(q.spec_code ?? "").startsWith(a.spec_code.replace(/[a-z]$/, "").split(".").slice(0, 3).join("."))) return null;
+        if (a.paper && !String(q.paper ?? "").includes(a.paper)) return null;
+        if (a.year && !String(q.year ?? "").toLowerCase().includes(a.year.toLowerCase())) return null;
+        const t = `${q.question} ${q.mark_scheme ?? ""} ${q.topic ?? ""}`.toLowerCase();
+        const score = words.length ? words.filter((w: string) => t.includes(w)).length / words.length : 1;
+        return score >= (words.length ? 0.5 : 0) ? { q, score: score + (Number(q.marks) || 0) / 100 } : null;
+      }).filter(Boolean) as { q: Row; score: number }[];
+      hit.sort((x, y) => y.score - x.score);
+      const show = a.with_answers !== false;
+      return { found: hit.length, results: hit.slice(0, a.limit ?? 5).map(({ q }) => ({ ref: `AQA ${q.year} ${q.paper} Q${q.number}`, marks: q.marks, topic: q.topic, spec_code: q.spec_code, question: String(q.question).slice(0, 4000), ...(show ? { mark_scheme: String(q.mark_scheme ?? "").slice(0, 4000), examiners_comments: String(q.examiner_report ?? "").slice(0, 2000) } : {}) })) };
+    },
+  },
+  {
     name: "log_practice",
     description: "Record that Reg just practised / was tested on / learnt a spec statement (and optionally one exam-scope skill of it): a quiz or check question in chat, a teach-back, explaining it to him, a worked question. Call it EVERY time he answers something about a statement outside a lesson (lessons log themselves via lesson_step). This is what 'last practised' and bringing back stale topics run on.",
     input: { items: z.array(z.object({ subject: z.enum(["Maths", "Further Maths", "Physics", "Economics"]), code: z.string().max(30), skill: z.string().max(400).optional().describe("exam-scope item text, if it was one"), kind: z.enum(["quiz", "check", "teach_back", "question", "notes", "other"]), correct: z.boolean().optional() })).min(1).max(30) },
