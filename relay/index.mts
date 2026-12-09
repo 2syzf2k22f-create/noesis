@@ -439,6 +439,8 @@ async function minuteTick() {
   await runSchedules(store!).catch((e) => log("schedules failed:", (e as Error).message));
   await syncFolderWatches(store!, log).catch(() => null);
   await pushDue(store!).catch(() => null);
+  // Telegram: a message at each timetable change (needs TELEGRAM_BOT_TOKEN in .env.relay)
+  if (process.env.TELEGRAM_BOT_TOKEN) await import("../src/core/telegram").then((m) => m.telegramTick(store!)).catch((e) => log("telegram failed:", (e as Error).message.slice(0, 120)));
 }
 setTimeout(minuteTick, 20_000);
 setInterval(minuteTick, 60_000);

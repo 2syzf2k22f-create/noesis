@@ -19,7 +19,7 @@ export function TelegramPanel() {
       {!s.configured ? (
         <ol style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
           <li>In Telegram, message <b>@BotFather</b>, send <code>/newbot</code> and pick a name. It gives you a token.</li>
-          <li>In Netlify, go to Site configuration, then Environment variables, and add <code>TELEGRAM_BOT_TOKEN</code> with that token. Make sure <code>CRON_SECRET</code> is set too. Then redeploy.</li>
+          <li>Add <code>TELEGRAM_BOT_TOKEN</code> with that token in two places: Vercel (Project, Settings, Environment Variables, then redeploy) so the buttons here work, and the relay&apos;s <code>.env.relay</code> on your PC (then restart the relay) so it checks every minute and sends the messages.</li>
           <li>Open your new bot and send it any message (e.g. &quot;hi&quot;), then press <b>Send test</b> here.</li>
         </ol>
       ) : !s.chat ? <span>Bot token found. Now open your bot in Telegram and send it any message, then press <b>Send test</b>.</span>

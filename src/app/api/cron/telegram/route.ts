@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { getStore } from "@/core/getStore";
 import { telegramTick } from "@/core/telegram";
 
-/** Called every minute by the Netlify scheduled function: sends a Telegram message for each timetable change as it happens. Needs CRON_SECRET. */
+/** Optional cron endpoint (the relay normally runs the tick every minute): sends a Telegram message for each timetable change as it happens. Needs CRON_SECRET. */
 export async function GET(req: Request) {
   await connection();
   const secret = process.env.CRON_SECRET;
