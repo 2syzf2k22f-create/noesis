@@ -18,7 +18,7 @@ export default function manifest(): MetadataRoute.Manifest {
     shortcuts: [
       { name: "Snap the board", short_name: "Snap", url: "/capture", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
       { name: "Reviews due", short_name: "Review", url: "/s/review?review=all", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
-      { name: "Revision timetable", short_name: "Plan", url: "/s/school/planner", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
+      { name: "Timetable", short_name: "Timetable", url: "/s/school/timetable", icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }] },
     ],
   };
 }

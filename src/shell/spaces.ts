@@ -39,7 +39,6 @@ export const SPACES: Space[] = [
   { id: "school", name: "School", icon: "school", blurb: "Revision hub, tutor, notes, homework, timetable", subs: [
     { id: "flashcards", name: "Flashcards", blurb: "Spaced repetition by subject" },
     { id: "revise", name: "Revise", blurb: "Timer and revision stats" },
-    { id: "planner", name: "Revision timetable", blurb: "Your revision timetable: make it or generate it; it adapts to what you actually do" },
     { id: "tests", name: "Tests", blurb: "School tests by topic, mistake log and stats" },
     { id: "questions", name: "Questions", blurb: "Question bank: past-paper and exam-style questions, practice and tests" },
     { id: "papers", name: "Past papers", blurb: "Marks by paper and topic, weak-topic finder" },
@@ -48,7 +47,7 @@ export const SPACES: Space[] = [
     { id: "revisionpages", name: "Revision pages", blurb: "Full revision notes per topic: explanations, diagrams, exam technique, mark schemes and model answers" },
     { id: "videos", name: "Videos", blurb: "Animated, narrated revision videos for each spec topic, with quick checks" },
     { id: "homework", name: "Homework", blurb: "What's set and when it's due" },
-    { id: "timetable", name: "Timetable", blurb: "Lessons, exams and deadlines" },
+    { id: "timetable", name: "Timetable", blurb: "Lessons, exams, deadlines and your revision, in one week grid you can edit or generate" },
     { id: "resources", name: "Resources", blurb: "Links and videos per topic" },
     { id: "opportunities", name: "Opportunities", blurb: "Weekly extracurricular search" },
     { id: "subjects", name: "Subjects", blurb: "Boards, options and spec topics" },

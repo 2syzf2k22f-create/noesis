@@ -24,6 +24,9 @@ const mondayOf = (d: Date) => iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(
 const addD = (d: string, n: number) => iso(new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5));
 const field: React.CSSProperties = { height: 32, padding: "0 8px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", color: "var(--text)" };
 const enc = encodeURIComponent;
+const rec = (op: "create" | "update" | "delete", table: string, data?: object, id?: string) => fetch("/api/records", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, table, data, id }) }).then((r) => r.json()).catch(() => null);
+const dowOf = (date: string) => ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+const LESSON_SUBJ = [...["Maths", "Further Maths", "Physics", "Economics"], "Free", "Tutor", "Other"];
 /** Where a session connects to elsewhere in Noesis. */
 export const links = (p: A) => ({
   page: `/s/school/revisionpages?subject=${enc(p.subject ?? "")}&topic=${enc(p.topic ?? "")}${p.spec_code ? `&code=${enc(p.spec_code)}` : ""}`,
@@ -61,6 +64,7 @@ export function RevisionTimetable() {
   const [d, setD] = useState<A>(null);
   const [tick, setTick] = useState(0);
   const [sel, setSel] = useState<A | null>(null);
+  const [edit, setEdit] = useState<A | null>(null);
   const [adding, setAdding] = useState<{ date: string; start: string; minutes?: number; preset?: A } | null>(null);
   const [gen, setGen] = useState(false);
   const [msg, setMsg] = useState("");
@@ -188,7 +192,13 @@ export function RevisionTimetable() {
                   const up = (ev: PointerEvent) => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); setGhost(null); const b = Math.max(a + 1, at(ev.clientY) + 1); const n = (b - a) * 15; setAdding({ date: dd, start: hm(a * 15 + H0 * 60), minutes: n > 15 ? n : undefined }); };
                   window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); }}
                 style={{ position: "relative", height: (H1 - H0) * PX, borderLeft: "1px solid var(--border)", backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX}px)`, cursor: "copy" }}>
-                {(d.busy[dd] ?? []).map((b: A, i: number) => <div key={i} title={b.why} style={{ position: "absolute", left: 2, right: 2, top: ((mins(b.start) - H0 * 60) / 60) * PX, height: Math.max(10, ((mins(b.end) - mins(b.start)) / 60) * PX), background: "repeating-linear-gradient(45deg, color-mix(in srgb, var(--text) 7%, transparent) 0 6px, transparent 6px 12px)", borderRadius: 6, fontSize: 10, padding: "1px 4px", opacity: 0.8, pointerEvents: "none", overflow: "hidden" }}>{b.why}</div>)}
+                {(d.busy[dd] ?? []).map((b: A, i: number) => {
+                  const top = ((mins(b.start) - H0 * 60) / 60) * PX, height = Math.max(10, ((mins(b.end) - mins(b.start)) / 60) * PX);
+                  if (b.table) { const c = b.table === "events" ? "var(--danger)" : COLOR[b.subject] ?? "#8892b0";
+                    return <div key={i} onClick={() => setEdit({ ...b, date: dd })} title={b.table === "events" ? `${b.kind}: ${b.why} (click to edit)` : `Lesson: ${b.why}${b.room ? ` · ${b.room}` : ""} (click to edit)`} style={{ position: "absolute", left: 2, right: 2, top, height, borderRadius: 6, fontSize: 10, padding: "1px 5px", overflow: "hidden", cursor: "pointer", background: `repeating-linear-gradient(45deg, color-mix(in srgb, ${c} 16%, var(--surface)) 0 6px, color-mix(in srgb, ${c} 8%, var(--surface)) 6px 12px)`, border: `1px solid color-mix(in srgb, ${c} 45%, transparent)`, zIndex: 1 }}>
+                      <b>{b.table === "events" ? `${b.kind === "exam" ? "📝" : "📌"} ${b.why}` : `🏫 ${b.why}`}</b> <span style={{ opacity: 0.75 }}>{b.start}–{b.end}{b.room ? ` · ${b.room}` : ""}{b.location ? ` · ${b.location}` : ""}</span></div>; }
+                  return <div key={i} title={b.why} style={{ position: "absolute", left: 2, right: 2, top, height, background: "repeating-linear-gradient(45deg, color-mix(in srgb, var(--text) 7%, transparent) 0 6px, transparent 6px 12px)", borderRadius: 6, fontSize: 10, padding: "1px 4px", opacity: 0.8, pointerEvents: "none", overflow: "hidden" }}>{b.why}</div>;
+                })}
                 {ghost?.date === dd && <div style={{ position: "absolute", left: 3, right: 3, top: (ghost.a / 4) * PX, height: ((ghost.b - ghost.a) / 4) * PX, borderRadius: 7, border: "2px dashed var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)", fontSize: 11, padding: 3, pointerEvents: "none" }}>{hm(ghost.a * 15 + H0 * 60)} · {(ghost.b - ghost.a) * 15} min</div>}
                 {d.sessions.filter((p: A) => p.date === dd && p.start_time).map((p: A) => {
                   const mm = rs && rs.id === p.id ? rs.minutes : Number(p.minutes ?? 45);
@@ -234,7 +244,8 @@ export function RevisionTimetable() {
         </div>
       </details>
       {sel && <SessionCard p={sel} onClose={() => setSel(null)} onStart={() => start(sel)} onChanged={() => { setSel(null); reload(); }} onGo={(h) => router.push(h)} onCopy={(dates) => void many(dates.map((dt) => () => add({ ...keep(sel), date: dt, locked: true })), `Copied to ${dates.length} more day${dates.length > 1 ? "s" : ""}`).then(() => setSel(null))} />}
-      {adding && <AddSession at={adding} recent={d.sessions} onClose={() => setAdding(null)} onAdd={async (rows) => { await many(rows.map((r) => () => add(r)), rows.length > 1 ? `Added ${rows.length} sessions` : `Added ${rows[0].topic}`); setAdding(null); }} />}
+      {edit && <EditFixed b={edit} onClose={() => setEdit(null)} onDone={(m) => { setEdit(null); setMsg(m); reload(); }} />}
+      {adding && <AddSession at={adding} recent={d.sessions} onClose={() => setAdding(null)} onFixed={async (table, data, m) => { await rec("create", table, data); setAdding(null); setMsg(m); reload(); }} onAdd={async (rows) => { await many(rows.map((r) => () => add(r)), rows.length > 1 ? `Added ${rows.length} sessions` : `Added ${rows[0].topic}`); setAdding(null); }} />}
       {gen && <GeneratePanel s={d.settings} onClose={() => setGen(false)} onDone={(r) => { setGen(false); setMsg(`Made ${r.created} sessions (${r.from} to ${r.to}). Top priorities: ${r.top?.slice(0, 3).map((t: A) => `${t.subject} ${t.topic}`).join(", ")}.`); reload(); }} />}
     </div>
   );
@@ -296,7 +307,44 @@ function SessionCard({ p, onClose, onStart, onChanged, onGo, onCopy }: { p: A; o
     </Modal>
   );
 }
-function AddSession({ at, recent, onClose, onAdd }: { at: { date: string; start: string; minutes?: number; preset?: A }; recent: A[]; onClose: () => void; onAdd: (rows: A[]) => void }) {
+function EditFixed({ b, onClose, onDone }: { b: A; onClose: () => void; onDone: (msg: string) => void }) {
+  const isEv = b.table === "events";
+  const [f, setF] = useState<A>(() => isEv ? { title: b.why, kind: b.kind ?? "event", subject: b.subject ?? "", location: b.location ?? "", date: b.date, start: b.start, end: b.end } : { subject: b.subject ?? "Maths", day: Number(b.day), start: b.start, end: b.end, room: b.room ?? "", week: b.week ?? "" });
+  const save = async () => {
+    if (isEv) { const at = new Date(`${f.date}T${f.start}:00`); const end = new Date(`${f.date}T${f.end}:00`); await rec("update", "events", { title: f.title, kind: f.kind, subject: f.subject || null, location: f.location || null, at: at.toISOString(), end_at: end.toISOString() }, b.id); onDone(`Updated ${f.title}`); }
+    else { await rec("update", "timetable", { subject: f.subject, day: Number(f.day), start: f.start, end: f.end, room: f.room || null, week: f.week || null }, b.id); onDone(`Updated ${f.subject} lesson (every week)`); }
+  };
+  const remove = async () => { if (!confirm(isEv ? `Delete ${b.why}?` : `Delete this ${b.why} lesson from every week?`)) return; await rec("delete", b.table, undefined, b.id); onDone(`Deleted ${b.why}`); };
+  return (
+    <Modal title={isEv ? `Edit ${f.kind}` : "Edit lesson (repeats every week)"} onClose={onClose}>
+      {isEv ? <>
+        <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Title" style={field} />
+        <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+          <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} style={field}>{["exam", "deadline", "event", "trip"].map((k) => <option key={k}>{k}</option>)}</select>
+          <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} style={field} />
+          <input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} style={field} />
+          <input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} style={field} />
+          <select value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} style={field}><option value="">No subject</option>{SUBJ.map((x) => <option key={x}>{x}</option>)}</select>
+          <input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder="Location" style={field} />
+        </div></> : <>
+        <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj] ?? "#888"}` }}>{sj}</button>)}</div>
+        <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+          <select value={f.day} onChange={(e) => setF({ ...f, day: Number(e.target.value) })} style={field}>{DAYS.map((x, i) => <option key={x} value={i + 1}>{x}</option>)}</select>
+          <input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} style={field} />
+          <input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} style={field} />
+          <input value={f.room} onChange={(e) => setF({ ...f, room: e.target.value })} placeholder="Room" style={field} />
+          <select value={f.week} onChange={(e) => setF({ ...f, week: e.target.value })} style={field}><option value="">Every week</option><option value="A">Week A only</option><option value="B">Week B only</option></select>
+        </div></>}
+      <div className={u.row} style={{ gap: 6 }}>
+        <button className="pill" data-active="true" onClick={() => void save()}>Save</button>
+        <button className="pill" onClick={() => void remove()}>🗑 Delete</button>
+      </div>
+    </Modal>
+  );
+}
+function AddSession({ at, recent, onClose, onAdd, onFixed }: { at: { date: string; start: string; minutes?: number; preset?: A }; recent: A[]; onClose: () => void; onAdd: (rows: A[]) => void; onFixed: (table: string, data: object, msg: string) => void }) {
+  const [mode, setMode] = useState<"session" | "lesson" | "event">("session");
+  const [fx, setFx] = useState<A>({ subject: "Maths", room: "", week: "", title: "", kind: "exam", location: "" });
   const [f, setF] = useState(() => ({ subject: "Maths", topic: "", spec_code: "", method: "questions", minutes: at.minutes ?? 45, start_time: at.start, date: at.date, locked: true, ...(at.preset ?? {}) }));
   const [repeat, setRepeat] = useState(0), [days, setDays] = useState<number[]>([]);
   const [sug, setSug] = useState<A[]>([]);
@@ -306,7 +354,34 @@ function AddSession({ at, recent, onClose, onAdd }: { at: { date: string; start:
     for (const dd of days) ds.add(addD(f.date, (dd - wd0 + 7) % 7)); const out: A[] = [];
     for (const d0 of ds) for (let w = 0; w <= repeat; w++) out.push({ ...base, date: addD(d0, 7 * w) }); return out; };
   return (
-    <Modal title={`Add a session · ${new Date(`${f.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" })}`} onClose={onClose}>
+    <Modal title={`Add · ${new Date(`${f.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" })}`} onClose={onClose}>
+      <div className={u.row} style={{ gap: 4 }}>{([["session", "📖 Revision session"], ["lesson", "🏫 Lesson (weekly)"], ["event", "📝 Exam / deadline / event"]] as const).map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k)}>{l}</button>)}</div>
+      {mode !== "session" ? <>
+        {mode === "lesson"
+          ? <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={fx.subject === sj} onClick={() => setFx({ ...fx, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj] ?? "#888"}` }}>{sj}</button>)}</div>
+          : <input autoFocus value={fx.title} onChange={(e) => setFx({ ...fx, title: e.target.value })} placeholder="Title, e.g. Physics mock paper 1" style={field} />}
+        <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
+          {mode === "lesson" ? <select value={dowOf(f.date)} onChange={(e) => setF({ ...f, date: addD(f.date, Number(e.target.value) - dowOf(f.date)) })} style={field}>{DAYS.map((x, i) => <option key={x} value={i + 1}>{x}</option>)}</select> : <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} style={field} />}
+          <input type="time" value={f.start_time} onChange={(e) => setF({ ...f, start_time: e.target.value })} style={field} />
+          <select value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} style={field}>{[...new Set([30, 35, 40, 45, 50, 55, 60, 70, 90, 100, 120, 180, f.minutes])].sort((x, y) => x - y).map((x) => <option key={x} value={x}>{x} min</option>)}</select>
+          {mode === "lesson" ? <>
+            <input value={fx.room} onChange={(e) => setFx({ ...fx, room: e.target.value })} placeholder="Room" style={field} />
+            <select value={fx.week} onChange={(e) => setFx({ ...fx, week: e.target.value })} style={field}><option value="">Every week</option><option value="A">Week A only</option><option value="B">Week B only</option></select>
+          </> : <>
+            <select value={fx.kind} onChange={(e) => setFx({ ...fx, kind: e.target.value })} style={field}>{["exam", "deadline", "event", "trip"].map((k) => <option key={k}>{k}</option>)}</select>
+            <select value={fx.subject} onChange={(e) => setFx({ ...fx, subject: e.target.value })} style={field}><option value="">No subject</option>{SUBJ.map((x) => <option key={x}>{x}</option>)}</select>
+            <input value={fx.location} onChange={(e) => setFx({ ...fx, location: e.target.value })} placeholder="Location" style={field} />
+          </>}
+        </div>
+        <div className={u.row} style={{ gap: 6 }}>
+          <button className="pill" data-active="true" disabled={mode === "event" && !fx.title.trim()} onClick={() => {
+            const end = hm(mins(f.start_time) + Number(f.minutes));
+            if (mode === "lesson") onFixed("timetable", { day: dowOf(f.date), start: f.start_time, end, subject: fx.subject, room: fx.room || null, week: fx.week || null }, `Added ${fx.subject} lesson every ${DAYS[dowOf(f.date) - 1]} ${f.start_time}`);
+            else onFixed("events", { title: fx.title.trim(), kind: fx.kind, subject: fx.subject || null, location: fx.location || null, at: new Date(`${f.date}T${f.start_time}:00`).toISOString(), end_at: new Date(`${f.date}T${end}:00`).toISOString() }, `Added ${fx.kind}: ${fx.title}`);
+          }}>Add {mode === "lesson" ? "lesson" : fx.kind}</button>
+          <small className="label">{mode === "lesson" ? "Lessons repeat every week; the generator plans revision around them." : "Exams show on the grid and in Tests; click one to plan revision before it."}</small>
+        </div>
+      </> : <>
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj]}` }}>{sj}</button>)}</div>
       <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
         <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} style={field} />
@@ -326,6 +401,7 @@ function AddSession({ at, recent, onClose, onAdd }: { at: { date: string; start:
         <button className="pill" data-active="true" onClick={() => onAdd(rows())}>Add {rows().length > 1 ? `${rows().length} sessions` : ""}</button>
         <label className="label" style={{ display: "flex", gap: 4 }}><input type="checkbox" checked={f.locked} onChange={(e) => setF({ ...f, locked: e.target.checked })} />Lock (generator won&apos;t move it)</label>
       </div>
+      </>}
     </Modal>
   );
 }

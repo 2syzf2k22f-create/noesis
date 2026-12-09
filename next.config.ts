@@ -9,6 +9,8 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // the revision timetable and the lesson timetable were merged into one page
+  async redirects() { return [{ source: "/s/school/planner", destination: "/s/school/timetable", permanent: true }]; },
 };
 
 export default nextConfig;

@@ -42,25 +42,25 @@ async function busyMap(store: Store, from: string, to: string, exclude = new Set
   ]);
   const { anchorOf, weekOf } = await import("./schoolWeek");
   const anchor = anchorOf(st?.data);
-  const busy = new Map<string, [number, number, string][]>();
-  const add = (d: string, a: number, b: number, why: string) => busy.set(d, [...(busy.get(d) ?? []), [a, b, why]]);
+  const busy = new Map<string, [number, number, string, Record<string, unknown>?][]>();
+  const add = (d: string, a: number, b: number, why: string, meta?: Record<string, unknown>) => busy.set(d, [...(busy.get(d) ?? []), [a, b, why, meta]]);
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wk = weekOf(new Date(`${d}T12:00:00Z`), anchor);
-    for (const l of tt) if (Number(l.day) === dowOf(d) && (!l.week || l.week === wk)) add(d, mins(l.start), mins(l.end), String(l.subject ?? "lesson"));
-    for (const r of rr) if (r.active !== false && Number(r.weekday) === dowOf(d) && r.kind !== "study") add(d, mins(r.start), r.end_time ? mins(r.end_time) : mins(r.start) + 60, r.label);
+    for (const l of tt) if (Number(l.day) === dowOf(d) && (!l.week || l.week === wk)) add(d, mins(l.start), mins(l.end), String(l.subject ?? "lesson"), { kind: "lesson", table: "timetable", id: l.id, subject: l.subject, room: l.room, day: l.day, week: l.week ?? null });
+    for (const r of rr) if (r.active !== false && Number(r.weekday) === dowOf(d) && r.kind !== "study") add(d, mins(r.start), r.end_time ? mins(r.end_time) : mins(r.start) + 60, r.label, { kind: "reminder" });
   }
   for (const e of ev) {
     const d = new Date(e.at).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
     if (d < from || d > to) continue;
     const a = mins(new Date(e.at).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }));
     const b = e.end_at ? mins(new Date(e.end_at).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })) : a + 60;
-    add(d, a, Math.max(b, a + 30), e.title);
+    add(d, a, Math.max(b, a + 30), e.title, { kind: e.kind ?? "event", table: "events", id: e.id, subject: e.subject, location: e.location, at: e.at, end_at: e.end_at ?? null });
   }
   for (const p of plan) if (!exclude.has(p.id) && p.start_time && String(p.date) >= from && String(p.date) <= to && !["missed", "skipped"].includes(p.status)) add(String(p.date).slice(0, 10), mins(p.start_time), p.end_time ? mins(p.end_time) : mins(p.start_time) + Number(p.minutes ?? 45), "session");
   return busy;
 }
 /** Free slots of `len` minutes on a date inside its study windows. */
-function slotsOn(date: string, s: RevisionSettings, busy: [number, number, string][], len: number) {
+function slotsOn(date: string, s: RevisionSettings, busy: [number, number, string, unknown?][], len: number) {
   if (s.rest_days.includes(dowOf(date))) return [];
   const out: [number, number][] = [];
   const floor = date === today() ? nowMin() + 10 : 0;
@@ -259,7 +259,7 @@ export async function revisionWeek(store: Store, from: string) {
   return {
     from, to, settings: s,
     sessions: inWeek.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time ?? "").localeCompare(String(b.start_time ?? ""))),
-    busy: Object.fromEntries([...busy.entries()].map(([d, v]) => [d, v.map(([a, b, why]) => ({ start: hm(a), end: hm(b), why }))])),
+    busy: Object.fromEntries([...busy.entries()].map(([d, v]) => [d, v.map(([a, b, why, meta]) => ({ start: hm(a), end: hm(b), why, ...(meta ?? {}) }))])),
     tests: tests.filter((t) => !t.deleted_at && String(t.date).slice(0, 10) >= from && String(t.date).slice(0, 10) <= to).map((t) => ({ id: t.id, title: t.title, date: String(t.date).slice(0, 10), start: t.start_time })),
     homework: hw.filter((h) => !h.deleted_at && h.due_at && h.status !== "done").map((h) => ({ id: h.id, title: h.title, subject: h.subject, due: new Date(h.due_at).toLocaleDateString("en-CA", { timeZone: "Europe/London" }) })).filter((h) => h.due >= from && h.due <= to),
     stats: { planned_min: sum(inWeek, (p) => Number(p.minutes ?? 0)), done_min: sum(inWeek.filter((p) => p.status === "done"), (p) => Number(p.done_minutes ?? p.minutes ?? 0)), completion: past.length ? Math.round((past.filter((p) => p.status === "done").length / past.length) * 100) : null, missed: inWeek.filter((p) => p.status === "missed").length, by_subject: bySubject },
@@ -283,7 +283,7 @@ export async function dailyBrief(store: Store) {
   const at = ukTime(d, st.revision?.brief_time ?? st.sr?.nudge_time ?? "07:30");
   const mins = plan.reduce((a, p) => a + Number(p.minutes ?? 0), 0);
   await store.insert("inbox_items", {
-    external_id: id, source: "Apollo", link: "/s/school/planner", deliver_at: new Date(Math.max(Date.now(), at.getTime())).toISOString(), read_at: null, deleted_at: null,
+    external_id: id, source: "Apollo", link: "/s/school/timetable", deliver_at: new Date(Math.max(Date.now(), at.getTime())).toISOString(), read_at: null, deleted_at: null,
     title: `Today: ${plan.length} session${plan.length === 1 ? "" : "s"}${mins ? ` (${Math.round(mins / 6) / 10} h)` : ""}${tests.length ? ` · ${tests.length} test${tests.length > 1 ? "s" : ""} soon` : ""}${due ? ` · ${due} reviews` : ""}`,
     body: [...plan.map((p) => `${p.start_time ?? "any time"} ${p.subject ? `${p.subject}: ` : ""}${p.topic} (${p.method ?? "revise"}, ${p.minutes} min)`), ...tests.map((t) => `📝 ${t.title} on ${new Date(`${String(t.date).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long" })}${t.start_time ? ` at ${t.start_time}` : ""}`), ""].filter(Boolean).join("\n"),
   });
@@ -316,7 +316,7 @@ export async function weeklyReview(store: Store) {
   const subj: Record<string, [number, number]> = {};
   for (const p of past) { const k = p.subject ?? "Reviews"; subj[k] ??= [0, 0]; subj[k][1] += Number(p.minutes ?? 0); if (p.status === "done") subj[k][0] += Number(p.done_minutes ?? p.minutes ?? 0); }
   const r = await generateRevision(store, { days_ahead: 7 }, { from: addDays(d, 1), proposed: true });
-  await store.insert("inbox_items", { external_id: id, source: "Apollo", link: "/s/school/planner", deliver_at: nowIso(), read_at: null, deleted_at: null,
+  await store.insert("inbox_items", { external_id: id, source: "Apollo", link: "/s/school/timetable", deliver_at: nowIso(), read_at: null, deleted_at: null,
     title: `${now.getDay() === 0 ? "Sunday" : "Thursday"} review: ${done.length}/${past.length} sessions done · next week proposed (${r.created})`,
     body: [`Done ${Math.round(mins(done) / 6) / 10} h of ${Math.round(past.reduce((a, p) => a + Number(p.minutes ?? 0), 0) / 6) / 10} h planned; ${missed.length} missed (moved).`, ...Object.entries(subj).map(([k, [a, b]]) => `${k}: ${a}/${b} min`), `Proposed: ${r.created} sessions for the next 7 days. Top priorities: ${r.top.slice(0, 3).map((t) => `${t.subject} ${t.topic}`).join(", ")}. Open the timetable to approve or discard.`].join("\n") });
   return 1;
@@ -350,7 +350,7 @@ export async function whatNow(store: Store, minutes: number) {
   const d = today();
   const next = (await store.list("plan_items", { limit: 3000 })).filter((p) => String(p.date).slice(0, 10) === d && p.status === "planned" && Number(p.minutes ?? 45) <= minutes + 10).sort((a, b) => String(a.start_time ?? "").localeCompare(String(b.start_time ?? "")))[0];
   if (minutes <= 15 || (due >= 30 && minutes <= 30)) return { kind: "reviews", label: `${due} reviews due: clear the oldest`, why: "short gap: reviews give the most per minute", href: "/s/review?review=all" };
-  if (next) return { kind: "session", label: `${next.subject ? `${next.subject}: ` : ""}${next.topic} (${next.method})`, why: `already in today's plan${next.reason ? ` · ${next.reason}` : ""}`, href: "/s/school/planner", id: next.id };
+  if (next) return { kind: "session", label: `${next.subject ? `${next.subject}: ` : ""}${next.topic} (${next.method})`, why: `already in today's plan${next.reason ? ` · ${next.reason}` : ""}`, href: "/s/school/timetable", id: next.id };
   const c = (await candidates(store, await revisionSettings(store)))[0];
   if (!c) return { kind: "reviews", label: "Due reviews", why: "nothing else stands out", href: "/s/review?review=all" };
   return { kind: "lesson", label: `${c.subject}: ${c.topic}`, why: c.why.join(" · ") || "highest priority", href: `/s/school/tutor?new=${encodeURIComponent(`${c.subject}|${c.code ?? c.topic}|${(c.confidence ?? 3) <= 2.2 ? "teach" : "revise"}`)}` };

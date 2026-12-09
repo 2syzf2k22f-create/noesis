@@ -120,7 +120,7 @@ export function OfflinePack() {
     setMsg("Saving…");
     const notes = await fetch("/api/notes").then((r) => r.json()).catch(() => []);
     const lessons = await fetch("/api/lessons").then((r) => r.json()).catch(() => []);
-    const urls = ["/s/review", "/s/school", "/s/school/notes", "/s/school/tutor", "/s/school/planner", "/api/notes", "/api/lessons", "/api/sr?view=status", "/api/sr?view=queue&area=all", "/api/sr?view=queue&area=school", "/api/sr?view=queue&area=languages", "/api/sr?view=queue&area=mind",
+    const urls = ["/s/review", "/s/school", "/s/school/notes", "/s/school/tutor", "/s/school/timetable", "/api/notes", "/api/lessons", "/api/sr?view=status", "/api/sr?view=queue&area=all", "/api/sr?view=queue&area=school", "/api/sr?view=queue&area=languages", "/api/sr?view=queue&area=mind",
       ...(Array.isArray(notes) ? notes.slice(0, 40).map((n: A) => `/api/notes?id=${n.id}`) : []), ...(Array.isArray(lessons) ? lessons.slice(0, 10).map((l: A) => `/api/lessons?id=${l.id}`) : [])];
     let ok = 0;
     const c = await caches.open("noesis-shell-v3").catch(() => null);

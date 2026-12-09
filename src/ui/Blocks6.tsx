@@ -69,7 +69,7 @@ export function MonthCalendar() {
       setItems([
         ...((ev?.rows ?? []) as Row[]).filter((e) => e.kind !== "lesson").map((e) => ({ day: d(e.at), label: e.title, kind: e.kind ?? "event", href: "/s/school/timetable" })),
         ...((hw?.rows ?? []) as Row[]).filter((h) => h.due_at).map((h) => ({ day: d(h.due_at), label: `Due: ${h.title}`, kind: "homework", href: "/s/school/homework" })),
-        ...((pl?.rows ?? []) as Row[]).map((p) => ({ day: String(p.date).slice(0, 10), label: `${p.subject ?? ""} ${p.topic}`.trim(), kind: p.done ? "done" : "plan", href: "/s/school/planner" })),
+        ...((pl?.rows ?? []) as Row[]).map((p) => ({ day: String(p.date).slice(0, 10), label: `${p.subject ?? ""} ${p.topic}`.trim(), kind: p.done ? "done" : "plan", href: "/s/school/timetable" })),
         ...((st?.rows ?? []) as Row[]).filter((t) => t.date).map((t) => ({ day: String(t.date).slice(0, 10), label: `${t.title} ${Math.round(t.pct)}%`, kind: "test", href: "/s/school/tests" })),
       ]);
     });
