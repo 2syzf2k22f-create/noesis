@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   return Response.json(await revisionWeek(s, from));
 }
 
-/** POST {action: generate|rebalance|add|update|delete|settings|clear} */
+/** POST {action: generate|rebalance|add|update|delete|settings|clear|schoolwork} */
 export async function POST(req: Request) {
   const s = storeOr503();
   if (s instanceof Response) return s;
@@ -53,6 +53,7 @@ export async function POST(req: Request) {
         if (patch.status === "done" && b.log !== false) { const p = await s.get("plan_items", b.id); if (p?.subject) await s.insert("study_sessions", { subject: p.subject, topic: p.topic, label: `plan: ${p.method ?? "revise"}`, minutes: Number(b.done_minutes ?? p.minutes ?? 45), spec_code: p.spec_code ?? null }); }
         return Response.json({ ok: true });
       }
+      case "schoolwork": { const { fillSchoolwork } = await import("@/core/revision"); return Response.json(await fillSchoolwork(s, { dates: b.dates ?? [b.date], test: b.test, subject: b.subject, topic: b.topic, spec_codes: b.spec_codes, method: b.method, session_min: b.session_min, homework: b.homework, clear: !!b.clear })); }
       case "delete": await s.remove("plan_items", b.id); return Response.json({ ok: true });
       case "clear": { let n = 0; for (const p of await s.list("plan_items", { limit: 3000 })) if (p.status === "planned" && !p.locked && String(p.date) >= revisionHelpers.today() && (b.all || p.source === "generated")) { await s.remove("plan_items", p.id); n++; } return Response.json({ removed: n }); }
       case "settings": { const st = await s.get("settings", "main"); await s.update("settings", "main", { data: { ...(st?.data ?? {}), revision: { ...(await revisionSettings(s)), ...(b.settings ?? {}) } } }); return Response.json({ ok: true }); }

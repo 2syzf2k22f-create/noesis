@@ -366,7 +366,9 @@ export async function resolveClashes(store: Store) {
   for (const p of plan) {
     const busy = await busyMap(store, String(p.date).slice(0, 10), String(p.date).slice(0, 10), new Set([p.id]));
     const a = mins(p.start_time), b = p.end_time ? mins(p.end_time) : a + Number(p.minutes ?? 45);
-    const clash = (busy.get(String(p.date).slice(0, 10)) ?? []).find(([x, y, why, m]) => why !== "session" && !(m as { free?: boolean } | undefined)?.free && a < y && b > x);
+    // a schoolwork session belongs inside the Schoolwork block it was put in
+    const own = (m: unknown) => p.source === "schoolwork" && (m as { kind?: string } | undefined)?.kind === "lesson" && /school ?work|homework|^other$/i.test(String((m as { subject?: string }).subject ?? ""));
+    const clash = (busy.get(String(p.date).slice(0, 10)) ?? []).find(([x, y, why, m]) => why !== "session" && !(m as { free?: boolean } | undefined)?.free && !own(m) && a < y && b > x);
     if (!clash) continue;
     const all = await busyMap(store, t0, to, new Set([p.id]));
     let done = false;
@@ -379,4 +381,97 @@ export async function resolveClashes(store: Store) {
     }
   }
   return moved;
+}
+
+/** The Schoolwork parts of a date's timetable: each "Schoolwork" block split into its sub-steps
+ *  (room text like "Return home 16:30 · schoolwork 16:50 · break 17:50"), keeping only the work parts. */
+export async function schoolworkSegments(store: Store, date: string, opts: { homework?: boolean; study?: boolean } = {}) {
+  const [tt, st] = await Promise.all([store.list("timetable", { limit: 500 }).catch(() => [] as Row[]), store.get("settings", "main").catch(() => null)]);
+  const { anchorOf, weekOf } = await import("./schoolWeek");
+  const wk = weekOf(new Date(`${date}T12:00:00Z`), anchorOf(st?.data));
+  const segs: { start: number; end: number; label: string; lesson_id: string }[] = [];
+  for (const l of tt) {
+    if (Number(l.day) !== dowOf(date) || (l.week && l.week !== wk)) continue;
+    const subj = String(l.subject ?? ""), room = String(l.room ?? "");
+    const isWork = /school ?work|homework/i.test(subj) || (opts.study !== false && /study/i.test(room) && /^other$/i.test(subj));
+    if (!isWork) continue;
+    const a = mins(l.start), b = mins(l.end);
+    const steps = [...room.matchAll(/([^·]*?)\s*(\d{1,2}:\d{2})/g)].map((m) => ({ label: m[1].trim() || subj, at: mins(m[2]) })).filter((x) => x.at >= a && x.at < b).sort((x, y) => x.at - y.at);
+    const parts = steps.length ? steps.map((x, i) => ({ label: x.label, start: x.at, end: steps[i + 1]?.at ?? b })) : [{ label: room || subj, start: a, end: b }];
+    if (steps.length && steps[0].at > a) parts.unshift({ label: subj, start: a, end: steps[0].at });
+    for (const p of parts) {
+      if (p.end - p.start < 15 || (/break|return|home|dinner|relax|travel|walk/i.test(p.label) && !/school ?work|homework|study/i.test(p.label))) continue;
+      if (/homework/i.test(p.label) && !opts.homework) continue;
+      segs.push({ start: p.start, end: p.end, label: p.label, lesson_id: l.id });
+    }
+  }
+  return segs.sort((x, y) => x.start - y.start);
+}
+
+/** Point a day's Schoolwork at one thing: an upcoming test, a subject, a topic or spec codes. Replaces any
+ *  unlocked sessions sitting in those slots, and fills each slot with sessions on that focus (topics rotate,
+ *  methods rotate: learn → questions → exam practice). `clear: true` gives the slots back to general schoolwork. */
+export async function fillSchoolwork(store: Store, o: { dates: string[]; test?: string; subject?: string; topic?: string; spec_codes?: string[]; method?: string; session_min?: number; homework?: boolean; clear?: boolean }) {
+  const s = await revisionSettings(store);
+  const t0 = today();
+  // which test?
+  let test: Row | undefined, others: string[] = [];
+  if (o.test) {
+    const q = o.test.toLowerCase();
+    const tests = (await store.list("upcoming_tests", { limit: 200 }).catch(() => [] as Row[])).filter((t) => !t.deleted_at && t.status !== "done" && String(t.date).slice(0, 10) >= t0);
+    const hits = tests.filter((t) => t.id === o.test || `${t.title} ${t.subject}`.toLowerCase().includes(q) || q.split(/\W+/).filter((w) => w.length > 2).every((w) => `${t.title} ${t.subject}`.toLowerCase().includes(w.slice(0, 4))))
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time ?? "").localeCompare(String(b.start_time ?? "")));
+    test = hits.find((t) => t.id === o.test) ?? hits[0];
+    others = hits.filter((t) => t !== test).map((t) => `${t.title} (${String(t.date).slice(0, 10)})`);
+    if (!test) return { error: `no upcoming test matches "${o.test}"`, tests: tests.map((t) => ({ id: t.id, title: t.title, subject: t.subject, date: t.date })) };
+  }
+  const subject = o.subject ?? test?.subject ?? null;
+  let codes = o.spec_codes ?? [];
+  if (test && !codes.length) codes = (await store.list("upcoming_test_topics", { limit: 2000 }).catch(() => [] as Row[])).filter((x) => x.test_id === test!.id).flatMap((x) => x.spec_codes ?? []);
+  // what to work on, best first
+  let pool: { subject: string | null; topic: string; code: string | null; confidence: number | null; why: string }[] = [];
+  if (o.topic) pool = [{ subject, topic: o.topic, code: codes[0] ?? null, confidence: null, why: "" }];
+  else if (subject || codes.length) {
+    const cands = (await candidates(store, { ...s, subject_weights: { ...s.subject_weights, ...(subject ? { [subject]: 1 } : {}) } })).filter((c) => (!subject || c.subject === subject) && (!codes.length || codes.some((k) => c.code === k || String(c.code).startsWith(k) || k.startsWith(String(c.code)))));
+    pool = cands.map((c) => ({ subject: c.subject, topic: c.topic, code: c.code, confidence: c.confidence, why: c.why.join(" · ") }));
+    if (!pool.length && subject) pool = [{ subject, topic: test ? test.title : `${subject} revision`, code: null, confidence: null, why: "" }];
+  }
+  if (!o.clear && !pool.length) return { error: "say what the schoolwork is for: a test, subject, topic or spec codes" };
+  const focus = test ? `${test.title} (${String(test.date).slice(0, 10)})` : o.topic ?? subject ?? codes.join(", ");
+  const methods = o.method ? [o.method] : ["lesson", "questions", "exam", "blurt", "questions"];
+  const len = Math.max(20, Math.min(120, o.session_min ?? 40));
+  const existing = await store.list("plan_items", { limit: 3000 });
+  const out: { date: string; sessions: string[]; replaced: number; note?: string }[] = [];
+  let k = 0;
+  for (const date of o.dates.map((d) => String(d).slice(0, 10))) {
+    if (test && !o.clear && date > String(test.date).slice(0, 10)) { out.push({ date, sessions: [], replaced: 0, note: `after ${test.title}, left as it was` }); continue; }
+    let segs = await schoolworkSegments(store, date, { homework: o.homework });
+    let note: string | undefined;
+    if (!segs.length && !o.homework) { segs = await schoolworkSegments(store, date, { homework: true }); if (segs.length) note = "only a Homework block that day, so used that"; }
+    let replaced = 0;
+    for (const p of existing) {
+      if (String(p.date).slice(0, 10) !== date || !p.start_time || !["planned", "proposed"].includes(p.status)) continue;
+      const a = mins(p.start_time), b = p.end_time ? mins(p.end_time) : a + Number(p.minutes ?? 45);
+      if (!segs.some((g) => a < g.end && b > g.start)) continue;
+      if (p.source === "schoolwork" || (!p.locked && p.source === "generated")) { await store.remove("plan_items", p.id); replaced++; }
+    }
+    if (!segs.length) { out.push({ date, sessions: [], replaced, note: "no schoolwork on this day" }); continue; }
+    if (o.clear) { out.push({ date, sessions: [], replaced }); continue; }
+    const made: string[] = [];
+    for (const g of segs) {
+      const n = Math.max(1, Math.round((g.end - g.start) / len));
+      const step = Math.floor((g.end - g.start) / n);
+      for (let i = 0; i < n; i++) {
+        const c = pool[k % pool.length];
+        let m = methods[k % methods.length];
+        if (!o.method && c.confidence != null && c.confidence <= 2.2 && m === "exam") m = "lesson";
+        k++;
+        const a = g.start + i * step, b = i === n - 1 ? g.end : a + step;
+        await store.insert("plan_items", { date, start_time: hm(a), end_time: hm(b), minutes: b - a, subject: c.subject, topic: c.topic, spec_code: c.code, test_id: test?.id ?? null, method: m, kind: m === "lesson" ? "learn" : "practice", source: "schoolwork", locked: true, status: "planned", done: false, reason: `Schoolwork → ${focus}${c.why ? ` · ${c.why}` : ""}`, notes: `schoolwork:${g.lesson_id}` });
+        made.push(`${hm(a)}–${hm(b)} ${c.subject ?? ""} ${c.topic} (${m})`.trim());
+      }
+    }
+    out.push({ date, sessions: made, replaced, ...(note ? { note } : {}) });
+  }
+  return { focus: o.clear ? "general schoolwork" : focus, days: out, ...(others.length ? { also_matched: others, hint: "picked the soonest; say which if you meant another" } : {}) };
 }

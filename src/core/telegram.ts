@@ -51,13 +51,16 @@ export async function changesOn(store: Store, date: string): Promise<Change[]> {
   }
   for (const p of plan) {
     if (String(p.date).slice(0, 10) !== date || !p.start_time || !["planned", "proposed"].includes(String(p.status ?? "planned"))) continue;
-    out.push({ at: hm(mins(p.start_time)), title: `Revision: ${p.subject ? `${p.subject} ` : ""}${p.topic ?? ""}`.trim(), detail: p.method ? String(p.method) : undefined, until: hm(mins(p.start_time) + Number(p.minutes ?? 45)), key: `${date}|${p.start_time}|plan:${p.id}` });
+    out.push({ at: hm(mins(p.start_time)), title: `${p.source === "schoolwork" ? "Schoolwork" : "Revision"}: ${p.subject ? `${p.subject} ` : ""}${p.topic ?? ""}`.trim(), detail: [p.method, p.source === "schoolwork" ? String(p.reason ?? "").split(" · ")[0].replace(/^Schoolwork → /, "for ") : ""].filter(Boolean).join(" · ") || undefined, until: hm(mins(p.start_time) + Number(p.minutes ?? 45)), key: `${date}|${p.start_time}|plan:${p.id}` });
   }
   for (const e of ev) {
     const d = new Date(e.at); if (d.toLocaleDateString("en-CA", { timeZone: "Europe/London" }) !== date) continue;
     const at = d.toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false });
     out.push({ at, title: `${e.kind === "exam" ? "📝 " : ""}${e.title}`, detail: e.location ? String(e.location) : undefined, key: `${date}|${at}|event:${e.id}` });
   }
+  // a Schoolwork block that has been given a focus: say what it's for, not just "Schoolwork"
+  const focused = new Set(out.filter((c) => c.title.startsWith("Schoolwork: ")).map((c) => c.at));
+  for (let i = out.length - 1; i >= 0; i--) if (/^school ?work$/i.test(out[i].title) && focused.has(out[i].at)) out.splice(i, 1);
   // one entry per minute+title (back-to-back blocks of the same thing), keeping the latest end; drop empty "until"s and repeated details
   const seen = new Map<string, Change>();
   for (const c of out) {

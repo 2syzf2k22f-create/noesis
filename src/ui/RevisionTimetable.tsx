@@ -257,7 +257,7 @@ export function RevisionTimetable() {
         </div>
       </details>
       {sel && <SessionCard p={sel} onClose={() => setSel(null)} onStart={() => start(sel)} onChanged={() => { setSel(null); reload(); }} onGo={(h) => router.push(h)} onCopy={(dates) => void many(dates.map((dt) => () => add({ ...keep(sel), date: dt, locked: true })), `Copied to ${dates.length} more day${dates.length > 1 ? "s" : ""}`).then(() => setSel(null))} />}
-      {edit && <EditFixed b={edit} onClose={() => setEdit(null)} onDone={(m) => { setEdit(null); setMsg(m); reload(); }} />}
+      {edit && <EditFixed b={edit} tests={d.tests ?? []} onClose={() => setEdit(null)} onDone={(m) => { setEdit(null); setMsg(m); reload(); }} />}
       {adding && <AddSession at={adding} recent={d.sessions} onClose={() => setAdding(null)} onFixed={async (table, data, m) => { await rec("create", table, data); setAdding(null); setMsg(m); reload(); }} onAdd={async (rows) => { await many(rows.map((r) => () => add(r)), rows.length > 1 ? `Added ${rows.length} sessions` : `Added ${rows[0].topic}`); setAdding(null); }} />}
       {gen && <GeneratePanel s={d.settings} onClose={() => setGen(false)} onDone={(r) => { setGen(false); setMsg(`Made ${r.created} sessions (${r.from} to ${r.to}). Top priorities: ${r.top?.slice(0, 3).map((t: A) => `${t.subject} ${t.topic}`).join(", ")}.`); reload(); }} />}
     </div>
@@ -320,7 +320,31 @@ function SessionCard({ p, onClose, onStart, onChanged, onGo, onCopy }: { p: A; o
     </Modal>
   );
 }
-function EditFixed({ b, onClose, onDone }: { b: A; onClose: () => void; onDone: (msg: string) => void }) {
+/** A Schoolwork block can be pointed at one thing for that day: a test, or a subject. */
+function SchoolworkFocus({ date, tests, onDone }: { date: string; tests: A[]; onDone: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const go = async (body: A, label: string) => {
+    setBusy(true);
+    const r = await fetch("/api/revision", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "schoolwork", dates: [date], ...body }) }).then((x) => x.json()).catch(() => ({ error: "failed" }));
+    setBusy(false);
+    if (r.error) return onDone(r.error);
+    const n = (r.days ?? []).reduce((t: number, x: A) => t + (x.sessions?.length ?? 0), 0);
+    onDone(body.clear ? `Schoolwork on ${date} is back to general` : `${n} schoolwork session${n === 1 ? "" : "s"} on ${date} now for ${label}${r.days?.[0]?.note ? ` (${r.days[0].note})` : ""}`);
+  };
+  const upcoming = tests.filter((t) => String(t.date) >= date);
+  return (
+    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, display: "grid", gap: 6 }}>
+      <b style={{ fontSize: 13 }}>{"Use this day's schoolwork for…"}</b>
+      <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>
+        {upcoming.map((t) => <button key={t.id} disabled={busy} className="pill" onClick={() => void go({ test: t.id }, t.title)} style={{ borderLeft: `3px solid ${colourOf(t.subject ?? "")}` }}>📝 {t.title}</button>)}
+        {SUBJ.map((x) => <button key={x} disabled={busy} className="pill" onClick={() => void go({ subject: x }, x)} style={{ borderLeft: `3px solid ${colourOf(x)}` }}>{x}</button>)}
+        <button disabled={busy} className="pill" onClick={() => void go({ clear: true }, "")}>↺ General</button>
+      </div>
+      <small className="label">{"Fills the work parts of the day's Schoolwork with sessions on it (breaks stay breaks). Or ask Apollo: \"make Thursday's schoolwork for my econ test\"."}</small>
+    </div>
+  );
+}
+function EditFixed({ b, tests, onClose, onDone }: { b: A; tests: A[]; onClose: () => void; onDone: (msg: string) => void }) {
   const isEv = b.table === "events";
   const [f, setF] = useState<A>(() => isEv ? { title: b.why, kind: b.kind ?? "event", subject: b.subject ?? "", location: b.location ?? "", date: b.date, start: b.start, end: b.end } : { subject: b.subject ?? "Maths", day: Number(b.day), start: b.start, end: b.end, room: b.room ?? "", week: b.week ?? "" });
   const save = async () => {
@@ -352,6 +376,7 @@ function EditFixed({ b, onClose, onDone }: { b: A; onClose: () => void; onDone: 
         <button className="pill" data-active="true" onClick={() => void save()}>Save</button>
         <button className="pill" onClick={() => void remove()}>🗑 Delete</button>
       </div>
+      {!isEv && b.date && /school ?work|homework|study/i.test(`${b.subject} ${b.room ?? ""}`) && <SchoolworkFocus date={b.date} tests={tests} onDone={onDone} />}
     </Modal>
   );
 }
