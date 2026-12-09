@@ -46,7 +46,7 @@ async function busyMap(store: Store, from: string, to: string, exclude = new Set
   const add = (d: string, a: number, b: number, why: string, meta?: Record<string, unknown>) => busy.set(d, [...(busy.get(d) ?? []), [a, b, why, meta]]);
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wk = weekOf(new Date(`${d}T12:00:00Z`), anchor);
-    for (const l of tt) if (Number(l.day) === dowOf(d) && (!l.week || l.week === wk)) add(d, mins(l.start), mins(l.end), String(l.subject ?? "lesson"), { kind: "lesson", table: "timetable", id: l.id, subject: l.subject, room: l.room, day: l.day, week: l.week ?? null });
+    for (const l of tt) if (Number(l.day) === dowOf(d) && (!l.week || l.week === wk)) add(d, mins(l.start), mins(l.end), String(l.subject ?? "lesson"), { kind: "lesson", table: "timetable", id: l.id, subject: l.subject, room: l.room, day: l.day, week: l.week ?? null, free: /^free$/i.test(String(l.subject ?? "")) });
     for (const r of rr) if (r.active !== false && Number(r.weekday) === dowOf(d) && r.kind !== "study") add(d, mins(r.start), r.end_time ? mins(r.end_time) : mins(r.start) + 60, r.label, { kind: "reminder" });
   }
   for (const e of ev) {
@@ -68,7 +68,7 @@ function slotsOn(date: string, s: RevisionSettings, busy: [number, number, strin
     let t = Math.max(mins(w.start), floor, mins(s.earliest));
     const end = Math.min(mins(w.end), mins(s.latest));
     while (t + len <= end) {
-      const clash = busy.find(([a, b]) => t < b + 5 && t + len > a - 5);
+      const clash = busy.find(([a, b, , m]) => !(m as { free?: boolean } | undefined)?.free && t < b + 5 && t + len > a - 5);
       if (clash) { t = clash[1] + 5; continue; }
       out.push([t, t + len]); t += len + s.break_min;
     }
@@ -366,7 +366,7 @@ export async function resolveClashes(store: Store) {
   for (const p of plan) {
     const busy = await busyMap(store, String(p.date).slice(0, 10), String(p.date).slice(0, 10), new Set([p.id]));
     const a = mins(p.start_time), b = p.end_time ? mins(p.end_time) : a + Number(p.minutes ?? 45);
-    const clash = (busy.get(String(p.date).slice(0, 10)) ?? []).find(([x, y, why]) => why !== "session" && a < y && b > x);
+    const clash = (busy.get(String(p.date).slice(0, 10)) ?? []).find(([x, y, why, m]) => why !== "session" && !(m as { free?: boolean } | undefined)?.free && a < y && b > x);
     if (!clash) continue;
     const all = await busyMap(store, t0, to, new Set([p.id]));
     let done = false;

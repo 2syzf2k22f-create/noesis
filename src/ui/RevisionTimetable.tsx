@@ -14,9 +14,16 @@ type A = any;
 const SUBJ = ["Maths", "Further Maths", "Physics", "Economics"];
 const COLOR: Record<string, string> = { Maths: "#3ee0ff", "Further Maths": "#9b8cff", Physics: "#f5a524", Economics: "#30a46c", Free: "#64748b", Tutor: "#e879f9", Other: "#a3a3a3" };
 // solid, fully opaque fills for the grid and list: lessons and exams in the bright colour, revision sessions a darker shade of their subject
+// every timetable subject gets its own colour: known ones by name, anything else a stable colour from its name
+const NAMED: [RegExp, string][] = [[/^further maths/i, "#9b8cff"], [/^maths/i, "#3ee0ff"], [/^physics/i, "#f5a524"], [/^econ/i, "#30a46c"], [/^free time/i, "#2dd4bf"], [/^free/i, "#94a3b8"], [/^lunch/i, "#fde68a"], [/^break/i, "#e2e8f0"], [/^games|football|^pe\b|sport/i, "#a3e635"], [/^gym/i, "#fb7185"], [/^pshe|tutor time|assembly/i, "#f9a8d4"], [/^tutor/i, "#e879f9"], [/^schoolwork|homework/i, "#60a5fa"], [/^dinner/i, "#fdba74"], [/^morning/i, "#c4b5fd"], [/^sleep|bed/i, "#818cf8"], [/^study|^other/i, "#86efac"]];
+export const colourOf = (subject?: string | null, room?: string | null) => {
+  const sj = String(subject ?? ""); const hit = NAMED.find(([re]) => re.test(sj === "Other" && room ? String(room) : sj)); if (hit) return hit[1];
+  let h = 0; for (const ch of sj) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 70% 68%)`;
+};
+const NOT_SCHOOL = /routine|dinner|sleep|free time|schoolwork|homework|gym|study|^other/i;
 const KIND_COLOR: Record<string, string> = { exam: "#ef4444", deadline: "#f97316", event: "#eab308", trip: "#14b8a6" };
 const dark = (c: string) => `color-mix(in srgb, ${c} 55%, #0b1020)`;
-const solidOf = (p: { status?: string; subject?: string }) => p.status === "missed" ? "#3f4552" : dark(COLOR[p.subject ?? ""] ?? "#8892b0");
+const solidOf = (p: { status?: string; subject?: string }) => p.status === "missed" ? "#3f4552" : dark(colourOf(p.subject));
 const METHODS: [string, string][] = [["lesson", "Learn (lesson)"], ["questions", "Practice questions"], ["games", "Practice games (match, order, gaps, label)"], ["exam", "Exam questions"], ["past paper", "Past paper"], ["flashcards", "Flashcards"], ["blurt", "Blurt"], ["reviews", "Due reviews"], ["homework", "Homework"], ["notes", "Make notes"], ["reading", "Reading"], ["video", "Watch a revision video"], ["page", "Read the revision page"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const H0 = 7, H1 = 22, PX = 46; // 07:00-22:00, px per hour
@@ -30,7 +37,7 @@ const field: React.CSSProperties = { height: 32, padding: "0 8px", borderRadius:
 const enc = encodeURIComponent;
 const rec = (op: "create" | "update" | "delete", table: string, data?: object, id?: string) => fetch("/api/records", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, table, data, id }) }).then((r) => r.json()).catch(() => null);
 const dowOf = (date: string) => ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
-const LESSON_SUBJ = [...["Maths", "Further Maths", "Physics", "Economics"], "Free", "Tutor", "Other"];
+const LESSON_SUBJ = ["Maths", "Further Maths", "Physics", "Economics", "Free", "Lunch", "Break", "Games", "PSHE", "Tutor", "Other"];
 /** Where a session connects to elsewhere in Noesis. */
 export const links = (p: A) => ({
   page: `/s/school/revisionpages?subject=${enc(p.subject ?? "")}&topic=${enc(p.topic ?? "")}${p.spec_code ? `&code=${enc(p.spec_code)}` : ""}`,
@@ -198,16 +205,16 @@ export function RevisionTimetable() {
                 style={{ position: "relative", height: (H1 - H0) * PX, borderLeft: "1px solid var(--border)", backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX}px)`, cursor: "copy" }}>
                 {(d.busy[dd] ?? []).map((b: A, i: number) => {
                   const top = ((mins(b.start) - H0 * 60) / 60) * PX, height = Math.max(10, ((mins(b.end) - mins(b.start)) / 60) * PX);
-                  if (b.table) { const c = b.table === "events" ? KIND_COLOR[b.kind] ?? "#eab308" : COLOR[b.subject] ?? "#8892b0";
+                  if (b.table) { const c = b.table === "events" ? KIND_COLOR[b.kind] ?? "#eab308" : colourOf(b.subject, b.room);
                     return <div key={i} onClick={() => setEdit({ ...b, date: dd })} title={b.table === "events" ? `${b.kind}: ${b.why} (click to edit)` : `Lesson: ${b.why}${b.room ? ` · ${b.room}` : ""} (click to edit)`} style={{ position: "absolute", left: 2, right: 2, top, height, borderRadius: 6, fontSize: 10, padding: "1px 5px", overflow: "hidden", cursor: "pointer", background: c, color: "#0b1020", border: "1px solid #0b1020", zIndex: 1 }}>
-                      <b>{b.table === "events" ? `${b.kind === "exam" ? "📝" : "📌"} ${b.why}` : `🏫 ${b.why}`}</b> <span style={{ opacity: 0.75 }}>{b.start}–{b.end}{b.room ? ` · ${b.room}` : ""}{b.location ? ` · ${b.location}` : ""}</span></div>; }
+                      <b>{b.table === "events" ? `${b.kind === "exam" ? "📝" : "📌"} ${b.why}` : NOT_SCHOOL.test(`${b.subject} ${b.room ?? ""}`) ? b.why : `🏫 ${b.why}`}</b> <span style={{ opacity: 0.75 }}>{b.start}–{b.end}{b.room ? ` · ${b.room}` : ""}{b.location ? ` · ${b.location}` : ""}</span></div>; }
                   return <div key={i} title={b.why} style={{ position: "absolute", left: 2, right: 2, top, height, background: "#334155", color: "#e2e8f0", borderRadius: 6, fontSize: 10, padding: "1px 4px", pointerEvents: "none", overflow: "hidden" }}>{b.why}</div>;
                 })}
                 {ghost?.date === dd && <div style={{ position: "absolute", left: 3, right: 3, top: (ghost.a / 4) * PX, height: ((ghost.b - ghost.a) / 4) * PX, borderRadius: 7, border: "2px dashed var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)", fontSize: 11, padding: 3, pointerEvents: "none" }}>{hm(ghost.a * 15 + H0 * 60)} · {(ghost.b - ghost.a) * 15} min</div>}
                 {d.sessions.filter((p: A) => p.date === dd && p.start_time).map((p: A) => {
                   const mm = rs && rs.id === p.id ? rs.minutes : Number(p.minutes ?? 45);
                   const top = ((mins(p.start_time) - H0 * 60) / 60) * PX, h = Math.max(18, (mm / 60) * PX - 2);
-                  const c = COLOR[p.subject] ?? "#8892b0";
+                  const c = colourOf(p.subject);
                   return (
                     <div key={p.id} draggable={p.status === "planned" && !rs} onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData("text/plain", p.id); e.dataTransfer.setData("noesis/offset", String(e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top)); e.dataTransfer.effectAllowed = "copyMove"; }} onPointerEnter={() => { hover.current.id = p.id; }} onPointerLeave={() => { if (hover.current.id === p.id) hover.current.id = undefined; }} onClick={() => setSel(p)} title={`${p.topic}\n${p.reason ?? ""}`}
                       style={{ position: "absolute", left: 3, right: 3, top, height: h, borderRadius: 7, padding: "2px 6px", fontSize: 11, lineHeight: 1.25, overflow: "hidden", cursor: "pointer", background: solidOf(p), color: "#f8fafc", borderLeft: `4px solid ${c}`, outline: p.status === "proposed" ? `2px dashed ${c}` : undefined, zIndex: 2, textDecoration: p.status === "missed" ? "line-through" : undefined }}>
@@ -232,8 +239,8 @@ export function RevisionTimetable() {
             return (
               <div key={dd}>
                 <b style={{ fontSize: 13 }}>{DAYS[i]} {Number(dd.slice(8))}</b> <small className="label">{ss.reduce((a: number, p: A) => a + Number(p.minutes ?? 0), 0)} min</small>
-                {(d.busy[dd] ?? []).filter((x: A) => x.table).map((x: A, k: number) => { const c = x.table === "events" ? KIND_COLOR[x.kind] ?? "#eab308" : COLOR[x.subject] ?? "#8892b0";
-                  return <div key={`b${k}`} onClick={() => setEdit({ ...x, date: dd })} style={{ display: "flex", gap: 8, padding: "6px 8px", borderRadius: 8, background: c, color: "#0b1020", marginTop: 4, cursor: "pointer" }}><span style={{ width: 50 }}>{x.start}</span><span style={{ flex: 1 }}><b>{x.table === "events" ? `${x.kind === "exam" ? "📝" : "📌"} ${x.why}` : `🏫 ${x.why}`}</b> · {x.start}–{x.end}{x.room ? ` · ${x.room}` : ""}{x.location ? ` · ${x.location}` : ""}</span><span>{x.table === "events" ? x.kind : "lesson"}</span></div>; })}
+                {(d.busy[dd] ?? []).filter((x: A) => x.table).map((x: A, k: number) => { const c = x.table === "events" ? KIND_COLOR[x.kind] ?? "#eab308" : colourOf(x.subject, x.room);
+                  return <div key={`b${k}`} onClick={() => setEdit({ ...x, date: dd })} style={{ display: "flex", gap: 8, padding: "6px 8px", borderRadius: 8, background: c, color: "#0b1020", marginTop: 4, cursor: "pointer" }}><span style={{ width: 50 }}>{x.start}</span><span style={{ flex: 1 }}><b>{x.table === "events" ? `${x.kind === "exam" ? "📝" : "📌"} ${x.why}` : NOT_SCHOOL.test(`${x.subject} ${x.room ?? ""}`) ? x.why : `🏫 ${x.why}`}</b> · {x.start}–{x.end}{x.room ? ` · ${x.room}` : ""}{x.location ? ` · ${x.location}` : ""}</span><span>{x.table === "events" ? x.kind : "lesson"}</span></div>; })}
                 {!ss.length && <div className="label" style={{ fontSize: 12 }}>No revision planned.</div>}
                 {ss.map((p: A) => <div key={p.id} onClick={() => setSel(p)} style={{ display: "flex", gap: 8, padding: "6px 8px", borderRadius: 8, background: solidOf(p), color: "#f8fafc", marginTop: 4, cursor: "pointer", borderLeft: `4px solid ${COLOR[p.subject] ?? "#8892b0"}`, outline: p.status === "proposed" ? `2px dashed ${COLOR[p.subject] ?? "#8892b0"}` : undefined, textDecoration: p.status === "missed" ? "line-through" : undefined }}><span style={{ width: 50 }}>{p.start_time ?? "–"}</span><span style={{ flex: 1 }}><b>{p.subject ?? ""}</b> {p.topic} <small style={{ opacity: 0.85 }}>· {p.method} · {p.minutes} min{p.reason ? ` · ${p.reason}` : ""}</small></span><span>{p.status}</span></div>)}
               </div>
@@ -333,7 +340,7 @@ function EditFixed({ b, onClose, onDone }: { b: A; onClose: () => void; onDone: 
           <select value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} style={field}><option value="">No subject</option>{SUBJ.map((x) => <option key={x}>{x}</option>)}</select>
           <input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder="Location" style={field} />
         </div></> : <>
-        <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj] ?? "#888"}` }}>{sj}</button>)}</div>
+        <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${colourOf(sj)}` }}>{sj}</button>)}</div>
         <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
           <select value={f.day} onChange={(e) => setF({ ...f, day: Number(e.target.value) })} style={field}>{DAYS.map((x, i) => <option key={x} value={i + 1}>{x}</option>)}</select>
           <input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} style={field} />
@@ -364,7 +371,7 @@ function AddSession({ at, recent, onClose, onAdd, onFixed }: { at: { date: strin
       <div className={u.row} style={{ gap: 4 }}>{([["session", "📖 Revision session"], ["lesson", "🏫 Lesson (weekly)"], ["event", "📝 Exam / deadline / event"]] as const).map(([k, l]) => <button key={k} className="pill" data-active={mode === k} onClick={() => setMode(k)}>{l}</button>)}</div>
       {mode !== "session" ? <>
         {mode === "lesson"
-          ? <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={fx.subject === sj} onClick={() => setFx({ ...fx, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj] ?? "#888"}` }}>{sj}</button>)}</div>
+          ? <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={fx.subject === sj} onClick={() => setFx({ ...fx, subject: sj })} style={{ borderLeft: `3px solid ${colourOf(sj)}` }}>{sj}</button>)}</div>
           : <input autoFocus value={fx.title} onChange={(e) => setFx({ ...fx, title: e.target.value })} placeholder="Title, e.g. Physics mock paper 1" style={field} />}
         <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
           {mode === "lesson" ? <select value={dowOf(f.date)} onChange={(e) => setF({ ...f, date: addD(f.date, Number(e.target.value) - dowOf(f.date)) })} style={field}>{DAYS.map((x, i) => <option key={x} value={i + 1}>{x}</option>)}</select> : <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} style={field} />}
