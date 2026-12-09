@@ -22,6 +22,7 @@ const OfflinePack = dynamic(() => import("./StudyTools").then((m) => m.OfflinePa
 const ShareManager = dynamic(() => import("./ShareManager").then((m) => m.ShareManager), { loading: () => <div className="label">Loading…</div> });
 const ContinueBlock = dynamic(() => import("./ContinueBlock").then((m) => m.ContinueBlock), { loading: () => <div className="label">Loading…</div> });
 const StudyRoom = dynamic(() => import("./StudyRoom").then((m) => m.StudyRoom), { loading: () => <div className="label">Loading…</div> });
+const TelegramPanel = dynamic(() => import("./TelegramPanel").then((m) => m.TelegramPanel), { loading: () => <div className="label">Loading…</div> });
 const RevisionTimetable = dynamic(() => import("./RevisionTimetable").then((m) => m.RevisionTimetable), { loading: () => <div className="label">Loading…</div> });
 const RevisionVideos = dynamic(() => import("./RevisionVideos").then((m) => m.RevisionVideos), { loading: () => <div className="label">Loading…</div> });
 const RevisionPages = dynamic(() => import("./RevisionPages").then((m) => m.RevisionPages), { loading: () => <div className="label">Loading…</div> });
@@ -626,6 +627,7 @@ function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "uniapps": return <UniApps />;
     case "offlinepack": return <OfflinePack />;
     case "revisiontimetable": return <RevisionTimetable />;
+    case "telegram": return <TelegramPanel />;
     case "noteshub": return <NotesHub />;
     case "revisionpages": return <RevisionPages />;
     case "revisionvideos": return <RevisionVideos />;

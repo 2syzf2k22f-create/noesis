@@ -239,6 +239,7 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     blocks: [
       { type: "revisiontimetable", span: 12 },
       { type: "upcomingtests", title: "Tests coming up", span: 4, props: { compact: true, limit: 6 } },
+      { type: "telegram", title: "Telegram reminders: a message at every change", span: 12 },
       { type: "planvsdone", title: "This week: planned (grey) vs done", span: 8 },
       { type: "agenda", title: "Next 30 days: exams, deadlines, events", span: 6, props: { days: 30, limit: 15 } },
       { type: "monthcalendar", title: "Month view", span: 6 },
