@@ -130,6 +130,13 @@ export const TOOLS: ToolDef[] = [
     description: `Create a row. Tables: ${WRITABLE.join(", ")}.`,
     input: { table: tableEnum, data: json },
     async run(ctx, a) {
+      if (a.table === "homework") { // never add the same homework twice; new homework gets a time estimate
+        const { addHomework, ensureSchoolwork } = await import("./schoolwork");
+        const r = await addHomework(ctx.store, derive(a.table, { ...a.data }));
+        await log(ctx, r.duplicate ? "update_record" : "create_record", a.table, r.row.id, null, r.row);
+        void ensureSchoolwork(ctx.store).catch(() => null);
+        return r.duplicate ? { ...r.row, note: "already saved, so it was updated instead of added again" } : { ...r.row, ask_reg: r.ask ? `${r.ask} Ask him, then save his answer as my_minutes (update_record homework).` : undefined };
+      }
       const row = await ctx.store.insert(a.table, derive(a.table, { ...a.data, id: undefined }));
       await log(ctx, "create_record", a.table, row.id, null, row);
       return row;

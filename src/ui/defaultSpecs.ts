@@ -222,10 +222,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
   "school--homework": {
     title: "Homework",
     blocks: [
+      { type: "schoolworkplan", title: "Schoolwork plan: time for every homework and test before it's due", span: 12 },
       { type: "homeworkchecker", title: "Check my homework (photos or PDF)", span: 12 },
       { type: "microsoft", title: "Teams, Outlook, OneNote & Arbor", span: 12 },
       { type: "form", title: "Add homework", span: 5, props: { table: "homework", defaults: { status: "to do" }, submit: "Add", fields: [
-        { name: "title", required: true }, { name: "subject", type: "select", options: SUBJ }, { name: "due_at", label: "Due", type: "date" },
+        { name: "title", required: true }, { name: "subject", type: "select", options: SUBJ }, { name: "due_at", label: "Due", type: "date" }, { name: "my_minutes", label: "How long do you think it'll take? (min)", type: "number" },
       ] } },
       { type: "list", title: "To do", span: 7, bind: { table: "homework", where: { status: "to do" }, order: { col: "due_at", asc: true }, limit: 40 },
         props: { primary: "title", secondary: ["subject", "class_name", "due_at"], link: "{link}", action: { label: "Done", op: "update", data: { status: "done" } } } },
@@ -238,6 +239,7 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     subtitle: "One timetable for everything: lessons, exams and deadlines, and your revision around them. Click or drag on an empty slot to add a revision session, a weekly lesson or an exam. Click a lesson or exam to edit it. Generate fills your free time with what needs it most, and it adapts as you go.",
     blocks: [
       { type: "revisiontimetable", span: 12 },
+      { type: "schoolworkplan", title: "Schoolwork plan (auto-allocated)", span: 8 },
       { type: "upcomingtests", title: "Tests coming up", span: 4, props: { compact: true, limit: 6 } },
       { type: "telegram", title: "Telegram reminders: a message at every change", span: 12 },
       { type: "planvsdone", title: "This week: planned (grey) vs done", span: 8 },

@@ -143,7 +143,8 @@ export async function generateRevision(store: Store, over: Partial<RevisionSetti
   // a proposal is planned as if the generated sessions it would replace weren't there
   const busy = await busyMap(store, from, to, opts.proposed ? new Set(existing.filter((p) => p.source === "generated" && !p.locked && p.status === "planned").map((p) => p.id)) : undefined);
   const cands = await candidates(store, s);
-  const hw = s.include_homework ? (await store.list("homework", { limit: 300 }).catch(() => [] as Row[])).filter((h) => !h.deleted_at && h.status !== "done" && h.due_at && Date.parse(h.due_at) > Date.now()) : [];
+  const autoSw = (await store.get("settings", "main").catch(() => null))?.data?.auto_schoolwork !== false; // homework goes in Schoolwork time instead
+  const hw = s.include_homework && !autoSw ? (await store.list("homework", { limit: 300 }).catch(() => [] as Row[])).filter((h) => !h.deleted_at && h.status !== "done" && h.due_at && Date.parse(h.due_at) > Date.now()) : [];
   const used = new Map<string, number>(); // minutes per date
   for (const p of (await store.list("plan_items", { limit: 3000 })).filter((p) => String(p.date) >= from && p.status !== "missed" && !(opts.proposed && p.source === "generated" && !p.locked))) used.set(String(p.date).slice(0, 10), (used.get(String(p.date).slice(0, 10)) ?? 0) + Number(p.minutes ?? 0));
   const heat = new Map<string, number>(); // repeated picks cool down
@@ -219,7 +220,7 @@ export async function rebalance(store: Store) {
     if (!over) continue;
     await store.update("plan_items", p.id, w > 0 ? { status: "partial", done_minutes: w } : { status: "missed" });
     missed++;
-    if (w >= Number(p.minutes ?? 45) * 0.6 || p.method === "homework" && p.notes) continue;
+    if (w >= Number(p.minutes ?? 45) * 0.6 || p.method === "homework" && p.notes || p.source === "schoolwork") continue; // schoolwork is re-planned by the allocator
     // move it to the next free slot within a week
     const busy = await busyMap(store, t0, addDays(t0, 8));
     for (let dd = t0; dd <= addDays(t0, 7); dd = addDays(dd, 1)) {
@@ -240,7 +241,8 @@ export async function rebalance(store: Store) {
   }
   const st = await store.get("settings", "main");
   await store.update("settings", "main", { data: { ...(st?.data ?? {}), revision_rebalanced_at: nowIso() } });
-  return { ticked, missed, moved, thinned };
+  const schoolwork = await import("./schoolwork").then((m) => m.ensureSchoolwork(store)).catch(() => null);
+  return { ticked, missed, moved, thinned, schoolwork };
 }
 
 /** Week view data: sessions, lessons, busy blocks, tests, homework, stats. */

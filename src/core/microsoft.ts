@@ -112,13 +112,28 @@ async function syncAssignments(store: Store, token: string) {
     const handedIn = sub && ["submitted", "returned"].includes(sub.status);
     const klass = cname.get(a.classId) ?? null;
     const grade = sub?.outcomes?.find?.((o: Row) => o.points)?.points?.points;
+    // homework Apollo already added from the Teams app (no external id yet): link it rather than adding a second copy
+    if (!(await store.get("homework", uid(`homework:teams:${a.id}`)))) {
+      const { findHomework } = await import("./schoolwork");
+      const dup = await findHomework(store, { title: a.displayName, due_at: a.dueDateTime ?? null });
+      if (dup && dup.id !== uid(`homework:teams:${a.id}`)) {
+        await store.update("homework", dup.id, { external_id: `teams:${a.id}`, link: a.webUrl ?? dup.link, class_name: klass ?? dup.class_name, updated_at: new Date().toISOString(), ...(handedIn ? { status: "done" } : {}) });
+        updated++; continue;
+      }
+    }
     const res = await upsert(store, "homework", `teams:${a.id}`, {
       title: a.displayName, subject: subjectOf(klass, a.displayName), class_name: klass, due_at: a.dueDateTime ?? null,
       link: a.webUrl ?? null, source: "teams", points: a.grading?.maxPoints ?? null, grade: grade != null ? String(grade) : null,
       instructions: a.instructions?.content ? strip(a.instructions.content).slice(0, 4000) : null, deleted_at: null,
       status: handedIn ? "done" : "to do",
     }, (old) => (old.status === "done" && !handedIn ? { status: "done" } : {}));
-    if (res === "added") { added++; await store.insert("inbox_items", { source: "teams", title: `New assignment: ${a.displayName}`, body: klass, link: a.webUrl ?? null, due_at: a.dueDateTime ?? null }); }
+    if (res === "added") {
+      added++;
+      const { estimateHomework } = await import("./schoolwork");
+      const est = estimateHomework({ title: a.displayName, instructions: a.instructions?.content ?? "" });
+      await store.update("homework", uid(`homework:teams:${a.id}`), { est_minutes: est }).catch(() => null);
+      await store.insert("inbox_items", { source: "teams", title: `New assignment: ${a.displayName}`, body: `${klass ?? ""}\n⏱ How long do you think it'll take? Apollo guesses ${est} min. Set it on the Homework page.`.trim(), link: "/s/school/homework", due_at: a.dueDateTime ?? null });
+    }
     else updated++;
   }
   return { assignments: list.length, added, updated };

@@ -19,6 +19,14 @@ export async function POST(req: Request) {
   const log = (tool: string, id: string, before: unknown, after: unknown) =>
     s.insert("action_log", { actor: "reg", tool, table_name: b.table, row_id: id, before, after, undone_at: null });
 
+  if (b.op === "create" && b.table === "homework") { // same title + due day = the same homework: update, don't add twice
+    const { addHomework, ensureSchoolwork } = await import("@/core/schoolwork");
+    if (data.my_minutes === "" || data.my_minutes == null) delete data.my_minutes; else data.my_minutes = Number(data.my_minutes);
+    const r = await addHomework(s, data);
+    await log(r.duplicate ? "update_record" : "create_record", r.row.id, null, r.row);
+    await ensureSchoolwork(s).catch(() => null);
+    return Response.json({ ...r.row, duplicate: r.duplicate });
+  }
   if (b.op === "create") {
     const row = await s.insert(b.table, data);
     await log("create_record", row.id, null, row);

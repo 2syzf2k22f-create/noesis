@@ -10,6 +10,7 @@ export async function GET(req: NextRequest) {
   if (s instanceof Response) return s;
   const view = req.nextUrl.searchParams.get("view");
   if (view === "now") return Response.json(await whatNow(s, Number(req.nextUrl.searchParams.get("minutes") ?? 30)));
+  if (view === "schoolwork") { const m = await import("@/core/schoolwork"); return Response.json(await m.schoolworkSummary(s)); }
   if (view === "suggest") return Response.json((await candidates(s, await revisionSettings(s))).slice(0, 15));
   if (view === "ics") {
     const rows = (await s.list("plan_items", { limit: 3000 })).filter((p) => p.start_time && String(p.date) >= revisionHelpers.addDays(revisionHelpers.today(), -7) && p.status !== "missed");
@@ -53,6 +54,9 @@ export async function POST(req: Request) {
         if (patch.status === "done" && b.log !== false) { const p = await s.get("plan_items", b.id); if (p?.subject) await s.insert("study_sessions", { subject: p.subject, topic: p.topic, label: `plan: ${p.method ?? "revise"}`, minutes: Number(b.done_minutes ?? p.minutes ?? 45), spec_code: p.spec_code ?? null }); }
         return Response.json({ ok: true });
       }
+      case "prep": await s.update("upcoming_tests", b.id, { prep_minutes: b.minutes == null ? null : Number(b.minutes), updated_at: nowIso() }); { const m = await import("@/core/schoolwork"); return Response.json(await m.allocateSchoolwork(s)); }
+      case "allocate": { const m = await import("@/core/schoolwork"); return Response.json(await m.allocateSchoolwork(s)); }
+      case "auto_schoolwork": { const st = await s.get("settings", "main"); await s.update("settings", "main", { data: { ...(st?.data ?? {}), auto_schoolwork: !!b.on, schoolwork_sig: null } }); if (b.on) { const m = await import("@/core/schoolwork"); return Response.json(await m.allocateSchoolwork(s)); } return Response.json({ ok: true }); }
       case "schoolwork": { const { fillSchoolwork } = await import("@/core/revision"); return Response.json(await fillSchoolwork(s, { dates: b.dates ?? [b.date], test: b.test, subject: b.subject, topic: b.topic, spec_codes: b.spec_codes, method: b.method, session_min: b.session_min, homework: b.homework, clear: !!b.clear })); }
       case "delete": await s.remove("plan_items", b.id); return Response.json({ ok: true });
       case "clear": { let n = 0; for (const p of await s.list("plan_items", { limit: 3000 })) if (p.status === "planned" && !p.locked && String(p.date) >= revisionHelpers.today() && (b.all || p.source === "generated")) { await s.remove("plan_items", p.id); n++; } return Response.json({ removed: n }); }
