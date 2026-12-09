@@ -101,6 +101,25 @@ function Player({ meta, onBack }: { meta: VideoMeta; onBack: () => void }) {
   const [asking, setAsking] = useState<null | "q" | "a">(null);
   const [done, setDone] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
+  const player = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  // Fullscreen: real fullscreen where the browser allows it, otherwise the player fills the window (iPhone).
+  const toggleFull = useCallback(() => {
+    const el = player.current; if (!el) return;
+    if (full) { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); setFull(false); return; }
+    setFull(true);
+    try { void el.requestFullscreen?.().catch(() => {}); } catch {}
+    try { (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.("landscape").catch(() => {}); } catch {}
+  }, [full]);
+  useEffect(() => { const h = () => { if (!document.fullscreenElement) setFull(false); }; document.addEventListener("fullscreenchange", h); return () => document.removeEventListener("fullscreenchange", h); }, []);
+  // Size the frame to the space left after captions, badges and controls.
+  useEffect(() => {
+    const fit = () => { const el = player.current, f = frame.current; if (!el || !f) return; if (!full) { f.style.width = ""; return; }
+      f.style.width = "10px"; const other = [...el.children].filter((c) => c !== f && getComputedStyle(c).display !== "none").reduce((a, c) => a + (c as HTMLElement).offsetHeight + 6, 0);
+      f.style.width = `${Math.min(innerWidth - 16, Math.max(120, innerHeight - 16 - other) * 16 / 9)}px`; };
+    fit(); const t = setTimeout(fit, 120); window.addEventListener("resize", fit); return () => { clearTimeout(t); window.removeEventListener("resize", fit); };
+  });
   const audio = useRef<HTMLAudioElement | null>(null);
   const run = useRef({ stop: true });
   useEffect(() => { void meta.load().then((m) => setV(m.default as Video)); }, [meta]);
@@ -154,9 +173,9 @@ function Player({ meta, onBack }: { meta: VideoMeta; onBack: () => void }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.target as HTMLElement).closest("input, textarea, select")) return;
       if (e.key === " ") { e.preventDefault(); setPlaying((p) => { if (p) { run.current.stop = true; audio.current?.pause(); try { speechSynthesis.cancel(); } catch {} } return !p; }); }
-      else if (e.key === "ArrowRight") go(idx + 1); else if (e.key === "ArrowLeft") go(idx - 1); };
+      else if (e.key === "ArrowRight") go(idx + 1); else if (e.key === "ArrowLeft") go(idx - 1); else if (e.key === "f" || e.key === "F") toggleFull(); else if (e.key === "Escape") setFull(false); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [idx, go]);
+  }, [idx, go, toggleFull]);
 
   if (!v || !scene || !beat) return <div className="label">Loading video…</div>;
   const pause = () => { run.current.stop = true; audio.current?.pause(); try { speechSynthesis.cancel(); } catch {} setPlaying(false); };
@@ -170,7 +189,8 @@ function Player({ meta, onBack }: { meta: VideoMeta; onBack: () => void }) {
         <span className="label">{v.subject} · spec {v.codes.join(", ")}</span>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
-        <div className="vid-frame" onClick={() => (playing ? pause() : setPlaying(true))}>
+        <div ref={player} className={full ? "vid-player vid-full" : "vid-player"}>
+        <div ref={frame} className="vid-frame" onClick={() => (playing ? pause() : setPlaying(true))}>
           <div ref={stage} className="vid-stage" />
           <div className="vid-chapter">{scene.title}</div>
           {!playing && !asking && !done && <div className="vid-big">▶</div>}
@@ -217,7 +237,9 @@ function Player({ meta, onBack }: { meta: VideoMeta; onBack: () => void }) {
             {voices.configured && voices.voices.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.note})</option>)}
             <option value="browser">Browser voice{voices.configured ? "" : " (neural voices not set up)"}</option>
           </select>
+          <button className="pill" onClick={toggleFull} title="Fullscreen (F)">{full ? "✕ Exit fullscreen" : "⛶ Fullscreen"}</button>
           <span className="label" style={{ marginLeft: "auto" }}>{idx + 1}/{flat.length}</span>
+        </div>
         </div>
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {v.scenes.map((sc, s) => <button key={s} className="pill" data-active={s === pos.s} style={{ fontSize: 12, height: "auto", minHeight: 26 }} onClick={() => go(flat.findIndex((x) => x.s === s))}>{s + 1}. {sc.title}</button>)}
@@ -228,6 +250,13 @@ function Player({ meta, onBack }: { meta: VideoMeta; onBack: () => void }) {
 }
 
 const CSS = `
+.vid-player{display:grid;gap:8px}
+.vid-full{position:fixed;inset:0;z-index:2000;background:#000;padding:8px;display:flex;flex-direction:column;gap:6px;color:#fff}
+.vid-full .vid-frame{flex:none;margin:0 auto;border-radius:6px}
+.vid-full .vid-cc{color:#fff;font-size:clamp(13px,1.5vw,20px);min-height:0}
+.vid-full .vid-keyrow{min-height:0}
+.vid-full .vid-key,.vid-full .vid-tag{font-size:13px;padding:5px 9px}
+@media (max-height:500px){.vid-full .vid-cc{display:none}}
 .vid-frame{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#fdfbf4;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 .vid-stage,.vid-stage svg{position:absolute;inset:0;width:100%;height:100%}
 .vid-stage [data-b]{opacity:0;transition:opacity .55s ease, transform .55s cubic-bezier(.2,.9,.3,1.3);transform-box:fill-box;transform-origin:center}
