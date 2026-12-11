@@ -77,7 +77,7 @@ export async function addHomework(store: Store, data: Rec): Promise<{ row: Row; 
     saved = await store.insert("homework", { ...row, id: undefined });
   }
   const ask = `How long do you think "${saved.title}" will take? Apollo guesses ${est} min.`;
-  if (saved.status !== "done" && !saved.my_minutes) await store.insert("inbox_items", { source: "Apollo", title: `⏱ ${ask}`, body: "Set your estimate on the Homework page (or tell Apollo) and your Schoolwork time is re-planned around it.", link: "/s/school/homework", due_at: saved.due_at ?? null }).catch(() => null);
+  if (saved.status !== "done" && !saved.my_minutes) await store.insert("inbox_items", { source: "Apollo", title: `⏱ ${ask}`, body: "Put your estimate in tonight's daily form (or tell Apollo).", link: "/s/school/homework", due_at: saved.due_at ?? null }).catch(() => null);
   return { row: saved, duplicate: false, ask: saved.my_minutes ? undefined : ask };
 }
 

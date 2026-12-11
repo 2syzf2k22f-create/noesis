@@ -439,6 +439,7 @@ async function minuteTick() {
   await runSchedules(store!).catch((e) => log("schedules failed:", (e as Error).message));
   await syncFolderWatches(store!, log).catch(() => null);
   await pushDue(store!).catch(() => null);
+  await import("../src/core/dailyForm").then((m) => m.formNudge(store!)).catch(() => 0);
   // Schoolwork: re-plan when homework, estimates, tests or the timetable changed (cheap check; every 5 min)
   if (new Date().getMinutes() % 5 === 0 && process.env.NOESIS_AUTO_SCHOOLWORK === "1") await import("../src/core/schoolwork").then((m) => m.ensureSchoolwork(store!)).then((r) => { if (r) log(`schoolwork re-planned: ${r.sessions} sessions${r.short.length ? `, short: ${r.short.map((x) => x.title).join(", ")}` : ""}`); }).catch((e) => log("schoolwork failed:", (e as Error).message.slice(0, 120)));
   // Telegram: a message at each timetable change (needs TELEGRAM_BOT_TOKEN in .env.relay)

@@ -11,7 +11,7 @@ export const BINDABLE = new Set([
   "exercises", "workouts", "sets", "routines",
   "meals", "recipes", "sleep_logs", "screentime_days",
   "study_sessions", "flashcards", "reviews", "homework", "assignments", "quiz_results", "opportunities",
-  "books", "reading_logs", "journal_entries", "weekly_reports",
+  "books", "reading_logs", "daily_forms", "journal_entries", "weekly_reports",
   "chess_games", "chess_ratings", "poker_sessions", "brain_test_results", "memory_sessions", "coding_stats",
   "vocab_items", "vocab_reviews",
   "subjects", "spec_topics", "spec_points", "blurts", "upcoming_tests", "upcoming_test_topics", "chapter_maps", "test_sessions", "sr_items", "sr_reviews", "sr_sessions", "recurring_reminders", "resource_links", "sources", "geo_attempts", "chess_evals",

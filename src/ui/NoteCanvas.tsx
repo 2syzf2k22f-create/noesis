@@ -410,6 +410,10 @@ export function Whiteboard({ onClose, onInsert }: { onClose: () => void; onInser
   const [color, setColor] = useState(() => { try { return localStorage.getItem("noesis.boardDark") === "1" ? "#f2f2f2" : "#111111"; } catch { return "#111111"; } });
   const [erase, setErase] = useState(false);
   const [size, setSize] = useState(4);
+  // Type: click the board to put a text box there; Enter (or clicking away) writes it onto the board, Shift+Enter = new line, Esc cancels
+  const [typing, setTyping] = useState(false);
+  const [box, setBox] = useState<{ sx: number; sy: number; x: number; y: number; text: string } | null>(null);
+  const [fontPx, setFontPx] = useState(28);
   const drawing = useRef(false);
   const last = useRef<[number, number] | null>(null);
   const [dark, setDark] = useState(() => { try { return localStorage.getItem("noesis.boardDark") === "1"; } catch { return false; } });
@@ -428,6 +432,12 @@ export function Whiteboard({ onClose, onInsert }: { onClose: () => void; onInser
     window.addEventListener("keydown", k, true); return () => window.removeEventListener("keydown", k, true);
   });
   const p = (e: React.PointerEvent): [number, number] => { const r = cv.current!.getBoundingClientRect(); return [(e.clientX - r.left) * (cv.current!.width / r.width), (e.clientY - r.top) * (cv.current!.height / r.height)]; };
+  const commitText = () => {
+    if (!box) return; const t = box.text.replace(/\s+$/, ""); setBox(null); if (!t) return;
+    snap(); const [, g] = g2(); const k = cv.current!.width / cv.current!.getBoundingClientRect().width, fs = fontPx * k;
+    g.fillStyle = color; g.font = `${fs}px system-ui, -apple-system, "Segoe UI", sans-serif`; g.textBaseline = "top";
+    t.split("\n").forEach((line, i) => g.fillText(line, box.x, box.y + i * fs * 1.25));
+  };
   const clear = () => { snap(); const [c, g] = g2(); g.fillStyle = paper; g.fillRect(0, 0, c.width, c.height); };
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 2100, background: paper, display: "grid", gridTemplateRows: "auto 1fr" }}>
@@ -435,7 +445,9 @@ export function Whiteboard({ onClose, onInsert }: { onClose: () => void; onInser
         <b style={{ marginRight: 8 }}>Whiteboard</b>
         {[dark ? "#f2f2f2" : "#111111", "#1e5bd8", "#d83a3a", "#1f9d55", "#e07b00"].map((c) => <button key={c} onClick={() => { setColor(c); setErase(false); }} style={{ width: 26, height: 26, borderRadius: 99, background: c, border: color === c && !erase ? "3px solid #3ee0ff" : "1px solid #888" }} />)}
         <select value={size} onChange={(e) => setSize(Number(e.target.value))}>{[2, 4, 8, 14, 24].map((x) => <option key={x} value={x}>{x}px</option>)}</select>
-        <button className="pill" data-active={erase} onClick={() => setErase(!erase)}>Eraser</button>
+        <button className="pill" data-active={erase} onClick={() => { setErase(!erase); setTyping(false); }}>Eraser</button>
+        <button className="pill" data-active={typing} onClick={() => { setTyping(!typing); setErase(false); }} title="Click the board and type">T Type</button>
+        {typing && <select value={fontPx} onChange={(e) => setFontPx(Number(e.target.value))} title="Text size">{[16, 22, 28, 36, 48, 72].map((x) => <option key={x} value={x}>{x}px text</option>)}</select>}
         <button className="pill" onClick={undo} title="Undo (Ctrl+Z)">↶</button>
         <button className="pill" onClick={redo} title="Redo (Ctrl+Y)">↷</button>
         <button className="pill" onClick={clear}>🧽 Clear</button>
@@ -444,10 +456,15 @@ export function Whiteboard({ onClose, onInsert }: { onClose: () => void; onInser
         <button className="pill" onClick={() => onInsert(cv.current!.toDataURL("image/png"))}>Insert into note</button>
         <button className="pill" data-active="true" onClick={onClose}>Close</button>
       </div>
-      <canvas ref={cv} style={{ width: "100%", height: "100%", touchAction: "none", cursor: "crosshair" }}
-        onPointerDown={(e) => { snap(); drawing.current = true; last.current = p(e); cv.current!.setPointerCapture(e.pointerId); }}
+      <div style={{ position: "relative", minHeight: 0 }}>
+      <canvas ref={cv} style={{ width: "100%", height: "100%", touchAction: "none", cursor: typing ? "text" : "crosshair", display: "block" }}
+        onPointerDown={(e) => { if (typing) { e.preventDefault(); commitText(); const r = cv.current!.getBoundingClientRect(); const [x, y] = p(e); setBox({ sx: e.clientX - r.left, sy: e.clientY - r.top, x, y, text: "" }); return; } snap(); drawing.current = true; last.current = p(e); cv.current!.setPointerCapture(e.pointerId); }}
         onPointerMove={(e) => { if (!drawing.current) return; const g = cv.current!.getContext("2d")!; const q = p(e); g.strokeStyle = erase ? paper : color; g.lineWidth = (erase ? size * 6 : size) * (e.pointerType === "pen" && e.pressure ? 0.5 + e.pressure : 1) * 1.5; g.lineCap = "round"; g.beginPath(); g.moveTo(...last.current!); g.lineTo(...q); g.stroke(); last.current = q; }}
         onPointerUp={() => { drawing.current = false; }} />
+      {box && <textarea autoFocus value={box.text} placeholder="Type…" onChange={(e) => setBox({ ...box, text: e.target.value })} onBlur={commitText}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitText(); } else if (e.key === "Escape") setBox(null); }}
+        rows={Math.max(1, box.text.split("\n").length)} style={{ position: "absolute", left: box.sx, top: box.sy, minWidth: 160, width: `${Math.max(8, ...box.text.split("\n").map((l) => l.length + 2))}ch`, maxWidth: "80vw", font: `${fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`, lineHeight: 1.25, color, background: "transparent", border: "1px dashed #3ee0ff", outline: "none", resize: "none", padding: 0, margin: 0, overflow: "hidden" }} />}
+      </div>
     </div>
   );
 }

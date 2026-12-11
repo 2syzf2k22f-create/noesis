@@ -97,6 +97,8 @@ export async function candidates(store: Store, s: RevisionSettings) {
   const heads = new Map<string, Row[]>();
   for (const p of spec) {
     if (p.level !== 4 || (p.optional && !p.chosen) || !(s.subject_weights[p.subject] ?? 1)) continue;
+    // not reached in class yet (once he's marked where a class is up to): leave it, unless it's on a test
+    if (spec.some((x) => x.subject === p.subject && x.class_status) && !p.class_status && !testOf(p.subject, String(p.code))) continue;
     const parent = spec.filter((h) => h.subject === p.subject && h.level < 4 && String(p.code).startsWith(String(h.code))).sort((a, b) => b.level - a.level)[0];
     const k = `${p.subject}|${parent?.code ?? p.code}`;
     heads.set(k, [...(heads.get(k) ?? []), { ...p, _head: parent }]);
@@ -528,6 +530,7 @@ export async function freeSlots(store: Store, o: { from?: string; days?: number;
       if (here.some((x) => x.type === "schoolwork")) return study ? "schoolwork" : "busy";
       if (here.some((x) => x.type === "free_period")) return study ? "free_period" : "busy";
       if (here.some((x) => x.type === "free_time")) return "free_time";
+      if (dowOf(d) <= 5 && t < 16 * 60 + 30) return "busy"; // school day: gaps before 16:30 are travel/between lessons, not free
       return "free";
     };
     let t = lo;

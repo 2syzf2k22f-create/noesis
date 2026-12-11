@@ -37,6 +37,7 @@ export const SPACES: Space[] = [
   { id: "dashboard", name: "Dashboard", icon: "grid", blurb: "Today: timetable, inbox, what's due, your numbers" },
   { id: "review", name: "Review", icon: "review", blurb: "Everything due for spaced repetition: School, Mind, Languages" },
   { id: "school", name: "School", icon: "school", blurb: "Revision hub, tutor, notes, homework, timetable", subs: [
+    { id: "form", name: "Daily form", blurb: "What got done today, new homework and how long, reading, gym, screen time, class progress" },
     { id: "flashcards", name: "Flashcards", blurb: "Spaced repetition by subject" },
     { id: "revise", name: "Revise", blurb: "Timer and revision stats" },
     { id: "tests", name: "Tests", blurb: "School tests by topic, mistake log and stats" },
