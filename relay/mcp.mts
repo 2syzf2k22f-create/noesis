@@ -33,12 +33,31 @@ for (const t of TOOLS) {
   });
 }
 
-// PC control (only here, on Reg's PC): risky commands become approval cards
+// On the Pi (main relay): PC tools are passed to the PC relay as pc_call jobs, and say so plainly when the PC is off.
+const PROXY = process.env.NOESIS_PC_PROXY === "1";
+const pcOnline = async () => (await store.list("relay_status", { limit: 50 }).catch(() => [])).some((r) => r.info?.platform === "win32" && Date.now() - Date.parse(r.last_heartbeat) < 45_000);
+async function viaPc(tool: string, args: unknown) {
+  if (!(await pcOnline())) return { error: "Reg's PC is off (or its relay isn't running), so this PC action can't run right now. Tell him; it works again once the PC is on." };
+  const job = await store!.insert("jobs", { kind: "pc_call", status: "queued", input: { tool, args, job_id: ctx.jobId, actor: ctx.actor }, ui_actions: [], output: null });
+  const until = Date.now() + 10 * 60_000; // approval cards can take a while
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const j = await store!.get("jobs", job.id).catch(() => null);
+    if (j?.status === "done") return j.output?.result ?? null;
+    if (j?.status === "error") throw new Error(String(j.error ?? "PC action failed"));
+    if (j?.status === "queued" && Date.now() - Date.parse(job.created_at) > 60_000 && !(await pcOnline())) { await store!.update("jobs", job.id, { status: "error", error: "PC went offline", finished_at: new Date().toISOString() }); return { error: "Reg's PC went offline before it could do this." }; }
+  }
+  await store!.update("jobs", job.id, { status: "error", error: "timed out", finished_at: new Date().toISOString() }).catch(() => null);
+  return { error: "The PC didn't finish this within 10 minutes." };
+}
+
+// PC control (on Reg's PC, or through it from the Pi): risky commands become approval cards
 if (process.env.NOESIS_PC !== "0") for (const t of [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS, ...SPEC_TOOLS]) {
-  server.registerTool(t.name, { description: t.description, inputSchema: t.input }, async (args: unknown) => {
+  const remote = PROXY && !SPEC_TOOLS.includes(t as never); // spec import only needs the internet: runs right here
+  server.registerTool(t.name, { description: remote ? `${t.description} (Runs on Reg's PC: only while it's on.)` : t.description, inputSchema: t.input }, async (args: unknown) => {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const out = (await t.run(ctx as any, (args ?? {}) as any)) as Record<string, unknown> | null;
+      const out = (remote ? await viaPc(t.name, args ?? {}) : await t.run(ctx as any, (args ?? {}) as any)) as Record<string, unknown> | null;
       // screenshots come back as a real image so Apollo can look at them
       const img = out?.__image as { data: string; mimeType: string } | undefined;
       if (img) {

@@ -40,18 +40,47 @@ const SUMMARY_EVERY = 20; // messages
   const free = () => { try { if (Number(readFileSync(lock, "utf8")) === process.pid) unlinkSync(lock); } catch {} };
   process.on("exit", free); process.on("SIGINT", () => { free(); process.exit(0); });
 }
-// Keep the PC awake while the relay runs (the screen can still turn off), so Apollo answers while you're out.
-if (process.platform === "win32" && process.env.NOESIS_KEEP_AWAKE !== "0") {
+// Keep the PC awake while this relay is the one answering (the screen can still turn off). Off while a Pi is the main relay.
+let keepAwake: ReturnType<typeof spawn> | null = null;
+function setKeepAwake(on: boolean) {
+  if (process.platform !== "win32" || process.env.NOESIS_KEEP_AWAKE === "0") return;
+  if (!on) { try { keepAwake?.kill(); } catch {} keepAwake = null; return; }
+  if (keepAwake) return;
   const ps = `$ab=[AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName('NoesisAwake')),[Reflection.Emit.AssemblyBuilderAccess]::Run);$tb=$ab.DefineDynamicModule('a').DefineType('K','Public,Class');$m=$tb.DefinePInvokeMethod('SetThreadExecutionState','kernel32.dll','Public,Static,PinvokeImpl','Standard',[uint32],[Type[]]@([uint32]),'Winapi','Auto');$m.SetImplementationFlags('PreserveSig');$t=$tb.CreateType();while($true){[void]$t::SetThreadExecutionState([uint32]2147483649);Start-Sleep -Seconds 50}`;
-  const keep = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps], { windowsHide: true, stdio: "ignore" });
-  keep.on("error", () => console.log("couldn't keep the PC awake: set Windows sleep to Never while the relay runs"));
-  process.on("exit", () => { try { keep.kill(); } catch {} });
+  keepAwake = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps], { windowsHide: true, stdio: "ignore" });
+  keepAwake.on("error", () => console.log("couldn't keep the PC awake: set Windows sleep to Never while the relay runs"));
 }
+process.on("exit", () => setKeepAwake(false));
 const store = getStore();
 if (!store) {
   console.error("Set SUPABASE_URL and SUPABASE_SECRET_KEY (see relay/README.md).");
   process.exit(1);
 }
+
+// ---- Roles. Two relays can share the job queue (claims are atomic):
+//   main  an always-on box (the Raspberry Pi): chats, reports, research, Apollo background work, every timer.
+//         PC tools are passed to the PC relay (pc_call jobs) and fail cleanly when the PC is off.
+//   pc    the PC while a main relay is alive: only what needs the PC itself (PC actions, pc_call, screen watches, builds).
+//   all   the PC on its own (no main relay seen for a minute): everything, as before.
+// NOESIS_RELAY_ROLE fixes it; otherwise Linux/macOS = main, Windows = pc or all depending on whether a main is alive.
+type Role = "main" | "pc" | "all";
+const FIXED_ROLE = (["main", "pc", "all"].includes(String(process.env.NOESIS_RELAY_ROLE)) ? process.env.NOESIS_RELAY_ROLE : "") as Role | "";
+const IS_WIN = process.platform === "win32";
+const PC_ONLY = ["pc", "pc_call"]; // plus BG_KINDS (screen watches, long PC commands, focus tracking). Speech-to-text runs on either.
+let role: Role = FIXED_ROLE || (IS_WIN ? "all" : "main");
+const isMain = () => role !== "pc";
+const canPc = () => IS_WIN; // this machine is the PC (PC actions, speech, builds, his files)
+async function decideRole() {
+  if (FIXED_ROLE || !IS_WIN) return;
+  const rows = await store!.list("relay_status", { limit: 50 }).catch(() => [] as Row[]);
+  const otherMain = rows.find((r) => r.info?.role === "main" && r.info?.host !== hostname() && Date.now() - Date.parse(r.last_heartbeat) < 60_000);
+  const next: Role = otherMain ? "pc" : "all";
+  if (next !== role) { console.log(new Date().toISOString().slice(11, 19), next === "pc" ? `role: PC helper (main relay is ${otherMain!.info.host}); the PC can sleep` : "role: everything (no main relay seen)"); role = next; }
+  setKeepAwake(role === "all");
+}
+await decideRole();
+setKeepAwake(role === "all");
+setInterval(() => void decideRole(), 30_000);
 const backend: Backend = claudeCode();
 let plan: RunResult["plan"] = null;
 let busy = false;
@@ -62,10 +91,9 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 
 const COMMIT = (() => { try { return execSync("git rev-parse --short HEAD", { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return null; } })();
 async function heartbeat() {
   try {
-    await store!.insert("relay_status", {
-      id: "main", last_heartbeat: nowIso(), version: VERSION,
-      info: { commit: COMMIT, host: hostname(), backend: backend.name, busy, building: buildBusy, plan, plan_at: plan ? nowIso() : null },
-    });
+    const info = { commit: COMMIT, host: hostname(), platform: process.platform, role, backend: backend.name, busy, building: buildBusy, plan, plan_at: plan ? nowIso() : null };
+    await store!.insert("relay_status", { id: `relay:${hostname()}`, last_heartbeat: nowIso(), version: VERSION, info });
+    if (isMain()) await store!.insert("relay_status", { id: "main", last_heartbeat: nowIso(), version: VERSION, info });
   } catch (e) {
     log("heartbeat failed:", (e as Error).message);
   }
@@ -91,7 +119,7 @@ function mcpConfigFor(jobId: string) {
   const path = join(dir, `mcp-${jobId}.json`);
   const tsx = join(import.meta.dirname, "..", "node_modules", "tsx", "dist", "cli.mjs");
   const bundle = mcpBundle();
-  const env: Record<string, string> = { NOESIS_JOB_ID: jobId };
+  const env: Record<string, string> = { NOESIS_JOB_ID: jobId, NOESIS_PC_PROXY: IS_WIN ? "0" : "1" };
   for (const k of ["SUPABASE_URL", "SUPABASE_SECRET_KEY", "NOESIS_DEV_STORE"]) if (process.env[k]) env[k] = process.env[k]!;
   writeFileSync(path, JSON.stringify({ mcpServers: { noesis: { command: process.execPath, args: bundle ? [bundle] : [tsx, join(import.meta.dirname, "mcp.mts")], env } } }));
   return path;
@@ -229,6 +257,7 @@ async function runJob(job: Row) {
     else if (job.kind === "research") await runResearch(store!, job);
     else if (job.kind === "stt") await runStt(store!, job);
     else if (job.kind === "pc") await runPcJob(store!, job);
+    else if (job.kind === "pc_call") await runPcCall(store!, job);
     else if (BG_KINDS.includes(job.kind)) await runBgJob(store!, job);
     else if (job.kind === "build") await runBuild(store!, backend, job, log);
     else if (job.kind === "ship") await runShip(store!, job, log);
@@ -240,19 +269,30 @@ async function runJob(job: Row) {
   }
 }
 
+/** A PC tool call passed over from the main relay (Apollo on the Pi asked for something on the PC). */
+async function runPcCall(s: Store, job: Row) {
+  const [{ PC_TOOLS }, { DESK_TOOLS }, { FILE_TOOLS }] = await Promise.all([import("./pc.mts"), import("./desk.mts"), import("./files.mts")]);
+  const t = [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS].find((x) => x.name === job.input?.tool);
+  if (!t) { await s.update("jobs", job.id, { status: "error", error: `no PC tool ${job.input?.tool}`, finished_at: nowIso() }); return; }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const out = await t.run({ store: s, jobId: job.input?.job_id ?? null, actor: job.input?.actor ?? "apollo" } as any, (job.input?.args ?? {}) as any);
+  await s.update("jobs", job.id, { status: "done", finished_at: nowIso(), output: { result: out ?? null } });
+}
+
 /** Two lanes: chats/reports/research/speech never wait behind a long build, and builds run one at a time. */
 let bgRunning = 0;
 let apolloBgBusy = false;
 async function tick() {
   // background lane: screen watches and long PC commands, up to 4 at once, never blocking chats
   // Apollo's own background work (e.g. mapping exam scope): one at a time, never in the way of your chats
-  if (!apolloBgBusy) {
+  const builds = canPc() || process.env.NOESIS_BUILDS === "1";
+  if (!apolloBgBusy && isMain()) {
     try {
       const job = await store!.claimNextJob({ kinds: ["apollo_bg"] });
       if (job) { apolloBgBusy = true; void runJob(job).finally(() => { apolloBgBusy = false; }); }
     } catch { /* next tick */ }
   }
-  if (bgRunning < 4) {
+  if (bgRunning < 4 && canPc()) {
     try {
       const job = await store!.claimNextJob({ kinds: BG_KINDS });
       if (job) { bgRunning++; void runJob(job).finally(() => { bgRunning--; }); }
@@ -260,11 +300,11 @@ async function tick() {
   }
   if (!busy) {
     try {
-      const job = await store!.claimNextJob({ notKinds: [...BUILD_KINDS, ...BG_KINDS, "apollo_bg"] });
+      const job = await store!.claimNextJob(role === "pc" ? { kinds: PC_ONLY } : { notKinds: [...BUILD_KINDS, ...BG_KINDS, "apollo_bg", ...(canPc() ? [] : PC_ONLY)] });
       if (job) { busy = true; void runJob(job).finally(() => { busy = false; }); }
     } catch (e) { log("claim failed:", (e as Error).message); }
   }
-  if (!buildBusy) {
+  if (!buildBusy && builds) {
     try {
       const job = await store!.claimNextJob({ kinds: BUILD_ON_HOLD ? ["ship", "rollback"] : BUILD_KINDS }); // builds on hold: only Ship/Discard/Revert run
       if (job) { buildBusy = true; void runJob(job).finally(() => { buildBusy = false; }); }
@@ -277,6 +317,8 @@ async function recoverStale() {
   try {
     const stale = await store!.list("jobs", { eq: { status: "running" }, limit: 100 });
     for (const j of stale) {
+      const pcKind = PC_ONLY.includes(j.kind) || BG_KINDS.includes(j.kind) || BUILD_KINDS.includes(j.kind);
+      if (pcKind ? !canPc() : role === "pc") continue; // another relay's job: leave it alone
       if (BUILD_KINDS.includes(j.kind)) {
         // pick an interrupted build straight back up once; if it gets interrupted again, stop and let Reg retry
         if (j.kind === "build" && !j.input?.resumed && !BUILD_ON_HOLD) await store!.update("jobs", j.id, { status: "queued", started_at: null, input: { ...j.input, resumed: true }, output: { ...(j.output ?? {}), step: "Queued: restarting after the relay restarted" } });
@@ -346,6 +388,7 @@ Rules: every item needs the real page url you found it on; only give a deadline 
 
 /** Weekly schedule (local time): report for the past week on Monday from 07:00; opportunities on Sunday from 18:00. */
 async function schedule() {
+  if (!isMain()) return;
   try {
     const now = new Date();
     const settings = (await store!.get("settings", "main")) ?? (await store!.insert("settings", { id: "main", theme_id: "midnight", data: {} }));
@@ -408,6 +451,7 @@ setInterval(schedule, 10 * 60_000);
 
 // Microsoft (Teams, Outlook, OneNote, Arbor) every 15 minutes while the PC is on; backs off during outages.
 async function msTick() {
+  if (!isMain()) return;
   try {
     const a = await store!.get("ms_auth", "main");
     const ics = (await store!.get("settings", "main"))?.data?.arbor_ics_url;
@@ -420,7 +464,7 @@ setTimeout(msTick, 30_000);
 
 // Smart search index: embed new notes, OneNote pages and knowledge sources a batch at a time while idle.
 async function indexTick() {
-  if (busy || buildBusy) return;
+  if (busy || buildBusy || !isMain()) return;
   try { const n = await indexPending(store!); if (n) log(`indexed ${n} sections for smart search`); }
   catch (e) { log("indexing failed:", (e as Error).message.slice(0, 160)); }
 }
@@ -430,6 +474,8 @@ setInterval(msTick, 15 * 60_000);
 
 // every minute: scheduled PC tasks, folder watches, and phone pushes for inbox items that just became due
 async function minuteTick() {
+  if (IS_WIN) await syncFolderWatches(store!, log).catch(() => null); // folders on the PC
+  if (!isMain()) return;
   const R = await import("../src/core/revision");
   await R.weeklyReview(store!).catch(() => 0);
   await R.examEve(store!).catch(() => 0);
@@ -437,7 +483,6 @@ async function minuteTick() {
   await import("../src/core/spec").then((m) => m.monthlyRatingReview(store!)).catch(() => 0);
   if (!apolloBgBusy) await (await import("../src/core/lessons")).queueScopeMapping(store!, 15).catch(() => 0);
   await runSchedules(store!).catch((e) => log("schedules failed:", (e as Error).message));
-  await syncFolderWatches(store!, log).catch(() => null);
   await pushDue(store!).catch(() => null);
   await import("../src/core/dailyForm").then((m) => m.formNudge(store!)).catch(() => 0);
   // Schoolwork: re-plan when homework, estimates, tests or the timetable changed (cheap check; every 5 min)
@@ -448,6 +493,21 @@ async function minuteTick() {
 setTimeout(minuteTick, 20_000);
 setInterval(minuteTick, 60_000);
 // full-text index of his documents (for search_file_contents), a batch at a time while idle
-async function fileIndexTick() { if (busy || buildBusy) return; try { const n = await indexFiles(200); if (n) log(`file index: ${n} files`); } catch (e) { log("file index failed:", (e as Error).message.slice(0, 120)); } }
+async function fileIndexTick() { if (busy || buildBusy || !IS_WIN) return; try { const n = await indexFiles(200); if (n) log(`file index: ${n} files`); } catch (e) { log("file index failed:", (e as Error).message.slice(0, 120)); } }
 setTimeout(fileIndexTick, 90_000);
+
+// Self-update (the Pi: NOESIS_AUTO_UPDATE=1 in its service): every 10 minutes, when idle, pull new code from main
+// and exit so systemd restarts the relay on it (the service's start step reinstalls packages when they changed).
+if (process.env.NOESIS_AUTO_UPDATE === "1") setInterval(() => {
+  if (busy || buildBusy || apolloBgBusy || bgRunning) return;
+  try {
+    const cwd = new URL("..", import.meta.url);
+    execSync("git fetch -q origin main", { cwd, stdio: "ignore", timeout: 60_000 });
+    const head = execSync("git rev-parse HEAD", { cwd }).toString().trim(), remote = execSync("git rev-parse origin/main", { cwd }).toString().trim();
+    if (head === remote) return;
+    execSync("git merge --ff-only -q origin/main", { cwd, stdio: "ignore", timeout: 60_000 });
+    log(`updated ${head.slice(0, 7)} -> ${remote.slice(0, 7)}: restarting`);
+    process.exit(0);
+  } catch (e) { log("self-update failed:", (e as Error).message.slice(0, 120)); }
+}, 10 * 60_000);
 setInterval(fileIndexTick, 5 * 60_000);

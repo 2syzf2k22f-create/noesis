@@ -4,6 +4,23 @@ The relay is how Apollo answers on your Claude Pro plan instead of a paid API ke
 
 **What Apollo can do through it:** only the site tools in `src/core/tools.ts` (records, themes, navigation, panels, inbox, memory, undo). Claude Code is started with `--tools ""` (no Bash, no file access, no web) and `--strict-mcp-config` with only the `noesis` tool server. Apollo cannot touch the rest of your PC.
 
+## Raspberry Pi (recommended: the PC can be off)
+
+The Pi runs as the **main** relay: chats, reports, voice notes, scheduled tasks, Microsoft sync, reminders, Telegram. The PC relay, when it's on, switches itself to **PC helper** (PC actions, screen watches, builds) and stops keeping the PC awake. If the Pi goes quiet for a minute, the PC takes everything back over by itself. When Apollo on the Pi needs the PC (open Teams, read a file on it) and the PC is off, it tells you instead.
+
+Needs 64-bit Raspberry Pi OS (Lite is fine), a Pi 4 or 5 (4 GB+ is comfortable), and a network connection.
+
+```
+sudo apt-get update && sudo apt-get install -y git gh
+gh auth login            # GitHub.com > HTTPS > Login with a web browser: open the link on your phone, enter the code
+gh repo clone 2syzf2k22f-create/noesis ~/noesis
+cd ~/noesis && bash relay/pi/setup.sh
+```
+
+The script installs Node 22 and Claude Code, asks you to log Claude Code in once (`claude`, then open the link on your phone), asks for the Supabase secret key on the Pi itself (never paste it into a chat), and installs a service that starts on boot, restarts on crash and pulls new code from GitHub every 10 minutes.
+
+Useful: `journalctl -u noesis-relay -f` (live log), `sudo systemctl restart noesis-relay`.
+
 ## One-time setup (Windows)
 
 1. **Install Node.js 22 or newer** from https://nodejs.org (LTS).
