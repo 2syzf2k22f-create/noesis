@@ -1,4 +1,4 @@
-// Loads the bundled AQA past papers (public/refdata) into reference material, one paper per call:
+// Loads the bundled past papers (AQA Physics, OCR Maths + Further Maths, Edexcel Economics; public/refdata) into reference material, one paper per call:
 // a source + one searchable chunk per question (question, mark scheme, examiners' comments) + a questions row.
 // Idempotent: a paper whose ref_key is already in sources is skipped.
 import { connection, type NextRequest } from "next/server";
@@ -7,6 +7,10 @@ import { storeOr503 } from "@/core/api";
 
 type Q = { number: string; question: string; mark_scheme: string; examiner: string; marks: number | null; spec_code: string | null; topic: string | null };
 type Paper = { subject?: string; board?: string; source?: string; key: string; title: string; level: string; paper: string; ref: string; series: string; code: string; general_report: string; questions: Q[] };
+
+// The site is password-locked: fetching our own /refdata files must carry the caller's login, or the lock answers
+// with the login page and nothing ever loads.
+const auth = (req: NextRequest): RequestInit => ({ headers: { cookie: req.headers.get("cookie") ?? "" }, cache: "no-store" });
 
 async function loaded(s: Exclude<ReturnType<typeof storeOr503>, Response>) {
   const rows = await s.list("sources", { eq: { kind: "past paper" }, limit: 2000 }).catch(() => [] as Row[]);
@@ -17,7 +21,7 @@ export async function GET(req: NextRequest) {
   await connection();
   const s = storeOr503();
   if (s instanceof Response) return s;
-  const index = (await fetch(new URL("/refdata/index.json", req.url)).then((r) => r.json()).catch(() => [])) as { key: string; title: string }[];
+  const index = (await fetch(new URL("/refdata/index.json", req.url), auth(req)).then((r) => r.json()).catch(() => [])) as { key: string; title: string }[];
   const have = await loaded(s);
   return Response.json({ total: index.length, done: index.filter((p) => have.has(p.key)).length, todo: index.filter((p) => !have.has(p.key)).map((p) => p.key) });
 }
@@ -28,7 +32,7 @@ export async function POST(req: NextRequest) {
   const { key } = await req.json().catch(() => ({}));
   if (typeof key !== "string" || !/^(aqa-physics|ocr-maths|ocr-fm|edexcel-econ)-[0-9A-Za-z]+-[A-Za-z0-9]+$/.test(key)) return Response.json({ error: "bad key" }, { status: 400 });
   if ((await loaded(s)).has(key)) return Response.json({ ok: true, skipped: true });
-  const p = (await fetch(new URL(`/refdata/${key}.json`, req.url)).then((r) => r.json()).catch(() => null)) as Paper | null;
+  const p = (await fetch(new URL(`/refdata/${key}.json`, req.url), auth(req)).then((r) => r.json()).catch(() => null)) as Paper | null;
   if (!p) return Response.json({ error: "not found" }, { status: 404 });
   const subject = p.subject ?? "Physics", board = p.board ?? "AQA";
   const src = await s.insert("sources", { ref_key: key, url: `${p.source ?? "https://filestore.aqa.org.uk"} (${p.ref}, ${p.series})`, title: p.title, kind: "past paper", subject, board, topic: p.paper });
