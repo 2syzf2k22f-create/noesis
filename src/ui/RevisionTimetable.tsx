@@ -26,7 +26,7 @@ const dark = (c: string) => `color-mix(in srgb, ${c} 55%, #0b1020)`;
 const solidOf = (p: { status?: string; subject?: string }) => p.status === "missed" ? "#3f4552" : dark(colourOf(p.subject));
 const METHODS: [string, string][] = [["lesson", "Learn (lesson)"], ["questions", "Practice questions"], ["games", "Practice games (match, order, gaps, label)"], ["exam", "Exam questions"], ["past paper", "Past paper"], ["flashcards", "Flashcards"], ["blurt", "Blurt"], ["reviews", "Due reviews"], ["homework", "Homework"], ["notes", "Make notes"], ["reading", "Reading"], ["video", "Watch a revision video"], ["page", "Read the revision page"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const H0 = 7, H1 = 22, PX = 46; // 07:00-22:00, px per hour
+const H0 = 7, H1 = 24, PX = 46; // 07:00-midnight, px per hour
 const api = (b: object) => fetch("/api/revision", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
 const mins = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
 const hm = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
@@ -68,6 +68,34 @@ export function parseQuick(text: string, weekFrom: string) {
 }
 const todayIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 
+const CONTAINER = /school ?work|homework|free time|^study/i;
+type Laid = { kind: "busy" | "sess"; it: A; a: number; b: number; col: number; ncol: number; label?: string };
+/** One day's blocks with nothing drawn on top of anything else: a Schoolwork/Free-time block that has sessions in it
+ *  is cut around them (only the uncovered parts show), reminder boxes that repeat a timetable block are dropped,
+ *  and anything else that still overlaps sits side by side in lanes. */
+function layoutDay(busy: A[], sessions: A[], minsOf: (p: A) => number): Laid[] {
+  const ss: Laid[] = sessions.map((p) => { const a = mins(p.start_time); return { kind: "sess" as const, it: p, a, b: a + minsOf(p), col: 0, ncol: 1 }; });
+  const fixed = busy.filter((x) => x.table);
+  const out: Laid[] = [...ss];
+  for (const x of busy) {
+    const a = mins(x.start), b = Math.max(mins(x.end), a + 5);
+    if (!x.table) { if (fixed.some((f) => mins(f.start) < b && mins(f.end) > a)) continue; out.push({ kind: "busy", it: x, a, b, col: 0, ncol: 1 }); continue; }
+    if (x.table === "timetable" && CONTAINER.test(`${x.subject ?? ""} ${x.room ?? ""}`)) {
+      const inside = ss.filter((q) => q.a < b && q.b > a).sort((p, q) => p.a - q.a);
+      if (inside.length) { let cur = a; for (const q of inside) { if (q.a - cur >= 10) out.push({ kind: "busy", it: x, a: cur, b: q.a, col: 0, ncol: 1 }); cur = Math.max(cur, q.b); } if (b - cur >= 10) out.push({ kind: "busy", it: x, a: cur, b, col: 0, ncol: 1 }); continue; }
+    }
+    out.push({ kind: "busy", it: x, a, b, col: 0, ncol: 1 });
+  }
+  // lanes, on what's actually drawn (tiny blocks are drawn at least 14 min tall)
+  const vis = (l: Laid) => Math.max(l.b, l.a + 14);
+  out.sort((p, q) => p.a - q.a || vis(q) - vis(p));
+  let group: Laid[] = [], end = -1;
+  const flush = () => { const cols: number[] = []; for (const l of group) { let c = cols.findIndex((e) => e <= l.a); if (c < 0) { c = cols.length; cols.push(0); } cols[c] = vis(l); l.col = c; } for (const l of group) l.ncol = cols.length; group = []; };
+  for (const l of out) { if (l.a >= end && group.length) flush(); group.push(l); end = Math.max(end, vis(l)); }
+  if (group.length) flush();
+  return out;
+}
+
 export function RevisionTimetable() {
   const router = useRouter();
   const { changes } = useApollo();
@@ -93,6 +121,13 @@ export function RevisionTimetable() {
   const [rs, setRs] = useState<{ id: string; minutes: number } | null>(null);
   const resizing = useRef(false);
   const [quick, setQuick] = useState("");
+  const [clash, setClash] = useState<A | null>(null);
+  /** Before adding something with a time: ask about any clash, with advice and the next free slots. */
+  const checkClash = useCallback(async (o: { date: string; start: string; end: string; purpose: "study" | "event"; what: string; go: (slot?: A) => Promise<void> }) => {
+    const r = await api({ action: "clash", date: o.date, start: o.start, end: o.end, purpose: o.purpose }).catch(() => null);
+    if (!r || r.ok) return o.go();
+    setClash({ ...o, ...r });
+  }, []);
   const keep = (p: A) => ({ date: p.date, start_time: p.start_time, minutes: p.minutes, subject: p.subject, topic: p.topic, spec_code: p.spec_code, method: p.method, locked: p.locked, notes: p.notes, reason: p.reason });
   const add = useCallback(async (b: A, note = "added") => { const r = await api({ action: "add", ...b }); const id = r?.id ?? r?.row?.id; if (id) undo.current.push(() => api({ action: "delete", id })); setMsg(`${note} · Ctrl+Z to undo`); return r; }, []);
   const upd = useCallback(async (p: A, patch: A) => { const prev = Object.fromEntries(Object.keys(patch).map((k) => [k, p[k] ?? null])); await api({ action: "update", id: p.id, ...patch }); undo.current.push(() => api({ action: "update", id: p.id, ...prev })); }, []);
@@ -138,6 +173,22 @@ export function RevisionTimetable() {
     if (e.altKey || e.ctrlKey) await add({ ...keep(p), date, start_time: st, locked: true }, "Copied");
     else await upd(p, { date, start_time: st });
     reload();
+  };
+  const sessionBox = (p: A, top: number, lane: React.CSSProperties) => {
+                  const mm = rs && rs.id === p.id ? rs.minutes : Number(p.minutes ?? 45);
+    const h = Math.max(13, (mm / 60) * PX - 2), tiny = h < 30;
+    const c = colourOf(p.subject);
+    return (
+      <div key={p.id} draggable={p.status === "planned" && !rs} onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData("text/plain", p.id); e.dataTransfer.setData("noesis/offset", String(e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top)); e.dataTransfer.effectAllowed = "copyMove"; }} onPointerEnter={() => { hover.current.id = p.id; }} onPointerLeave={() => { if (hover.current.id === p.id) hover.current.id = undefined; }} onClick={() => setSel(p)} title={`${p.topic}\n${p.reason ?? ""}`}
+        style={{ position: "absolute", ...lane, top, height: h, borderRadius: 7, padding: tiny ? "0 6px" : "2px 6px", fontSize: tiny ? 10 : 11, lineHeight: tiny ? `${h}px` : 1.25, whiteSpace: tiny ? "nowrap" : undefined, textOverflow: "ellipsis", overflow: "hidden", cursor: "pointer", background: solidOf(p), color: "#f8fafc", borderLeft: `4px solid ${c}`, outline: p.status === "proposed" ? `2px dashed ${c}` : undefined, zIndex: 2, textDecoration: p.status === "missed" ? "line-through" : undefined }}>
+        <b>{p.status === "done" ? "✓ " : p.status === "partial" ? "◐ " : p.locked ? "🔒 " : ""}{p.subject ?? ""}</b> {p.start_time}{rs?.id === p.id ? ` · ${mm} min` : ""}{tiny ? " · " : <br />}{p.topic}{p.method ? <span style={{ opacity: 0.75 }}> · {p.method}</span> : null}
+        {p.status === "planned" && <div title="Drag to change length" onClick={(e) => e.stopPropagation()} draggable={false} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); resizing.current = true; const y0 = e.clientY, m0 = Number(p.minutes ?? 45); let cur = m0; setRs({ id: p.id, minutes: m0 });
+          const mv = (ev: PointerEvent) => { cur = Math.max(15, Math.round((m0 + ((ev.clientY - y0) / PX) * 60) / 15) * 15); setRs({ id: p.id, minutes: cur }); };
+          const up = async () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); resizing.current = false; if (cur !== m0) { await upd(p, { minutes: cur }); reload(); } setRs(null); };
+          window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); }}
+          style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 7, cursor: "ns-resize", background: `linear-gradient(transparent, color-mix(in srgb, ${c} 45%, transparent))` }} />}
+      </div>
+    );
   };
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -203,30 +254,19 @@ export function RevisionTimetable() {
                   const up = (ev: PointerEvent) => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); setGhost(null); const b = Math.max(a + 1, at(ev.clientY) + 1); const n = (b - a) * 15; setAdding({ date: dd, start: hm(a * 15 + H0 * 60), minutes: n > 15 ? n : undefined }); };
                   window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); }}
                 style={{ position: "relative", height: (H1 - H0) * PX, borderLeft: "1px solid var(--border)", backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX - 1}px, color-mix(in srgb, var(--border) 60%, transparent) ${PX}px)`, cursor: "copy" }}>
-                {(d.busy[dd] ?? []).map((b: A, i: number) => {
-                  const top = ((mins(b.start) - H0 * 60) / 60) * PX, height = Math.max(10, ((mins(b.end) - mins(b.start)) / 60) * PX);
+                {layoutDay(d.busy[dd] ?? [], d.sessions.filter((p: A) => p.date === dd && p.start_time), (p) => rs && rs.id === p.id ? rs.minutes : Number(p.minutes ?? 45)).map((l, i) => {
+                  const top = ((l.a - H0 * 60) / 60) * PX, lane = { left: `calc(${(l.col / l.ncol) * 100}% + 2px)`, width: `calc(${100 / l.ncol}% - 4px)` };
+                  if (l.kind === "sess") return sessionBox(l.it, top, lane);
+                  const b = l.it, height = Math.max(11, ((l.b - l.a) / 60) * PX - 1), tiny = height < 24;
+                  const name = b.table === "events" ? `${b.kind === "exam" ? "📝" : "📌"} ${b.why}` : b.table && !NOT_SCHOOL.test(`${b.subject} ${b.room ?? ""}`) ? `🏫 ${b.why}` : b.why;
+                  const when = l.a === mins(b.start) && l.b === mins(b.end) ? `${b.start}–${b.end}` : `${hm(l.a)}–${hm(l.b)}`;
+                  const box: React.CSSProperties = { position: "absolute", ...lane, top, height, borderRadius: tiny ? 4 : 6, fontSize: tiny ? 9.5 : 10, lineHeight: tiny ? `${height - 2}px` : 1.25, padding: tiny ? "0 4px" : "1px 5px", overflow: "hidden", whiteSpace: tiny ? "nowrap" : undefined, textOverflow: "ellipsis", zIndex: 1 };
                   if (b.table) { const c = b.table === "events" ? KIND_COLOR[b.kind] ?? "#eab308" : colourOf(b.subject, b.room);
-                    return <div key={i} onClick={() => setEdit({ ...b, date: dd })} title={b.table === "events" ? `${b.kind}: ${b.why} (click to edit)` : `Lesson: ${b.why}${b.room ? ` · ${b.room}` : ""} (click to edit)`} style={{ position: "absolute", left: 2, right: 2, top, height, borderRadius: 6, fontSize: 10, padding: "1px 5px", overflow: "hidden", cursor: "pointer", background: c, color: "#0b1020", border: "1px solid #0b1020", zIndex: 1 }}>
-                      <b>{b.table === "events" ? `${b.kind === "exam" ? "📝" : "📌"} ${b.why}` : NOT_SCHOOL.test(`${b.subject} ${b.room ?? ""}`) ? b.why : `🏫 ${b.why}`}</b> <span style={{ opacity: 0.75 }}>{b.start}–{b.end}{b.room ? ` · ${b.room}` : ""}{b.location ? ` · ${b.location}` : ""}</span></div>; }
-                  return <div key={i} title={b.why} style={{ position: "absolute", left: 2, right: 2, top, height, background: "#334155", color: "#e2e8f0", borderRadius: 6, fontSize: 10, padding: "1px 4px", pointerEvents: "none", overflow: "hidden" }}>{b.why}</div>;
+                    return <div key={`b${i}`} onClick={() => setEdit({ ...b, date: dd })} title={`${b.why} ${b.start}–${b.end}${b.room ? ` · ${b.room}` : ""}${b.location ? ` · ${b.location}` : ""} (click to edit)`} style={{ ...box, cursor: "pointer", background: c, color: "#0b1020", border: "1px solid #0b1020" }}>
+                      <b>{name}</b> <span style={{ opacity: 0.75 }}>{tiny ? b.start : <>{when}{b.room && !CONTAINER.test(String(b.room)) ? ` · ${b.room}` : ""}{b.location ? ` · ${b.location}` : ""}</>}</span></div>; }
+                  return <div key={`b${i}`} title={b.why} style={{ ...box, background: "#334155", color: "#e2e8f0", pointerEvents: "none" }}>{b.why}</div>;
                 })}
                 {ghost?.date === dd && <div style={{ position: "absolute", left: 3, right: 3, top: (ghost.a / 4) * PX, height: ((ghost.b - ghost.a) / 4) * PX, borderRadius: 7, border: "2px dashed var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)", fontSize: 11, padding: 3, pointerEvents: "none" }}>{hm(ghost.a * 15 + H0 * 60)} · {(ghost.b - ghost.a) * 15} min</div>}
-                {d.sessions.filter((p: A) => p.date === dd && p.start_time).map((p: A) => {
-                  const mm = rs && rs.id === p.id ? rs.minutes : Number(p.minutes ?? 45);
-                  const top = ((mins(p.start_time) - H0 * 60) / 60) * PX, h = Math.max(18, (mm / 60) * PX - 2);
-                  const c = colourOf(p.subject);
-                  return (
-                    <div key={p.id} draggable={p.status === "planned" && !rs} onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData("text/plain", p.id); e.dataTransfer.setData("noesis/offset", String(e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top)); e.dataTransfer.effectAllowed = "copyMove"; }} onPointerEnter={() => { hover.current.id = p.id; }} onPointerLeave={() => { if (hover.current.id === p.id) hover.current.id = undefined; }} onClick={() => setSel(p)} title={`${p.topic}\n${p.reason ?? ""}`}
-                      style={{ position: "absolute", left: 3, right: 3, top, height: h, borderRadius: 7, padding: "2px 6px", fontSize: 11, lineHeight: 1.25, overflow: "hidden", cursor: "pointer", background: solidOf(p), color: "#f8fafc", borderLeft: `4px solid ${c}`, outline: p.status === "proposed" ? `2px dashed ${c}` : undefined, zIndex: 2, textDecoration: p.status === "missed" ? "line-through" : undefined }}>
-                      <b>{p.status === "done" ? "✓ " : p.status === "partial" ? "◐ " : p.locked ? "🔒 " : ""}{p.subject ?? ""}</b> {p.start_time}{rs?.id === p.id ? ` · ${mm} min` : ""}<br />{p.topic}{p.method ? <span style={{ opacity: 0.75 }}> · {p.method}</span> : null}
-                      {p.status === "planned" && <div title="Drag to change length" onClick={(e) => e.stopPropagation()} draggable={false} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); resizing.current = true; const y0 = e.clientY, m0 = Number(p.minutes ?? 45); let cur = m0; setRs({ id: p.id, minutes: m0 });
-                        const mv = (ev: PointerEvent) => { cur = Math.max(15, Math.round((m0 + ((ev.clientY - y0) / PX) * 60) / 15) * 15); setRs({ id: p.id, minutes: cur }); };
-                        const up = async () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); resizing.current = false; if (cur !== m0) { await upd(p, { minutes: cur }); reload(); } setRs(null); };
-                        window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up); }}
-                        style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 7, cursor: "ns-resize", background: `linear-gradient(transparent, color-mix(in srgb, ${c} 45%, transparent))` }} />}
-                    </div>
-                  );
-                })}
               </div>
             ))}
           </div>
@@ -258,13 +298,52 @@ export function RevisionTimetable() {
       </details>
       {sel && <SessionCard p={sel} onClose={() => setSel(null)} onStart={() => start(sel)} onChanged={() => { setSel(null); reload(); }} onGo={(h) => router.push(h)} onCopy={(dates) => void many(dates.map((dt) => () => add({ ...keep(sel), date: dt, locked: true })), `Copied to ${dates.length} more day${dates.length > 1 ? "s" : ""}`).then(() => setSel(null))} />}
       {edit && <EditFixed b={edit} tests={d.tests ?? []} onClose={() => setEdit(null)} onDone={(m) => { setEdit(null); setMsg(m); reload(); }} />}
-      {adding && <AddSession at={adding} recent={d.sessions} onClose={() => setAdding(null)} onFixed={async (table, data, m) => { await rec("create", table, data); setAdding(null); setMsg(m); reload(); }} onAdd={async (rows) => { await many(rows.map((r) => () => add(r)), rows.length > 1 ? `Added ${rows.length} sessions` : `Added ${rows[0].topic}`); setAdding(null); }} />}
+      {adding && <AddSession at={adding} recent={d.sessions} onClose={() => setAdding(null)}
+        onFixed={(table, data: A, m) => {
+          const save = async (x: A) => { await rec("create", table, x); setAdding(null); setMsg(m); reload(); };
+          if (table !== "events" && !data.only_date) return void save(data); // repeating lessons: no single date to check
+          const date = table === "events" ? new Date(data.at).toLocaleDateString("en-CA", { timeZone: "Europe/London" }) : data.only_date;
+          const t = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
+          const start = table === "events" ? t(data.at) : data.start, end = table === "events" ? t(data.end_at) : data.end;
+          const move = (sl: A) => { const len = mins(end) - mins(start), e = hm(mins(sl.start) + len); return table === "events" ? { ...data, at: new Date(`${sl.date}T${sl.start}:00`).toISOString(), end_at: new Date(`${sl.date}T${e}:00`).toISOString() } : { ...data, only_date: sl.date, day: dowOf(sl.date), start: sl.start, end: e }; };
+          void checkClash({ date, start, end, purpose: "event", what: table === "events" ? data.title : data.subject, go: (sl) => save(sl ? move(sl) : data) });
+        }}
+        onAdd={(rows) => {
+          const go = async (x: A[]) => { await many(x.map((r) => () => add(r)), x.length > 1 ? `Added ${x.length} sessions` : `Added ${x[0].topic}`); setAdding(null); };
+          const r = rows[0]; if (rows.length !== 1 || !r.start_time) return void go(rows);
+          void checkClash({ date: r.date, start: r.start_time, end: hm(mins(r.start_time) + Number(r.minutes ?? 45)), purpose: "study", what: `${r.subject ?? ""} ${r.topic ?? ""}`.trim(), go: (sl) => go([sl ? { ...r, date: sl.date, start_time: sl.start } : r]) });
+        }} />}
+      {clash && <ClashDialog c={clash} onClose={() => setClash(null)} />}
       {gen && <GeneratePanel s={d.settings} onClose={() => setGen(false)} onDone={(r) => { setGen(false); setMsg(`Made ${r.created} sessions (${r.from} to ${r.to}). Top priorities: ${r.top?.slice(0, 3).map((t: A) => `${t.subject} ${t.topic}`).join(", ")}.`); reload(); }} />}
     </div>
   );
 }
 const Stat = ({ k, v }: { k: string; v: string }) => <div style={{ padding: 10, borderRadius: 12, background: "var(--surface)" }}><span className="label">{k}</span><div style={{ fontSize: 22, fontWeight: 650 }}>{v}</div></div>;
 
+const nice = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+function ClashDialog({ c, onClose }: { c: A; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async (sl?: A) => { setBusy(true); await c.go(sl); setBusy(false); onClose(); };
+  const len = mins(c.end) - mins(c.start);
+  const hard = c.clashes.filter((x: A) => x.type === "hard"), ft = c.clashes.filter((x: A) => x.type === "free_time");
+  const slots: A[] = [...(c.slots?.next ?? []), ...(c.slots?.biggest && !(c.slots.next ?? []).some((x: A) => x.date === c.slots.biggest.date && x.start === c.slots.biggest.start) ? [c.slots.biggest] : [])];
+  const kindName: Record<string, string> = { free: "nothing planned", schoolwork: "Schoolwork time", free_period: "free period", free_time: "your free time" };
+  return (
+    <Modal title={`${c.what || "This"} clashes`} onClose={onClose}>
+      <div style={{ display: "grid", gap: 4 }}>{c.clashes.map((x: A, i: number) => <div key={i}>{x.type === "free_time" ? "🟢" : "⛔"} <b>{x.what}</b> {x.start}–{x.end}{x.type === "free_time" ? " (free time)" : ""}</div>)}</div>
+      <small className="label">{hard.length ? `It overlaps ${hard.map((x: A) => x.what).join(", ")}. Best: move it to a free slot below.` : ""}{ft.length ? `${hard.length ? " " : ""}${c.only_free_time ? "It only takes" : "It also takes"} ${len} min of your free time. Fine if you'd rather get it done; otherwise pick a slot below.` : ""}</small>
+      {c.only_free_time && <button className="pill" data-active="true" disabled={busy} onClick={() => void run()}>Yes, use {len} min of my free time</button>}
+      {slots.length > 0 && <div style={{ display: "grid", gap: 4 }}><b style={{ fontSize: 13 }}>Free slots that fit ({len} min)</b>
+        {slots.map((sl, i) => <button key={i} className="pill" disabled={busy} style={{ justifySelf: "start" }} onClick={() => void run(sl)}>{nice(sl.date)} {sl.start}–{sl.end} · {kindName[sl.kind] ?? sl.kind}{sl === c.slots?.biggest ? " · biggest gap" : ""}</button>)}</div>}
+      {!slots.length && (c.slots?.free_time ?? []).length > 0 && <div style={{ display: "grid", gap: 4 }}><b style={{ fontSize: 13 }}>No free slot this week, only free time:</b>
+        {c.slots.free_time.map((sl: A, i: number) => <button key={i} className="pill" disabled={busy} style={{ justifySelf: "start" }} onClick={() => void run(sl)}>Use free time {nice(sl.date)} {sl.start}–{hm(mins(sl.start) + len)}</button>)}</div>}
+      <div className={u.row} style={{ gap: 6 }}>
+        <button className="pill" disabled={busy} onClick={() => void run()}>Add anyway (overlap)</button>
+        <button className="pill" onClick={onClose}>Cancel</button>
+      </div>
+    </Modal>
+  );
+}
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,.5)", display: "grid", placeItems: "center" }}>
@@ -346,14 +425,24 @@ function SchoolworkFocus({ date, tests, onDone }: { date: string; tests: A[]; on
 }
 function EditFixed({ b, tests, onClose, onDone }: { b: A; tests: A[]; onClose: () => void; onDone: (msg: string) => void }) {
   const isEv = b.table === "events";
+  const oneOff = !!b.only_date;
+  const [once, setOnce] = useState<boolean>(!!b.date); // timetable rows: edit just this date by default
   const [f, setF] = useState<A>(() => isEv ? { title: b.why, kind: b.kind ?? "event", subject: b.subject ?? "", location: b.location ?? "", date: b.date, start: b.start, end: b.end } : { subject: b.subject ?? "Maths", day: Number(b.day), start: b.start, end: b.end, room: b.room ?? "", week: b.week ?? "" });
   const save = async () => {
     if (isEv) { const at = new Date(`${f.date}T${f.start}:00`); const end = new Date(`${f.date}T${f.end}:00`); await rec("update", "events", { title: f.title, kind: f.kind, subject: f.subject || null, location: f.location || null, at: at.toISOString(), end_at: end.toISOString() }, b.id); onDone(`Updated ${f.title}`); }
-    else { await rec("update", "timetable", { subject: f.subject, day: Number(f.day), start: f.start, end: f.end, room: f.room || null, week: f.week || null }, b.id); onDone(`Updated ${f.subject} lesson (every week)`); }
+    else if (once) { await api({ action: "timetable_once", id: b.id, date: b.date, patch: { subject: f.subject, start: f.start, end: f.end, room: f.room || null } }); onDone(`Changed ${f.subject} on ${nice(b.date)} only`); }
+    else { await rec("update", "timetable", { subject: f.subject, day: Number(f.day), start: f.start, end: f.end, room: f.room || null, week: f.week || null }, b.id); onDone(`Updated ${f.subject} (every week)`); }
   };
-  const remove = async () => { if (!confirm(isEv ? `Delete ${b.why}?` : `Delete this ${b.why} lesson from every week?`)) return; await rec("delete", b.table, undefined, b.id); onDone(`Deleted ${b.why}`); };
+  const remove = async () => {
+    if (!isEv && once) { await api({ action: "timetable_once", id: b.id, date: b.date, remove: true }); onDone(`Removed ${b.why} on ${nice(b.date)} only`); return; }
+    if (!confirm(isEv ? `Delete ${b.why}?` : `Delete ${b.why} from every week?`)) return; await rec("delete", b.table, undefined, b.id); onDone(`Deleted ${b.why}`);
+  };
   return (
-    <Modal title={isEv ? `Edit ${f.kind}` : "Edit lesson (repeats every week)"} onClose={onClose}>
+    <Modal title={isEv ? `Edit ${f.kind}` : oneOff ? `Edit ${b.why} (${nice(b.date)} only)` : `Edit ${b.why}`} onClose={onClose}>
+      {!isEv && !oneOff && b.date && <div className={u.row} style={{ gap: 4 }}>
+        <button className="pill" data-active={once} onClick={() => setOnce(true)}>Just {nice(b.date)}</button>
+        <button className="pill" data-active={!once} onClick={() => setOnce(false)}>Every week</button>
+      </div>}
       {isEv ? <>
         <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Title" style={field} />
         <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
@@ -366,11 +455,11 @@ function EditFixed({ b, tests, onClose, onDone }: { b: A; tests: A[]; onClose: (
         </div></> : <>
         <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{LESSON_SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${colourOf(sj)}` }}>{sj}</button>)}</div>
         <div className={u.row} style={{ gap: 6, flexWrap: "wrap" }}>
-          <select value={f.day} onChange={(e) => setF({ ...f, day: Number(e.target.value) })} style={field}>{DAYS.map((x, i) => <option key={x} value={i + 1}>{x}</option>)}</select>
+          {!once && <select value={f.day} onChange={(e) => setF({ ...f, day: Number(e.target.value) })} style={field}>{DAYS.map((x, i) => <option key={x} value={i + 1}>{x}</option>)}</select>}
           <input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} style={field} />
           <input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} style={field} />
           <input value={f.room} onChange={(e) => setF({ ...f, room: e.target.value })} placeholder="Room" style={field} />
-          <select value={f.week} onChange={(e) => setF({ ...f, week: e.target.value })} style={field}><option value="">Every week</option><option value="A">Week A only</option><option value="B">Week B only</option></select>
+          {!once && <select value={f.week} onChange={(e) => setF({ ...f, week: e.target.value })} style={field}><option value="">Every week</option><option value="A">Week A only</option><option value="B">Week B only</option></select>}
         </div></>}
       <div className={u.row} style={{ gap: 6 }}>
         <button className="pill" data-active="true" onClick={() => void save()}>Save</button>
@@ -382,7 +471,7 @@ function EditFixed({ b, tests, onClose, onDone }: { b: A; tests: A[]; onClose: (
 }
 function AddSession({ at, recent, onClose, onAdd, onFixed }: { at: { date: string; start: string; minutes?: number; preset?: A }; recent: A[]; onClose: () => void; onAdd: (rows: A[]) => void; onFixed: (table: string, data: object, msg: string) => void }) {
   const [mode, setMode] = useState<"session" | "lesson" | "event">("session");
-  const [fx, setFx] = useState<A>({ subject: "Maths", room: "", week: "", title: "", kind: "exam", location: "" });
+  const [fx, setFx] = useState<A>({ subject: "Maths", room: "", week: "once", title: "", kind: "exam", location: "" });
   const [f, setF] = useState(() => ({ subject: "Maths", topic: "", spec_code: "", method: "questions", minutes: at.minutes ?? 45, start_time: at.start, date: at.date, locked: true, ...(at.preset ?? {}) }));
   const [repeat, setRepeat] = useState(0), [days, setDays] = useState<number[]>([]);
   const [sug, setSug] = useState<A[]>([]);
@@ -404,7 +493,7 @@ function AddSession({ at, recent, onClose, onAdd, onFixed }: { at: { date: strin
           <select value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} style={field}>{[...new Set([30, 35, 40, 45, 50, 55, 60, 70, 90, 100, 120, 180, f.minutes])].sort((x, y) => x - y).map((x) => <option key={x} value={x}>{x} min</option>)}</select>
           {mode === "lesson" ? <>
             <input value={fx.room} onChange={(e) => setFx({ ...fx, room: e.target.value })} placeholder="Room" style={field} />
-            <select value={fx.week} onChange={(e) => setFx({ ...fx, week: e.target.value })} style={field}><option value="">Every week</option><option value="A">Week A only</option><option value="B">Week B only</option></select>
+            <select value={fx.week} onChange={(e) => setFx({ ...fx, week: e.target.value })} style={field}><option value="once">This date only</option><option value="">Every week</option><option value="A">Week A only</option><option value="B">Week B only</option></select>
           </> : <>
             <select value={fx.kind} onChange={(e) => setFx({ ...fx, kind: e.target.value })} style={field}>{["exam", "deadline", "event", "trip"].map((k) => <option key={k}>{k}</option>)}</select>
             <select value={fx.subject} onChange={(e) => setFx({ ...fx, subject: e.target.value })} style={field}><option value="">No subject</option>{SUBJ.map((x) => <option key={x}>{x}</option>)}</select>
@@ -414,10 +503,10 @@ function AddSession({ at, recent, onClose, onAdd, onFixed }: { at: { date: strin
         <div className={u.row} style={{ gap: 6 }}>
           <button className="pill" data-active="true" disabled={mode === "event" && !fx.title.trim()} onClick={() => {
             const end = hm(mins(f.start_time) + Number(f.minutes));
-            if (mode === "lesson") onFixed("timetable", { day: dowOf(f.date), start: f.start_time, end, subject: fx.subject, room: fx.room || null, week: fx.week || null }, `Added ${fx.subject} lesson every ${DAYS[dowOf(f.date) - 1]} ${f.start_time}`);
+            if (mode === "lesson") onFixed("timetable", { day: dowOf(f.date), start: f.start_time, end, subject: fx.subject, room: fx.room || null, week: fx.week === "once" ? null : fx.week || null, ...(fx.week === "once" ? { only_date: f.date } : {}) }, fx.week === "once" ? `Added ${fx.subject} on ${nice(f.date)} ${f.start_time}` : `Added ${fx.subject} every ${DAYS[dowOf(f.date) - 1]} ${f.start_time}`);
             else onFixed("events", { title: fx.title.trim(), kind: fx.kind, subject: fx.subject || null, location: fx.location || null, at: new Date(`${f.date}T${f.start_time}:00`).toISOString(), end_at: new Date(`${f.date}T${end}:00`).toISOString() }, `Added ${fx.kind}: ${fx.title}`);
           }}>Add {mode === "lesson" ? "lesson" : fx.kind}</button>
-          <small className="label">{mode === "lesson" ? "Lessons repeat every week; the generator plans revision around them." : "Exams show on the grid and in Tests; click one to plan revision before it."}</small>
+          <small className="label">{mode === "lesson" ? "Pick This date only for a one-off, or repeat it every week (or Week A/B)." : "Exams show on the grid and in Tests; click one to plan revision before it."}</small>
         </div>
       </> : <>
       <div className={u.row} style={{ gap: 4, flexWrap: "wrap" }}>{SUBJ.map((sj) => <button key={sj} className="pill" data-active={f.subject === sj} onClick={() => setF({ ...f, subject: sj })} style={{ borderLeft: `3px solid ${COLOR[sj]}` }}>{sj}</button>)}</div>

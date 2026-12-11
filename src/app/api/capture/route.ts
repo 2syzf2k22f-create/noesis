@@ -12,7 +12,7 @@ export async function GET() {
   const st = await s.get("settings", "main").catch(() => null);
   const { anchorOf, weekOf } = await import("@/core/schoolWeek");
   const wk = weekOf(new Date(`${date}T12:00:00Z`), anchorOf(st?.data));
-  const today = (await s.list("timetable", { limit: 500 })).filter((l) => Number(l.day) === dowOf(date) && (!l.week || l.week === wk)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  const today = (await s.list("timetable", { limit: 500 })).filter((l) => Number(l.day) === dowOf(date) && (!l.week || l.week === wk) && (!l.only_date || String(l.only_date).slice(0, 10) === date) && !((l.skip_dates ?? []) as string[]).includes(date)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
   const cur = today.find((l) => l.start <= hm && hm <= l.end) ?? [...today].reverse().find((l) => l.start <= hm) ?? null;
   return Response.json({ lesson: cur ? { subject: cur.subject, start: cur.start, end: cur.end, room: cur.room } : null, date });
 }

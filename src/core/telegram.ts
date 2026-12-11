@@ -28,12 +28,12 @@ export async function changesOn(store: Store, date: string): Promise<Change[]> {
     store.list("events", { limit: 1000 }).catch(() => [] as Row[]),
     store.get("settings", "main").catch(() => null),
   ]);
-  const { anchorOf, weekOf, normWeek } = await import("./schoolWeek");
+  const { anchorOf, weekOf, normWeek, onDate } = await import("./schoolWeek");
   const wk = weekOf(new Date(`${date}T12:00:00Z`), anchorOf(st?.data));
   const dow = ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
   const out: Change[] = [];
   for (const l of tt) {
-    if (Number(l.day) !== dow) continue;
+    if (Number(l.day) !== dow || !onDate(l, date)) continue;
     const w = normWeek(l.week); if (w && w !== wk) continue;
     const subject = String(l.subject ?? "Lesson"), room = String(l.room ?? "").trim();
     // sub-steps: "Alarm 7:10 · shower 7:25 · breakfast 7:38" -> one change each

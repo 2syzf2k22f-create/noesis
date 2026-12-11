@@ -9,7 +9,7 @@ import { useApollo } from "@/shell/apollo";
 import type { BlockCtx } from "./Blocks";
 import { usePersist } from "./usePersist";
 import { useSchoolWeek } from "./useSchoolWeek";
-import { inWeek, type Wk } from "@/core/schoolWeek";
+import { inWeek, onDate, type Wk } from "@/core/schoolWeek";
 import { useTests } from "./UpcomingTests";
 import u from "./ui.module.css";
 
@@ -30,7 +30,6 @@ export function Timetable({ p, ctx }: { p: P; ctx: BlockCtx }) {
   const shown: Wk | null = pick === "both" ? null : pick ?? wk?.current ?? null;
   const twoWeek = all.some((r) => r.week);
   // the week grid follows the toggle; today / now-next always use the real current week
-  const rows = all.filter((r) => inWeek(r, p.view === "week" ? shown : wk?.current ?? null));
   const [now, setNow] = useState<Date | null>(null);
   const [tests] = useTests();
   // the calendar date of weekday d in the displayed week (this week, or next week when the other letter is shown)
@@ -39,6 +38,8 @@ export function Timetable({ p, ctx }: { p: P; ctx: BlockCtx }) {
     const mon = new Date(now); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7) + (shown && wk && shown !== wk.current && p.view === "week" ? 7 : 0));
     const x = new Date(mon); x.setDate(mon.getDate() + d - 1); return x.toLocaleDateString("en-CA");
   };
+  // single-date edits: one-off rows only in their week, skipped dates hidden
+  const rows = all.filter((r) => inWeek(r, p.view === "week" ? shown : wk?.current ?? null) && (!now || onDate(r, dateOf(Number(r.day)))));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const testsOn = (d: number): any[] => (tests?.upcoming ?? []).filter((t: { date: string }) => t.date === dateOf(d));
   const testFor = (r: Row, d: number) => testsOn(d).find((t) => String(t.subject).toLowerCase() === String(r.subject).toLowerCase() && (!t.start_time || (t.start_time >= r.start && t.start_time < r.end)));

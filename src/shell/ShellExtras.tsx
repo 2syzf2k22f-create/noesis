@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import s from "./dock.module.css";
-import { inWeek } from "@/core/schoolWeek";
+import { inWeek, onDate, todayUk } from "@/core/schoolWeek";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = { id: string; [k: string]: any };
@@ -80,7 +80,7 @@ export function ShellExtras({ paneMode = false }: { paneMode?: boolean }) {
       setHm(hmNow());
       const [tt, hw] = await data([{ table: "timetable", limit: 300 }, { table: "homework", where: { status: "to do" }, limit: 100 }]);
       const wk = await fetch("/api/school-week").then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      const today = ((tt?.rows ?? []) as Row[]).filter((l) => Number(l.day) === todayNum() && inWeek(l, wk?.current ?? null)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+      const today = ((tt?.rows ?? []) as Row[]).filter((l) => Number(l.day) === todayNum() && inWeek(l, wk?.current ?? null) && onDate(l, todayUk())).sort((a, b) => String(a.start).localeCompare(String(b.start)));
       setLessons(today);
       // reminders
       for (const h of (hw?.rows ?? []) as Row[]) {

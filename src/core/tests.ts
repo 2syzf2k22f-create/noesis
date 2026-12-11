@@ -1,7 +1,7 @@
 // Upcoming tests: lesson matching (Week A/B), readiness from the spec, automatic reminders, a revision plan
 // around study hours, clash warnings and calendar export. Every number here is computed, never typed.
 import { nowIso, type Row, type Store } from "./store";
-import { anchorOf, inWeek, weekOf } from "./schoolWeek";
+import { anchorOf, inWeek, onDate, weekOf } from "./schoolWeek";
 import { hasEvidence, specWithEvidence, type SpecRow } from "./spec";
 
 export const STUDY_HOURS_DEFAULT = [{ day: 1, start: "16:45", end: "17:45" }, { day: 3, start: "17:45", end: "18:45" }, { day: 6, start: "15:00", end: "16:00" }, { day: 7, start: "13:00", end: "14:00" }];
@@ -23,7 +23,7 @@ export const daysUntil = (date: string) => Math.round((Date.parse(`${date}T00:00
 export async function lessonFor(store: Store, subject: string, date: string, time?: string | null) {
   const st = await store.get("settings", "main").catch(() => null);
   const wk = weekOf(new Date(`${date}T12:00:00Z`), anchorOf(st?.data));
-  const rows = (await store.list("timetable", { limit: 500 })).filter((t) => Number(t.day) === dowOf(date) && inWeek(t, wk) && String(t.subject ?? "").toLowerCase() === subject.toLowerCase());
+  const rows = (await store.list("timetable", { limit: 500 })).filter((t) => Number(t.day) === dowOf(date) && inWeek(t, wk) && onDate(t, date) && String(t.subject ?? "").toLowerCase() === subject.toLowerCase());
   rows.sort((a, b) => String(a.start).localeCompare(String(b.start)));
   return { week: wk, lesson: (time ? rows.find((r) => r.start <= time && r.end > time) : null) ?? rows[0] ?? null };
 }

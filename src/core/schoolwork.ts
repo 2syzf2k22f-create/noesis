@@ -242,7 +242,7 @@ async function signature(store: Store) {
   const parts = [today(),
     openHw.map((h) => `${h.id}:${h.status}:${h.due_at}:${h.my_minutes ?? h.est_minutes ?? ""}`).sort().join(","),
     openTests.map((t) => `${t.id}:${t.date}:${t.start_time}:${t.prep_minutes ?? ""}`).sort().join(","),
-    tt.filter((l) => /school ?work|homework|study/i.test(`${l.subject} ${l.room}`)).map((l) => `${l.id}:${l.day}:${l.start}:${l.end}:${l.room}:${l.week}`).sort().join(","),
+    tt.filter((l) => /school ?work|homework|study/i.test(`${l.subject} ${l.room}`)).map((l) => `${l.id}:${l.day}:${l.start}:${l.end}:${l.room}:${l.week}:${l.only_date ?? ""}:${(l.skip_dates ?? []).join("|")}`).sort().join(","),
     plan.filter((p) => p.source !== "schoolwork" || p.locked || p.status !== "planned").map((p) => `${p.id}:${p.status}:${p.date}:${p.start_time}`).sort().join(","),
   ];
   return createHash("sha1").update(parts.join("|")).digest("hex").slice(0, 16);
@@ -251,7 +251,7 @@ async function signature(store: Store) {
 /** Re-plan only when something it depends on has changed (cheap to call often). */
 export async function ensureSchoolwork(store: Store, force = false) {
   const st = (await store.get("settings", "main").catch(() => null))?.data ?? {};
-  if (st.auto_schoolwork === false) return null;
+  if (st.auto_schoolwork !== true) return null; // off unless Reg turns it back on (he asked for no auto-allocation)
   if (!force && st.schoolwork_sig && st.schoolwork_sig === (await signature(store))) return null;
   return allocateSchoolwork(store);
 }
@@ -270,5 +270,5 @@ export async function schoolworkSummary(store: Store) {
     const n = next((p) => p.test_id === t.id);
     return { id: t.id, title: t.title, subject: t.subject, date: t.date, start_time: t.start_time, prep_minutes: t.prep_minutes ?? null, est: estimateTestPrep(t), via_homework: links.get(t.id) ?? 0, need: Math.max(0, testMinutes(t) - (links.get(t.id) ?? 0)), done: doneFor(plan, `test:${t.id}`, t.id), planned: future.filter((p) => p.test_id === t.id).reduce((a, p) => a + Number(p.minutes ?? 0), 0), next: n ? `${n.date} ${n.start_time}` : null };
   });
-  return { homework: hw, tests, last: st?.data?.schoolwork_last ?? null, auto: st?.data?.auto_schoolwork !== false };
+  return { homework: hw, tests, last: st?.data?.schoolwork_last ?? null, auto: st?.data?.auto_schoolwork === true };
 }

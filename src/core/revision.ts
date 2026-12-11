@@ -20,7 +20,7 @@ export const DEFAULT_REVISION: RevisionSettings = {
   availability: { "1": [{ start: "16:45", end: "18:15" }, { start: "19:15", end: "20:45" }], "2": [{ start: "17:30", end: "18:30" }, { start: "19:30", end: "20:45" }], "3": [{ start: "17:45", end: "19:15" }, { start: "19:45", end: "20:45" }], "4": [{ start: "17:30", end: "18:30" }, { start: "19:30", end: "20:45" }], "5": [{ start: "16:45", end: "18:00" }], "6": [{ start: "10:00", end: "12:30" }, { start: "15:00", end: "17:30" }], "7": [{ start: "10:30", end: "12:30" }, { start: "13:00", end: "15:00" }] },
   session_min: 45, break_min: 10, max_per_day_min: 180, rest_days: [], strategy: "balanced",
   subject_weights: { Maths: 1, "Further Maths": 1, Physics: 1, Economics: 1 },
-  methods: ["lesson", "questions", "games", "exam", "flashcards", "blurt", "past paper"], include_sr: true, include_homework: true, days_ahead: 14, earliest: "07:00", latest: "21:30",
+  methods: ["lesson", "questions", "games", "exam", "flashcards", "blurt", "past paper"], include_sr: false, include_homework: true, days_ahead: 14, earliest: "07:00", latest: "21:30",
 };
 export async function revisionSettings(store: Store): Promise<RevisionSettings> {
   const d = (await store.get("settings", "main").catch(() => null))?.data ?? {};
@@ -40,13 +40,13 @@ async function busyMap(store: Store, from: string, to: string, exclude = new Set
     store.list("recurring_reminders", { limit: 100 }).catch(() => [] as Row[]), store.list("plan_items", { limit: 3000 }).catch(() => [] as Row[]),
     store.get("settings", "main").catch(() => null),
   ]);
-  const { anchorOf, weekOf } = await import("./schoolWeek");
+  const { anchorOf, weekOf, onDate } = await import("./schoolWeek");
   const anchor = anchorOf(st?.data);
   const busy = new Map<string, [number, number, string, Record<string, unknown>?][]>();
   const add = (d: string, a: number, b: number, why: string, meta?: Record<string, unknown>) => busy.set(d, [...(busy.get(d) ?? []), [a, b, why, meta]]);
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wk = weekOf(new Date(`${d}T12:00:00Z`), anchor);
-    for (const l of tt) if (Number(l.day) === dowOf(d) && (!l.week || l.week === wk)) add(d, mins(l.start), mins(l.end), String(l.subject ?? "lesson"), { kind: "lesson", table: "timetable", id: l.id, subject: l.subject, room: l.room, day: l.day, week: l.week ?? null, free: /^free$/i.test(String(l.subject ?? "")) });
+    for (const l of tt) if (Number(l.day) === dowOf(d) && (!l.week || l.week === wk) && onDate(l, d)) add(d, mins(l.start), mins(l.end), String(l.subject ?? "lesson"), { kind: "lesson", table: "timetable", id: l.id, subject: l.subject, room: l.room, day: l.day, week: l.week ?? null, only_date: l.only_date ?? null, skip_dates: l.skip_dates ?? [], free: /^free$/i.test(String(l.subject ?? "")) });
     for (const r of rr) if (r.active !== false && Number(r.weekday) === dowOf(d) && r.kind !== "study") add(d, mins(r.start), r.end_time ? mins(r.end_time) : mins(r.start) + 60, r.label, { kind: "reminder" });
   }
   for (const e of ev) {
@@ -143,7 +143,7 @@ export async function generateRevision(store: Store, over: Partial<RevisionSetti
   // a proposal is planned as if the generated sessions it would replace weren't there
   const busy = await busyMap(store, from, to, opts.proposed ? new Set(existing.filter((p) => p.source === "generated" && !p.locked && p.status === "planned").map((p) => p.id)) : undefined);
   const cands = await candidates(store, s);
-  const autoSw = (await store.get("settings", "main").catch(() => null))?.data?.auto_schoolwork !== false; // homework goes in Schoolwork time instead
+  const autoSw = (await store.get("settings", "main").catch(() => null))?.data?.auto_schoolwork === true; // homework goes in Schoolwork time instead
   const hw = s.include_homework && !autoSw ? (await store.list("homework", { limit: 300 }).catch(() => [] as Row[])).filter((h) => !h.deleted_at && h.status !== "done" && h.due_at && Date.parse(h.due_at) > Date.now()) : [];
   const used = new Map<string, number>(); // minutes per date
   for (const p of (await store.list("plan_items", { limit: 3000 })).filter((p) => String(p.date) >= from && p.status !== "missed" && !(opts.proposed && p.source === "generated" && !p.locked))) used.set(String(p.date).slice(0, 10), (used.get(String(p.date).slice(0, 10)) ?? 0) + Number(p.minutes ?? 0));
@@ -152,7 +152,7 @@ export async function generateRevision(store: Store, over: Partial<RevisionSetti
   const rows: Record<string, unknown>[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     // daily spaced-repetition reviews first, short
-    if (s.include_sr && !s.rest_days.includes(dowOf(d))) {
+    if (false && s.include_sr && !s.rest_days.includes(dowOf(d))) {
       const sl = slotsOn(d, s, busy.get(d) ?? [], 15)[0];
       if (sl && !existing.some((p) => String(p.date).slice(0, 10) === d && p.method === "reviews" && p.status !== "missed")) { rows.push({ date: d, start_time: hm(sl[0]), end_time: hm(sl[1]), minutes: 15, subject: null, topic: "Due reviews (all subjects)", method: "reviews", kind: "review", reason: "spaced repetition: keep the daily queue at zero", source: "generated", status: "planned", done: false }); busy.set(d, [...(busy.get(d) ?? []), [sl[0], sl[1], "reviews"]]); used.set(d, (used.get(d) ?? 0) + 15); }
     }
@@ -317,10 +317,10 @@ export async function weeklyReview(store: Store) {
   const mins = (r: Row[]) => r.reduce((a, p) => a + Number(p.done_minutes ?? p.minutes ?? 0), 0);
   const subj: Record<string, [number, number]> = {};
   for (const p of past) { const k = p.subject ?? "Reviews"; subj[k] ??= [0, 0]; subj[k][1] += Number(p.minutes ?? 0); if (p.status === "done") subj[k][0] += Number(p.done_minutes ?? p.minutes ?? 0); }
-  const r = await generateRevision(store, { days_ahead: 7 }, { from: addDays(d, 1), proposed: true });
+  const r = { created: 0 }; // no auto-proposed plan any more: Reg plans his own sessions
   await store.insert("inbox_items", { external_id: id, source: "Apollo", link: "/s/school/timetable", deliver_at: nowIso(), read_at: null, deleted_at: null,
-    title: `${now.getDay() === 0 ? "Sunday" : "Thursday"} review: ${done.length}/${past.length} sessions done · next week proposed (${r.created})`,
-    body: [`Done ${Math.round(mins(done) / 6) / 10} h of ${Math.round(past.reduce((a, p) => a + Number(p.minutes ?? 0), 0) / 6) / 10} h planned; ${missed.length} missed (moved).`, ...Object.entries(subj).map(([k, [a, b]]) => `${k}: ${a}/${b} min`), `Proposed: ${r.created} sessions for the next 7 days. Top priorities: ${r.top.slice(0, 3).map((t) => `${t.subject} ${t.topic}`).join(", ")}. Open the timetable to approve or discard.`].join("\n") });
+    title: `${now.getDay() === 0 ? "Sunday" : "Thursday"} review: ${done.length}/${past.length} sessions done${r.created ? ` · next week proposed (${r.created})` : ""}`,
+    body: [`Done ${Math.round(mins(done) / 6) / 10} h of ${Math.round(past.reduce((a, p) => a + Number(p.minutes ?? 0), 0) / 6) / 10} h planned; ${missed.length} missed (moved).`, ...Object.entries(subj).map(([k, [a, b]]) => `${k}: ${a}/${b} min`), "Fill in tonight's daily form so the plan reflects what you actually did."].join("\n") });
   return 1;
 }
 
@@ -389,11 +389,11 @@ export async function resolveClashes(store: Store) {
  *  (room text like "Return home 16:30 · schoolwork 16:50 · break 17:50"), keeping only the work parts. */
 export async function schoolworkSegments(store: Store, date: string, opts: { homework?: boolean; study?: boolean } = {}) {
   const [tt, st] = await Promise.all([store.list("timetable", { limit: 500 }).catch(() => [] as Row[]), store.get("settings", "main").catch(() => null)]);
-  const { anchorOf, weekOf } = await import("./schoolWeek");
+  const { anchorOf, weekOf, onDate } = await import("./schoolWeek");
   const wk = weekOf(new Date(`${date}T12:00:00Z`), anchorOf(st?.data));
   const segs: { start: number; end: number; label: string; lesson_id: string }[] = [];
   for (const l of tt) {
-    if (Number(l.day) !== dowOf(date) || (l.week && l.week !== wk)) continue;
+    if (Number(l.day) !== dowOf(date) || (l.week && l.week !== wk) || !onDate(l, date)) continue;
     const subj = String(l.subject ?? ""), room = String(l.room ?? "");
     const isWork = /school ?work|homework/i.test(subj) || (opts.study !== false && /study/i.test(room) && /^other$/i.test(subj));
     if (!isWork) continue;
@@ -476,4 +476,72 @@ export async function fillSchoolwork(store: Store, o: { dates: string[]; test?: 
     out.push({ date, sessions: made, replaced, ...(note ? { note } : {}) });
   }
   return { focus: o.clear ? "general schoolwork" : focus, days: out, ...(others.length ? { also_matched: others, hint: "picked the soonest; say which if you meant another" } : {}) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Clashes and free slots. Everything on the calendar is one of:
+//   hard        lessons, events, gym, reading, routines: can't be double-booked
+//   schoolwork  a Schoolwork/Homework block: the right place for study, a clash for anything else
+//   free_time   a Free time block: free, but it's his free time, so ask before using it
+//   (gaps)      nothing planned at all
+export type SlotKind = "free" | "schoolwork" | "free_time" | "free_period";
+type Seg = { a: number; b: number; why: string; type: "hard" | "schoolwork" | "free_time" | "free_period" | "session"; id?: string };
+const segType = (why: string, m?: Record<string, unknown>): Seg["type"] => {
+  if (why === "session") return "session";
+  const t = `${m?.subject ?? why} ${m?.room ?? ""}`;
+  if (/free time/i.test(t)) return "free_time";
+  if (m?.free) return "free_period";
+  if (m?.table === "timetable" && /school ?work|homework|^study/i.test(t)) return "schoolwork";
+  return "hard";
+};
+async function segmentsFor(store: Store, from: string, to: string, exclude = new Set<string>()) {
+  const busy = await busyMap(store, from, to, exclude);
+  const out = new Map<string, Seg[]>();
+  for (const [d, v] of busy) out.set(d, v.filter(([, , , m]) => !(m as { id?: string } | undefined)?.id || !exclude.has(String((m as { id?: string }).id))).filter(([, , , m]) => (m as { kind?: string } | undefined)?.kind !== "reminder").map(([a, b, why, m]) => ({ a, b, why: String(m?.subject ?? why), type: segType(why, m), id: m?.id as string | undefined })));
+  return out;
+}
+/** What a new block from `start` to `end` on `date` would clash with. purpose "study" = homework/revision (fine
+ *  inside Schoolwork blocks and free periods), "event" = anything else. */
+export async function clashCheck(store: Store, o: { date: string; start: string; end: string; purpose?: "study" | "event"; exclude?: string[] }) {
+  const a = mins(o.start), b = mins(o.end), study = (o.purpose ?? "event") === "study";
+  const segs = (await segmentsFor(store, o.date, o.date, new Set(o.exclude ?? []))).get(o.date) ?? [];
+  const clashes = segs.filter((x) => x.a < b && x.b > a).filter((x) => !(study && (x.type === "schoolwork" || x.type === "free_period")))
+    .map((x) => ({ what: x.why, start: hm(x.a), end: hm(x.b), type: x.type === "free_time" ? "free_time" : "hard" as "free_time" | "hard" }));
+  const slots = clashes.length ? await freeSlots(store, { from: o.date, days: 7, minutes: b - a, purpose: o.purpose, exclude: o.exclude }) : null;
+  return { clashes, ok: !clashes.length, only_free_time: clashes.length > 0 && clashes.every((c) => c.type === "free_time"), slots };
+}
+/** Slots of at least `minutes` from `from` for `days` days (or until `before`, exclusive): the next few that fit
+ *  plus the biggest one, each marked free / schoolwork / free_time (free time is offered last and labelled). */
+export async function freeSlots(store: Store, o: { from?: string; days?: number; before?: string; minutes: number; purpose?: "study" | "event"; exclude?: string[] }) {
+  const from = o.from ?? today(), to = o.before ? addDays(o.before, -1) : addDays(from, (o.days ?? 7) - 1);
+  if (to < from) return { next: [], biggest: null, free_time: [] };
+  const segMap = await segmentsFor(store, from, to, new Set(o.exclude ?? []));
+  const study = (o.purpose ?? "study") === "study";
+  const found: { date: string; start: string; end: string; minutes: number; kind: SlotKind }[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const segs = segMap.get(d) ?? [];
+    const lo = d === today() ? Math.max(7 * 60, Math.ceil((nowMin() + 5) / 15) * 15) : 7 * 60, hi = 23 * 60;
+    // walk the day in 5-minute steps and label each step by what's there
+    const label = (t: number): SlotKind | "busy" => {
+      const here = segs.filter((x) => x.a <= t && x.b > t);
+      if (here.some((x) => x.type === "hard" || x.type === "session")) return "busy";
+      if (here.some((x) => x.type === "schoolwork")) return study ? "schoolwork" : "busy";
+      if (here.some((x) => x.type === "free_period")) return study ? "free_period" : "busy";
+      if (here.some((x) => x.type === "free_time")) return "free_time";
+      return "free";
+    };
+    let t = lo;
+    while (t < hi) {
+      const k = label(t); if (k === "busy") { t += 5; continue; }
+      let e = t; while (e < hi && label(e) === k) e += 5;
+      if (e - t >= o.minutes) found.push({ date: d, start: hm(t), end: hm(e), minutes: e - t, kind: k });
+      t = e;
+    }
+  }
+  const real = found.filter((x) => x.kind !== "free_time");
+  return {
+    next: real.slice(0, 3),
+    biggest: [...real].sort((x, y) => y.minutes - x.minutes)[0] ?? null,
+    free_time: found.filter((x) => x.kind === "free_time").slice(0, 3),
+  };
 }

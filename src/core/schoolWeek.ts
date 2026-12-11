@@ -24,5 +24,9 @@ export function weekOf(d: Date, anchor = DEFAULT_WEEK_A_ANCHOR): Wk {
 /** Does this lesson run in week `wk`? (No week set = both weeks; wk null = show everything.) */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const inWeek = (row: Record<string, any>, wk: Wk | null) => !wk || !normWeek(row.week) || normWeek(row.week) === wk;
+/** Single-date edits: a one-off row (only_date) runs only on that date; skip_dates removes a repeating row from those dates. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const onDate = (row: Record<string, any>, date: string) => (!row.only_date || String(row.only_date).slice(0, 10) === date) && !((row.skip_dates ?? []) as string[]).some((x) => String(x).slice(0, 10) === date);
+export const todayUk = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 export const anchorOf = (settingsData: Record<string, unknown> | null | undefined) =>
   typeof settingsData?.week_a_anchor === "string" ? (settingsData.week_a_anchor as string) : DEFAULT_WEEK_A_ANCHOR;

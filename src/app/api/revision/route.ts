@@ -58,6 +58,15 @@ export async function POST(req: Request) {
       case "allocate": { const m = await import("@/core/schoolwork"); return Response.json(await m.allocateSchoolwork(s)); }
       case "auto_schoolwork": { const st = await s.get("settings", "main"); await s.update("settings", "main", { data: { ...(st?.data ?? {}), auto_schoolwork: !!b.on, schoolwork_sig: null } }); if (b.on) { const m = await import("@/core/schoolwork"); return Response.json(await m.allocateSchoolwork(s)); } return Response.json({ ok: true }); }
       case "schoolwork": { const { fillSchoolwork } = await import("@/core/revision"); return Response.json(await fillSchoolwork(s, { dates: b.dates ?? [b.date], test: b.test, subject: b.subject, topic: b.topic, spec_codes: b.spec_codes, method: b.method, session_min: b.session_min, homework: b.homework, clear: !!b.clear })); }
+      case "clash": { const { clashCheck } = await import("@/core/revision"); return Response.json(await clashCheck(s, { date: b.date, start: b.start, end: b.end, purpose: b.purpose, exclude: b.exclude })); }
+      case "slots": { const { freeSlots } = await import("@/core/revision"); return Response.json(await freeSlots(s, { from: b.from, days: b.days, before: b.before, minutes: Number(b.minutes ?? 45), purpose: b.purpose ?? "study" })); }
+      case "timetable_once": { // change or remove one date of a repeating timetable row: skip it there, add a one-off copy if changed
+        const row = await s.get("timetable", b.id); if (!row) return Response.json({ error: "not found" }, { status: 404 });
+        if (row.only_date) { if (b.remove) await s.remove("timetable", b.id); else await s.update("timetable", b.id, { ...b.patch, only_date: row.only_date }); return Response.json({ ok: true }); }
+        await s.update("timetable", b.id, { skip_dates: [...new Set([...(row.skip_dates ?? []).map((x: string) => String(x).slice(0, 10)), b.date])] });
+        if (!b.remove) await s.insert("timetable", { day: row.day, start: row.start, end: row.end, subject: row.subject, room: row.room, week: null, source: row.source ?? null, ...b.patch, only_date: b.date, skip_dates: [] });
+        return Response.json({ ok: true });
+      }
       case "delete": await s.remove("plan_items", b.id); return Response.json({ ok: true });
       case "clear": { let n = 0; for (const p of await s.list("plan_items", { limit: 3000 })) if (p.status === "planned" && !p.locked && String(p.date) >= revisionHelpers.today() && (b.all || p.source === "generated")) { await s.remove("plan_items", p.id); n++; } return Response.json({ removed: n }); }
       case "settings": { const st = await s.get("settings", "main"); await s.update("settings", "main", { data: { ...(st?.data ?? {}), revision: { ...(await revisionSettings(s)), ...(b.settings ?? {}) } } }); return Response.json({ ok: true }); }
