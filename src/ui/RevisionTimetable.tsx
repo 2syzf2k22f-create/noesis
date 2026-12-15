@@ -73,7 +73,7 @@ type Laid = { kind: "busy" | "sess"; it: A; a: number; b: number; col: number; n
 /** One day's blocks with nothing drawn on top of anything else: a Schoolwork/Free-time block that has sessions in it
  *  is cut around them (only the uncovered parts show), reminder boxes that repeat a timetable block are dropped,
  *  and anything else that still overlaps sits side by side in lanes. */
-function layoutDay(busy: A[], sessions: A[], minsOf: (p: A) => number): Laid[] {
+export function layoutDay(busy: A[], sessions: A[], minsOf: (p: A) => number): Laid[] {
   const ss: Laid[] = sessions.map((p) => { const a = mins(p.start_time); return { kind: "sess" as const, it: p, a, b: a + minsOf(p), col: 0, ncol: 1 }; });
   const fixed = busy.filter((x) => x.table);
   const out: Laid[] = [...ss];
