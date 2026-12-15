@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApollo } from "@/shell/apollo";
-import { layoutDay, links } from "./RevisionTimetable";
+import { colourOf, layoutDay, links } from "./RevisionTimetable";
 import c from "./command.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,9 +79,9 @@ export function CommandDashboard() {
       <div className={c.grid}>
         <Hero d={d} now={now} today={today} current={current} next={next} todaySess={todaySess} onDone={load} />
         <ApolloCard d={d} left={left} submit={submit} />
-        <Week d={d} today={today} now={now} />
         <Study d={d} />
         <Mastery d={d} />
+        <Week d={d} today={today} now={now} />
         <Kpis d={d} />
       </div>
     </div>
@@ -241,12 +241,24 @@ function ApolloCard({ d, left, submit }: { d: A; left: A[]; submit: (t: string) 
 }
 
 function Week({ d, today, now }: { d: A; today: string; now: number }) {
-  const H = 400, PX = H / (H1 - H0);
   const from: string = d?.week?.from ?? today;
   const days = Array.from({ length: 7 }, (_, i) => addD(from, i));
-  const hours = [9, 11, 13, 15, 17, 19, 21, 23];
+  const sessOf = (dd: string): A[] => (d?.week?.sessions ?? []).filter((p: A) => String(p.date).slice(0, 10) === dd && p.start_time);
+  // fit the hours to what's actually on this week (never tighter than 08–22)
+  const all = days.flatMap((dd) => [...(d?.week?.busy?.[dd] ?? []).map((x: A) => [mins(x.start), mins(x.end)]), ...sessOf(dd).map((p) => [mins(p.start_time), mins(p.start_time) + Number(p.minutes ?? 45)])]);
+  const lo = Math.max(H0, Math.min(8, ...all.map((x) => Math.floor(x[0] / 60))));
+  const hi = Math.min(H1, Math.max(22, ...all.map((x) => Math.ceil(x[1] / 60))));
+  const PX = 46, H = (hi - lo) * PX, hours = Array.from({ length: hi - lo - 1 }, (_, i) => lo + 1 + i);
+  const todayIdx = days.indexOf(today);
+  const scroller = useRef<HTMLDivElement>(null);
+  // on narrow screens, open the week scrolled to today
+  useEffect(() => {
+    const el = scroller.current, col = el?.querySelector<HTMLElement>("[data-today]");
+    if (el && col && el.scrollWidth > el.clientWidth) el.scrollLeft = Math.max(0, col.offsetLeft - 40);
+  }, [today, d]);
+  const cols = days.map((dd) => (dd === today ? "minmax(150px, 1.55fr)" : "minmax(96px, 1fr)")).join(" ");
   return (
-    <section className={`${c.card} ${c.s8}`} style={{ animationDelay: ".1s" }}>
+    <section className={`${c.card} ${c.s12}`} style={{ animationDelay: ".18s" }}>
       <div className={c.cardHead}>
         <h2 className={c.h2}>This week</h2>
         <span className={c.sub}>{new Date(`${from}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} – {new Date(`${days[6]}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
@@ -255,33 +267,53 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
           <span><i style={{ background: "rgba(255,255,255,0.14)" }} />School</span><span><i style={{ background: "#8b5cf6" }} />Revision</span><span><i style={{ background: "#22d3ee" }} />Homework</span><span><i style={{ background: "#f59e0b" }} />Gym</span><span><i style={{ background: "#fb923c" }} />Test</span><span><i style={{ border: "1px dashed #71717a" }} />Free</span>
         </div>
       </div>
-      <div className={c.week}>
-        <span />
-        {days.map((dd, i) => {
-          const mm = (d?.week?.sessions ?? []).filter((p: A) => String(p.date).slice(0, 10) === dd && p.status !== "missed").reduce((a: number, p: A) => a + Number(p.minutes ?? 0), 0);
-          const exam = (d?.week?.busy?.[dd] ?? []).some((x: A) => x.kind === "exam");
-          return <div key={dd} className={c.dayHead} style={{ color: dd === today ? "#fff" : "#a1a1aa" }}><b style={{ fontWeight: 600, fontSize: 12 }}>{DAYS[i]}</b><span className={c.mono} style={{ fontSize: 11, opacity: 0.7 }}>{Number(dd.slice(8))}</span><span style={{ marginLeft: "auto", fontSize: 10, color: exam ? "#fdba74" : "#8a8a95" }}>{exam ? "TEST" : mm ? dur(mm) : ""}</span></div>;
-        })}
-        <div style={{ position: "relative", height: H }}>
-          {hours.map((h) => <span key={h} className={c.mono} style={{ position: "absolute", right: 4, top: (h - H0) * PX, fontSize: 10, color: "#52525b", transform: "translateY(-50%)" }}>{String(h).padStart(2, "0")}</span>)}
+      <div className={c.weekScroll} ref={scroller}>
+        <div className={c.week} style={{ gridTemplateColumns: `34px ${cols}` }}>
+          <span />
+          {days.map((dd, i) => {
+            const ss = sessOf(dd).filter((p) => p.status !== "missed");
+            const mm = ss.reduce((a, p) => a + Number(p.minutes ?? 0), 0), done = ss.filter((p) => p.status === "done").reduce((a, p) => a + Number(p.minutes ?? 0), 0);
+            const exam = (d?.week?.busy?.[dd] ?? []).some((x: A) => x.kind === "exam");
+            const isT = dd === today;
+            return (
+              <div key={dd} className={`${c.dayHead} ${isT ? c.dayHeadToday : ""}`} style={{ opacity: todayIdx >= 0 && i < todayIdx ? 0.55 : 1 }}>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+                  <b style={{ fontWeight: 600, fontSize: 12, color: isT ? "#fff" : "#d4d4dc" }}>{DAYS[i]}</b>
+                  <span className={c.mono} style={{ fontSize: 11, color: isT ? "#c4b5fd" : "#71717a" }}>{Number(dd.slice(8))}</span>
+                  {exam && <span className={c.tagMini}>TEST</span>}
+                  <span className={c.mono} style={{ marginLeft: "auto", fontSize: 10, color: "#8a8a95" }}>{mm ? dur(mm) : ""}</span>
+                </div>
+                <div className={c.load}><span style={{ width: `${Math.min(100, (mm / 180) * 100)}%`, opacity: 0.35 }} /><span style={{ width: `${Math.min(100, (done / 180) * 100)}%` }} /></div>
+              </div>
+            );
+          })}
+          <div style={{ position: "relative", height: H }}>
+            {hours.map((h) => <span key={h} className={c.mono} style={{ position: "absolute", right: 6, top: (h - lo) * PX, fontSize: 10, color: h % 2 ? "#3f3f46" : "#71717a", transform: "translateY(-50%)" }}>{String(h).padStart(2, "0")}</span>)}
+          </div>
+          {days.map((dd, i) => {
+            const laid = d ? layoutDay(d.week.busy?.[dd] ?? [], sessOf(dd), (p: A) => Number(p.minutes ?? 45)) : [];
+            const isT = dd === today, past = todayIdx >= 0 && i < todayIdx;
+            const nowY = ((now - lo * 60) / 60) * PX;
+            return (
+              <div key={dd} data-today={isT || undefined} className={`${c.col} ${isT ? c.colToday : ""}`} style={{ height: H, backgroundImage: `repeating-linear-gradient(180deg, rgba(255,255,255,0.04) 0 1px, transparent 1px ${PX}px)`, opacity: past ? 0.6 : 1 }}>
+                {isT && nowY > 0 && <div className={c.pastShade} style={{ height: Math.min(H, nowY) }} />}
+                {laid.filter((l: A) => l.b > lo * 60 && l.a < hi * 60).map((l: A, k: number) => {
+                  const s = look(l), a = Math.max(l.a, lo * 60), top = ((a - lo * 60) / 60) * PX, h = Math.max(16, ((Math.min(l.b, hi * 60) - a) / 60) * PX - 2);
+                  const lesson = l.kind === "busy" && l.it.table === "timetable" && s.bg !== "transparent";
+                  const accent = lesson ? colourOf(l.it.subject, l.it.room) : null;
+                  return (
+                    <Link key={k} href="/s/school/timetable" className={c.ev} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
+                      style={{ top, height: h, left: `calc(${(l.col / l.ncol) * 100}% + 3px)`, width: `calc(${100 / l.ncol}% - 6px)`, background: accent ? `linear-gradient(90deg, ${accent}22, rgba(255,255,255,0.03))` : s.bg, border: s.border, borderLeft: accent ? `2px solid ${accent}` : s.border, color: s.fg, boxShadow: s.shadow, zIndex: l.kind === "sess" ? 2 : 1 }}>
+                      <span className={c.evTitle}>{s.label}</span>
+                      {h >= 30 && <span className={c.evTime}>{hm(l.a)}–{hm(l.b)}</span>}
+                    </Link>
+                  );
+                })}
+                {isT && now >= lo * 60 && now <= hi * 60 && <div className={c.now} style={{ top: nowY }}><span className={c.nowTag}>{hm(now)}</span></div>}
+              </div>
+            );
+          })}
         </div>
-        {days.map((dd) => {
-          const laid = d ? layoutDay(d.week.busy?.[dd] ?? [], (d.week.sessions ?? []).filter((p: A) => String(p.date).slice(0, 10) === dd && p.start_time), (p: A) => Number(p.minutes ?? 45)) : [];
-          return (
-            <div key={dd} className={`${c.col} ${dd === today ? c.colToday : ""}`} style={{ height: H, backgroundImage: `repeating-linear-gradient(180deg, rgba(255,255,255,0.035) 0 1px, transparent 1px ${PX * 2}px)` }}>
-              {laid.filter((l: A) => l.b > H0 * 60).map((l: A, i: number) => {
-                const s = look(l), top = ((Math.max(l.a, H0 * 60) - H0 * 60) / 60) * PX, h = Math.max(14, ((l.b - Math.max(l.a, H0 * 60)) / 60) * PX - 1);
-                return (
-                  <Link key={i} href="/s/school/timetable" className={c.ev} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
-                    style={{ top, height: h, left: `calc(${(l.col / l.ncol) * 100}% + 3px)`, width: `calc(${100 / l.ncol}% - 6px)`, background: s.bg, border: s.border, color: s.fg, boxShadow: s.shadow, zIndex: l.kind === "sess" ? 2 : 1 }}>
-                    {s.label}
-                  </Link>
-                );
-              })}
-              {dd === today && now >= H0 * 60 && <div className={c.now} style={{ top: ((now - H0 * 60) / 60) * PX }} />}
-            </div>
-          );
-        })}
       </div>
     </section>
   );
@@ -289,28 +321,65 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
 
 function Study({ d }: { d: A }) {
   const s: A[] = d?.study30 ?? [];
-  const W = 560, Hh = 170, max = Math.max(60, ...s.map((x) => Math.max(x.minutes, x.planned))) * 1.15;
-  const X = (i: number) => (i / Math.max(1, s.length - 1)) * (W - 4) + 2, Y = (v: number) => Hh - 8 - (v / max) * (Hh - 24);
-  const line = s.map((x, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(x.minutes).toFixed(1)}`).join(" ");
-  const plan = s.map((x, i) => `${i ? "L" : "M"}${X(i).toFixed(1)} ${Y(x.planned).toFixed(1)}`).join(" ");
-  const total = s.reduce((a, x) => a + x.minutes, 0);
+  const [hov, setHov] = useState<number | null>(null);
+  const W = 560, Hh = 180, PADL = 28, max = Math.ceil((Math.max(60, ...s.map((x) => Math.max(x.minutes, x.planned))) * 1.15) / 30) * 30;
+  const X = (i: number) => PADL + (i / Math.max(1, s.length - 1)) * (W - PADL - 6), Y = (v: number) => Hh - 6 - (v / max) * (Hh - 18);
+  // smooth curve (Catmull-Rom → Bézier)
+  const curve = (vals: number[]) => vals.map((v, i) => {
+    if (!i) return `M${X(0)} ${Y(v)}`;
+    const p0 = vals[Math.max(0, i - 2)], p1 = vals[i - 1], p3 = vals[Math.min(vals.length - 1, i + 1)];
+    const c1x = X(i - 1) + (X(i) - X(Math.max(0, i - 2))) / 6, c1y = Y(p1) + (Y(v) - Y(p0)) / 6;
+    const c2x = X(i) - (X(Math.min(vals.length - 1, i + 1)) - X(i - 1)) / 6, c2y = Y(v) - (Y(p3) - Y(p1)) / 6;
+    return `C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`;
+  }).join(" ");
+  const line = curve(s.map((x) => x.minutes)), plan = curve(s.map((x) => x.planned));
+  const total = s.reduce((a, x) => a + x.minutes, 0), avg7 = s.slice(-7).reduce((a, x) => a + x.minutes, 0) / 7;
+  const hit = s.filter((x) => x.planned && x.minutes >= x.planned * 0.9).length, planned = s.filter((x) => x.planned).length;
   const ticks = s.length ? [0, 7, 14, 21, s.length - 1].map((i) => s[i]?.date) : [];
+  const last = s.length - 1, h = hov ?? null;
+  const move = (e: React.PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * W;
+    setHov(Math.max(0, Math.min(last, Math.round(((x - PADL) / (W - PADL - 6)) * last))));
+  };
   return (
-    <section className={`${c.card} ${c.s5}`} style={{ animationDelay: ".14s" }}>
-      <div className={c.cardHead}>
-        <h2 className={c.h2}>Study time</h2><span className={c.sub}>last 30 days · dashed = planned</span>
-        <span style={{ marginLeft: "auto", fontSize: 24, fontWeight: 600, letterSpacing: "-0.03em" }}>{dur(total)}</span>
+    <section className={`${c.card} ${c.s4}`} style={{ animationDelay: ".1s", display: "flex", flexDirection: "column" }}>
+      <div className={c.cardHead} style={{ alignItems: "flex-start", flexWrap: "wrap", rowGap: 10 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}><h2 className={c.h2}>Study time</h2><span className={c.sub}>Last 30 days · dashed line = planned</span></div>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 22, textAlign: "right" }}>
+          <div className={c.stat}><span className={c.lbl}>7-day avg</span><b>{dur(avg7)}</b></div>
+          <div className={c.stat}><span className={c.lbl}>On plan</span><b>{planned ? `${hit}/${planned}` : "–"}</b></div>
+          <div className={c.stat}><span className={c.lbl}>Total</span><b style={{ color: "#c4b5fd" }}>{dur(total)}</b></div>
+        </div>
       </div>
       {s.length ? (
-        <svg width="100%" height={Hh} viewBox={`0 0 ${W} ${Hh}`} preserveAspectRatio="none" role="img" aria-label={`Study minutes per day over 30 days, ${dur(total)} in total`} style={{ display: "block" }}>
-          <defs><linearGradient id="cmdArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8b5cf6" stopOpacity="0.45" /><stop offset="1" stopColor="#8b5cf6" stopOpacity="0" /></linearGradient></defs>
-          {[0.25, 0.5, 0.75].map((f) => <line key={f} x1="0" x2={W} y1={Hh * f} y2={Hh * f} stroke="rgba(255,255,255,0.05)" />)}
-          <path d={`${line} L${W - 2} ${Hh} L2 ${Hh} Z`} fill="url(#cmdArea)" />
-          <path d={plan} fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="1.2" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-          <path d={line} fill="none" stroke="#a78bfa" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        </svg>
+        <div style={{ position: "relative", flex: 1, minHeight: Hh }}>
+          <svg width="100%" height="100%" viewBox={`0 0 ${W} ${Hh}`} preserveAspectRatio="none" role="img" aria-label={`Study minutes per day over 30 days, ${dur(total)} in total`} style={{ position: "absolute", inset: 0, display: "block", cursor: "crosshair", touchAction: "pan-y" }} onPointerMove={move} onPointerLeave={() => setHov(null)}>
+            <defs>
+              <linearGradient id="cmdArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8b5cf6" stopOpacity="0.5" /><stop offset="1" stopColor="#8b5cf6" stopOpacity="0" /></linearGradient>
+              <linearGradient id="cmdLine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#6d28d9" /><stop offset="1" stopColor="#22d3ee" /></linearGradient>
+            </defs>
+            {[0, 0.5, 1].map((f) => <g key={f}><line x1={PADL} x2={W} y1={Y(max * f)} y2={Y(max * f)} stroke="rgba(255,255,255,0.06)" strokeDasharray={f ? "2 4" : undefined} vectorEffect="non-scaling-stroke" /></g>)}
+            <path d={`${line} L${X(last)} ${Hh} L${X(0)} ${Hh} Z`} fill="url(#cmdArea)" />
+            <path d={plan} fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.2" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+            <path d={line} fill="none" stroke="url(#cmdLine)" strokeWidth="2.2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+            {h != null && <line x1={X(h)} x2={X(h)} y1={6} y2={Hh} stroke="rgba(255,255,255,0.25)" vectorEffect="non-scaling-stroke" />}
+          </svg>
+          {[0, 0.5, 1].map((f) => <span key={f} className={c.mono} style={{ position: "absolute", left: 0, top: `${(Y(max * f) / Hh) * 100}%`, transform: "translateY(-50%)", fontSize: 9.5, color: "#52525b" }}>{f ? `${Math.round((max * f) / 60 * 10) / 10}h` : "0"}</span>)}
+          {/* dots live in HTML so they stay round when the svg stretches */}
+          <span className={c.dotGlow} style={{ left: `${(X(last) / W) * 100}%`, top: `${(Y(s[last].minutes) / Hh) * 100}%` }} />
+          {h != null && (
+            <>
+              <span className={c.dotHov} style={{ left: `${(X(h) / W) * 100}%`, top: `${(Y(s[h].minutes) / Hh) * 100}%` }} />
+              <div className={c.tip} style={{ left: `${Math.min(80, Math.max(12, (X(h) / W) * 100))}%` }}>
+                <span className={c.lbl}>{new Date(`${s[h].date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</span>
+                <b>{dur(s[h].minutes)}</b>
+                <span style={{ color: s[h].planned && s[h].minutes >= s[h].planned * 0.9 ? "#6ee7b7" : "#8a8a95" }}>{s[h].planned ? `of ${dur(s[h].planned)} planned` : "nothing planned"}</span>
+              </div>
+            </>
+          )}
+        </div>
       ) : <div className={c.empty} style={{ height: Hh }}>No study logged yet.</div>}
-      <div className={c.mono} style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#52525b", marginTop: 6 }}>{ticks.map((t, i) => <span key={i}>{i === ticks.length - 1 ? "TODAY" : t ? new Date(`${t}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }).toUpperCase() : ""}</span>)}</div>
+      <div className={c.mono} style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#52525b", marginTop: 8, paddingLeft: PADL / W * 100 + "%" }}>{ticks.map((t, i) => <span key={i}>{i === ticks.length - 1 ? "TODAY" : t ? new Date(`${t}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }).toUpperCase() : ""}</span>)}</div>
     </section>
   );
 }
@@ -319,9 +388,9 @@ const RAMP = ["#3b2a73", "#4c3a99", "#5b3fc0", "#8b5cf6", "#a78bfa", "#c4b5fd"];
 function Mastery({ d }: { d: A }) {
   const rows: A[] = d?.mastery?.rows ?? [];
   return (
-    <section className={`${c.card} ${c.s4}`} style={{ animationDelay: ".18s" }}>
-      <div className={c.cardHead}><h2 className={c.h2}>Mastery</h2><span className={c.sub}>{d?.mastery?.subject ?? "—"} · each square is a spec point, by your confidence</span></div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+    <section className={`${c.card} ${c.s4}`} style={{ animationDelay: ".14s", display: "flex", flexDirection: "column" }}>
+      <div className={c.cardHead}><h2 className={c.h2}>Mastery</h2><span className={c.sub}>{d?.mastery?.subject ?? "—"} · confidence per spec point</span></div>
+      <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-around", gap: 5, flex: 1 }}>
         {rows.length ? rows.map((r) => {
           const weak = r.avg != null && r.avg < 45;
           return (
@@ -342,6 +411,12 @@ function spark(vals: number[]) {
   const max = Math.max(...vals, 1), min = Math.min(...vals, 0);
   return vals.map((v, i) => `${i ? "L" : "M"}${((i / (vals.length - 1)) * 100).toFixed(1)} ${(26 - ((v - min) / (max - min || 1)) * 22).toFixed(1)}`).join(" ");
 }
+const ICONS: Record<string, React.ReactNode> = {
+  week: <path d="M4 19V9m5 10V5m5 14v-7m5 7V8" />,
+  hw: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 9h6M9 13h6M9 17h3" /></>,
+  sleep: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />,
+  test: <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2M9 2h6" /></>,
+};
 function Kpis({ d }: { d: A }) {
   const s: A[] = d?.study30 ?? [];
   const wk = d?.thisWeek ?? 0, lw = d?.lastWeek ?? 0;
@@ -349,20 +424,30 @@ function Kpis({ d }: { d: A }) {
   const hw: A[] = d?.homework ?? [];
   const soon = d ? hw.filter((h) => h.due && h.due <= addD(d.today, 2)).length : 0;
   const t = d?.tests?.[0];
-  const items = [
-    { label: "This week", value: dur(wk), delta: delta == null ? "so far" : `${delta >= 0 ? "+" : ""}${delta}% vs last week`, dc: delta == null ? "#8a8a95" : delta >= 0 ? "#6ee7b7" : "#fdba74", col: "#a78bfa", path: spark(s.slice(-7).map((x) => x.minutes)) },
-    { label: "Homework", value: String(hw.length), delta: soon ? `${soon} due within 2 days` : "nothing urgent", dc: soon ? "#fdba74" : "#8a8a95", col: "#22d3ee", path: "" },
-    { label: "Sleep", value: d?.sleepAvg ? `${Math.floor(d.sleepAvg)}h ${String(Math.round((d.sleepAvg % 1) * 60)).padStart(2, "0")}m` : "–", delta: "7-night average", dc: "#8a8a95", col: "#f59e0b", path: spark(d?.sleep7 ?? []) },
-    { label: "Next test", value: t ? (t.days === 0 ? "Today" : `${t.days}d`) : "–", delta: t ? t.title : "none booked", dc: t && t.days <= 3 ? "#fdba74" : "#8a8a95", col: "#fb923c", path: "" },
+  // homework due per day for the next 7 days
+  const hwDays = d ? Array.from({ length: 7 }, (_, i) => hw.filter((h) => h.due === addD(d.today, i)).length) : [];
+  const hwMax = Math.max(1, ...hwDays);
+  const items: { key: string; label: string; value: string; delta: string; dc: string; col: string; viz: React.ReactNode }[] = [
+    { key: "week", label: "This week", value: dur(wk), delta: delta == null ? "so far" : `${delta >= 0 ? "▲" : "▼"} ${Math.abs(delta)}% vs last week`, dc: delta == null ? "#8a8a95" : delta >= 0 ? "#6ee7b7" : "#fdba74", col: "#a78bfa",
+      viz: <svg width="100%" height="28" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d={spark(s.slice(-7).map((x) => x.minutes))} fill="none" stroke="#a78bfa" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg> },
+    { key: "hw", label: "Homework", value: String(hw.length), delta: soon ? `${soon} due within 2 days` : "nothing urgent", dc: soon ? "#fdba74" : "#8a8a95", col: "#22d3ee",
+      viz: <div className={c.bars} aria-hidden="true">{hwDays.map((n, i) => <i key={i} title={`${n} due`} style={{ height: `${n ? 20 + (n / hwMax) * 80 : 8}%`, background: n ? (i <= 1 ? "#fb923c" : "#22d3ee") : "rgba(255,255,255,0.08)" }} />)}</div> },
+    { key: "sleep", label: "Sleep", value: d?.sleepAvg ? `${Math.floor(d.sleepAvg)}h ${String(Math.round((d.sleepAvg % 1) * 60)).padStart(2, "0")}m` : "–", delta: d?.sleepAvg ? (d.sleepAvg >= 8 ? "on target · 7-night avg" : `${dur((8 - d.sleepAvg) * 60)} under 8h target`) : "no logs yet", dc: d?.sleepAvg && d.sleepAvg < 7 ? "#fdba74" : "#8a8a95", col: "#f59e0b",
+      viz: <svg width="100%" height="28" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d={spark(d?.sleep7 ?? [])} fill="none" stroke="#f59e0b" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg> },
+    { key: "test", label: "Next test", value: t ? (t.days === 0 ? "Today" : `${t.days}d`) : "–", delta: t ? t.title : "none booked", dc: t && t.days <= 3 ? "#fdba74" : "#8a8a95", col: "#fb923c",
+      viz: t ? <div className={c.countdown} aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ background: i < 14 - Math.min(14, t.days) ? "#fb923c" : "rgba(255,255,255,0.08)" }} />)}</div> : null },
   ];
   return (
-    <section className={`${c.s3} ${c.kpis}`}>
+    <section className={`${c.s12} ${c.kpis}`}>
       {items.map((k, i) => (
-        <div key={k.label} className={`${c.card} ${c.kpi}`} style={{ animationDelay: `${0.2 + i * 0.04}s` }}>
-          <span className={c.lbl} style={{ fontSize: 10 }}>{k.label}</span>
+        <div key={k.key} className={`${c.card} ${c.kpi}`} style={{ animationDelay: `${0.2 + i * 0.04}s`, ["--k" as string]: k.col }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className={c.kpiIcon}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[k.key]}</svg></span>
+            <span className={c.lbl} style={{ fontSize: 10 }}>{k.label}</span>
+          </div>
           <span className={c.kpiVal}>{k.value}</span>
           <span style={{ fontSize: 11, color: k.dc, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{k.delta}</span>
-          {k.path && <svg width="100%" height="28" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" style={{ marginTop: "auto" }}><path d={k.path} fill="none" stroke={k.col} strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
+          <div style={{ marginTop: "auto" }}>{k.viz}</div>
         </div>
       ))}
     </section>
