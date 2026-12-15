@@ -72,7 +72,7 @@ async function log(ctx: ToolCtx, tool: string, table: string | null, rowId: stri
 const trim = (r: Row | null) => r; // hook for shrinking large rows in tool output later
 
 async function currentThemeId(store: Store) {
-  return (await store.get("settings", "main"))?.theme_id ?? "midnight";
+  return (await store.get("settings", "main"))?.theme_id ?? "pro";
 }
 
 async function themeExists(store: Store, id: string) {
@@ -859,7 +859,7 @@ async function revert(ctx: ToolCtx, a: Row): Promise<UiAction | null> {
     }
   }
   if (a.tool === "set_theme") {
-    ui = { type: "set_theme", id: a.before?.theme_id ?? "midnight" };
+    ui = { type: "set_theme", id: a.before?.theme_id ?? "pro" };
     await pushUi(ctx, ui);
   }
   await store.update("action_log", a.id, { undone_at: nowIso() });

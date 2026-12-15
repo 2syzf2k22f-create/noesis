@@ -32,10 +32,16 @@ export async function GET() {
 
   // study minutes per day for 30 days, against what was planned
   const days = Array.from({ length: 30 }, (_, i) => addDays(since, i));
-  const done: Record<string, number> = {}, planned: Record<string, number> = {};
-  for (const r of study) { const k = r.created_at ? ukDay(r.created_at) : ""; if (k >= since) done[k] = (done[k] ?? 0) + Number(r.minutes ?? 0); }
+  const done: Record<string, number> = {}, planned: Record<string, number> = {}, bySubj: Record<string, Record<string, number>> = {};
+  for (const r of study) {
+    const k = r.created_at ? ukDay(r.created_at) : "";
+    if (k < since) continue;
+    const m = Number(r.minutes ?? 0), sj = String(r.subject ?? "Other") || "Other";
+    done[k] = (done[k] ?? 0) + m;
+    (bySubj[k] ??= {})[sj] = (bySubj[k][sj] ?? 0) + m;
+  }
   for (const p of plan) { const k = String(p.date ?? "").slice(0, 10); if (k >= since && k <= d && p.status !== "proposed") planned[k] = (planned[k] ?? 0) + Number(p.minutes ?? 0); }
-  const study30 = days.map((k) => ({ date: k, minutes: done[k] ?? 0, planned: planned[k] ?? 0 }));
+  const study30 = days.map((k) => ({ date: k, minutes: done[k] ?? 0, planned: planned[k] ?? 0, subjects: bySubj[k] ?? {} }));
   const sum = (from: string, to: string) => study30.filter((x) => x.date >= from && x.date <= to).reduce((a, x) => a + x.minutes, 0);
   const thisWeek = sum(monday, d), lastWeek = sum(addDays(monday, -7), addDays(d, -7));
 
@@ -91,5 +97,9 @@ export async function GET() {
     sleepAvg, sleep7: hours.slice(0, 7).reverse(),
     form: { total: sections.length, done: formDone, submitted: !!form?.form?.submitted_at, carried: form?.carried?.length ?? 0 },
     relay,
+    // Apollo's suggested sessions waiting for a yes/no
+    proposals: plan.filter((p) => p.status === "proposed" && String(p.date ?? "").slice(0, 10) >= d)
+      .sort((a, b) => `${a.date}${a.start_time}`.localeCompare(`${b.date}${b.start_time}`)).slice(0, 12)
+      .map((p) => ({ id: p.id, date: String(p.date).slice(0, 10), start: p.start_time ? String(p.start_time).slice(0, 5) : null, minutes: Number(p.minutes ?? 0), subject: p.subject ?? null, topic: p.topic ?? null, method: p.method ?? null })),
   });
 }

@@ -15,7 +15,7 @@ type Ctx = {
 
 export type AutoTheme = { on: boolean; day: string; night: string; from: number; to: number };
 const AUTO_KEY = "noesis.autotheme";
-const AUTO_DEFAULT: AutoTheme = { on: false, day: "iridescent", night: "midnight", from: 7, to: 19 };
+const AUTO_DEFAULT: AutoTheme = { on: false, day: "pro-light", night: "pro", from: 7, to: 19 };
 
 const ThemeCtx = createContext<Ctx | null>(null);
 export const CUSTOM_CSS_KEY = "noesis.customcss";

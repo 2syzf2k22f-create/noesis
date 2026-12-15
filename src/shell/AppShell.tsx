@@ -82,7 +82,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         </nav>
       )}
 
-      <div className={s.content}>{home ? children : <SideWindows>{children}</SideWindows>}</div>
+      <div className={s.content} data-ui="content">{home ? children : <SideWindows>{children}</SideWindows>}</div>
       <ChatDock />
       {!home && <ShellExtras paneMode={panes} />}
       <Highlighter />

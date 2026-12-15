@@ -147,7 +147,7 @@ export function ShellExtras({ paneMode = false }: { paneMode?: boolean }) {
 
   return (
     <>
-      <div className={s.extras}>
+      <div className={s.extras} data-ui="extras">
         <InboxBell />
         {!paneMode && <><BackButton />
         <RecentPages /></>}

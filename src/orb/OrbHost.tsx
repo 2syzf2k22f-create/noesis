@@ -35,14 +35,14 @@ export function OrbHost(p: Props) {
   return <LiteOrb {...p} />;
 }
 
-const COLORS: Record<OrbState, string> = { idle: "var(--accent)", listening: "#ff5d73", thinking: "#9b8cff", speaking: "#3ee0ff", acting: "#f5a524" };
+const COLORS: Record<OrbState, string> = { idle: "var(--orb-idle, var(--accent))", listening: "#e5484d", thinking: "#8e7cf0", speaking: "#4b8fe8", acting: "#e5a03b" };
 function LiteOrb({ state, small, className }: Props) {
   const c = COLORS[state];
   return (
     <div className={className} aria-hidden style={{ display: "grid", placeItems: "center" }}>
       <div style={{
         width: small ? "70%" : "min(46vmin, 360px)", aspectRatio: "1", borderRadius: "50%",
-        background: `radial-gradient(circle at 35% 30%, #fff 0%, ${c} 28%, color-mix(in srgb, ${c} 40%, #050814) 70%)`,
+        background: `radial-gradient(circle at 35% 30%, #fff 0%, ${c} 28%, color-mix(in srgb, ${c} 40%, var(--orb-rim, #050814)) 70%)`,
         boxShadow: `0 0 ${small ? 18 : 60}px color-mix(in srgb, ${c} 55%, transparent)`,
         animation: `noesisOrbPulse ${state === "thinking" ? 1.1 : state === "idle" ? 4 : 1.8}s ease-in-out infinite`, transition: "background .4s, box-shadow .4s",
       }} />
