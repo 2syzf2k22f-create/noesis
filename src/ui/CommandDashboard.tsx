@@ -81,7 +81,7 @@ export function CommandDashboard() {
   }, [changes, tick]);
   useEffect(() => { const t0 = setTimeout(() => setNow(ukNow()), 0); const t = setInterval(() => setNow(ukNow()), 1000); const r = setInterval(load, 5 * 60e3); return () => { clearTimeout(t0); clearInterval(t); clearInterval(r); }; }, [load]);
 
-  const today: string = d?.today ?? new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const today: string = d?.today ?? (now < 0 ? "" : new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" }));
   const todaySess: A[] = useMemo(() => (d?.week?.sessions ?? []).filter((p: A) => String(p.date).slice(0, 10) === today && p.start_time && p.status !== "proposed").sort((a: A, b: A) => mins(a.start_time) - mins(b.start_time)), [d, today]);
   const current = todaySess.find((p) => p.status === "planned" && mins(p.start_time) <= now && now < mins(p.start_time) + Number(p.minutes ?? 45));
   const next = todaySess.find((p) => p.status === "planned" && mins(p.start_time) > now);
