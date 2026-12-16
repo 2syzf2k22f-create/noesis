@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApollo } from "@/shell/apollo";
+import { uiStore } from "@/shell/uiStore";
+import { RichText } from "./RichText";
+import { mergeLocal } from "./mergeLocal";
+import { useStickyScroll } from "./useStickyScroll";
 import { colourOf, layoutDay, links } from "./RevisionTimetable";
 import c from "./command.module.css";
 
@@ -211,7 +215,7 @@ function Hero({ d, now, today, current, next, todaySess, onDone }: { d: A; now: 
   );
 }
 
-function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A; left: A[]; submit: (t: string) => void; reply: A; busy: boolean; onChange: () => void; openChat: (id: string | null) => void }) {
+function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A; left: A[]; submit: (t: string, o?: { quiet?: string }) => void; reply: A; busy: boolean; onChange: () => void; openChat: (id: string | null) => void }) {
   const [q, setQ] = useState("");
   const [working, setWorking] = useState<"" | "apply" | "dismiss" | "plan">("");
   const hw: A[] = d.homework ?? [];
@@ -225,7 +229,22 @@ function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A
   if (!d.relay) radar.push({ text: "Relay is offline · PC jobs are paused", when: "now", col: "var(--danger)", href: "/s/settings" });
   const mleft = left.reduce((a, p) => a + Number(p.minutes ?? 0), 0);
   const chips = ["What should I do now?", "Plan my evening", weakest ? `Quiz me on ${weakest.name}` : "Quiz me on my weakest topic"];
-  const send = (t: string) => { if (t.trim()) { submit(t.trim()); setQ(""); } };
+  // the chat lives here: answers stay in this card, and the floating chatbox only opens when you ask for it
+  const { activeConv, chatId, changes } = useApollo();
+  const conv = activeConv ?? chatId;
+  const [msgs, setMsgs] = useState<{ id: string; role: string; content: string }[]>([]);
+  useEffect(() => {
+    if (!conv) return;
+    let live = true;
+    fetch(`/api/chats/${conv}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live && j?.messages) setMsgs((prev) => mergeLocal(prev, j.messages.slice(-40), (m) => m.id.startsWith("local-"))); }).catch(() => {});
+    return () => { live = false; };
+  }, [conv, changes, reply?.pending]);
+  const send = (t: string) => {
+    if (!t.trim()) return;
+    setMsgs((m) => [...m, { id: `local-${m.length}`, role: "user", content: t.trim() }]);
+    submit(t.trim(), { quiet: "dashboard" });
+    setQ("");
+  };
   const act = async (kind: "apply" | "dismiss" | "plan") => {
     setWorking(kind);
     const body = kind === "plan" ? { action: "propose", settings: { days_ahead: 7 } } : { action: "proposal", accept: kind === "apply" };
@@ -233,7 +252,11 @@ function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A
     setWorking("");
     onChange();
   };
-  const last = reply && reply.origin == null && (reply.ask || reply.text) ? reply : null;
+  const mine = reply && (reply.origin == null || reply.origin === "dashboard") && (reply.pending || reply.text) ? reply : null;
+  const flat = (x: string) => x.replace(/\s+/g, " ").trim().slice(0, 80);
+  const shown = msgs.filter((m) => !(mine && !mine.pending && m.role === "assistant" && flat(m.content) === flat(mine.text)));
+  const liveText = mine && (mine.pending || !msgs.some((m) => m.role === "assistant" && flat(m.content) === flat(mine.text))) ? mine : null;
+  const { ref: thread, away, jump } = useStickyScroll<HTMLDivElement>([shown.length, liveText?.text, liveText?.pending]);
   const propMins = props.reduce((a, p) => a + p.minutes, 0);
   return (
     <section className={`${c.card} ${c.s4} ${c.r2} ${c.apollo}`} style={{ animationDelay: ".06s" }}>
@@ -307,14 +330,22 @@ function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A
         )}
 
         <div className={c.chat}>
-          {last && (
-            <>
-              {last.ask && <div className={c.um}>{last.ask}</div>}
-              <button className={c.am} onClick={() => openChat(null)} style={{ textAlign: "left", background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", color: "var(--text-dim)" }} title="Open the full chat">
-                {last.pending ? "" : last.text}{last.pending && <span className={c.caret} />}
-              </button>
-            </>
-          )}
+          <div className={c.chatHead}>
+            <span className={c.lbl}>Chat</span>
+            <button className={c.chatOpen} onClick={() => { if (conv) openChat(conv); uiStore.setChat({ open: true }); }} title="Open this conversation in the floating chatbox">Open as chatbox ↗</button>
+          </div>
+          <div className={c.thread} ref={thread}>
+            {!shown.length && !liveText && <div className={c.empty} style={{ margin: "auto 0" }}>Ask Apollo anything. The conversation stays here.</div>}
+            {shown.map((m) => m.role === "user"
+              ? <div key={m.id} className={c.um}>{m.content}</div>
+              : <div key={m.id} className={c.am}><RichText text={m.content} /></div>)}
+            {liveText && (
+              <div className={c.am} data-tone={liveText.tone}>
+                {liveText.text ? <RichText text={liveText.text} /> : null}{liveText.pending && <span className={c.caret} />}
+              </div>
+            )}
+          </div>
+          {away && <button className={c.jump} onClick={jump}>↓ Latest</button>}
           <div className={c.chips}>{chips.map((t) => <button key={t} className={c.chip} onClick={() => send(t)}>{t}</button>)}</div>
           <label className={c.ask}>
             <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Message Apollo</span>
@@ -327,12 +358,20 @@ function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A
   );
 }
 
+// back-to-back blocks of the same thing (Reading 21:30–22:40 then 22:40–23:00) draw as one here; the timetable page keeps them separate so each stays editable
+const joinRuns = (busy: A[]): A[] => [...busy].sort((p, q) => mins(p.start) - mins(q.start)).reduce((acc: A[], x) => {
+  const prev = acc[acc.length - 1];
+  if (prev && prev.table && prev.table === x.table && (prev.subject ?? prev.why) === (x.subject ?? x.why) && prev.end === x.start && mins(x.end) > mins(x.start)) acc[acc.length - 1] = { ...prev, end: x.end };
+  else acc.push(x);
+  return acc;
+}, []);
+
 function Week({ d, today, now }: { d: A; today: string; now: number }) {
   const from: string = d.week?.from ?? today;
   const days = Array.from({ length: 7 }, (_, i) => addD(from, i));
   const sessOf = (dd: string): A[] => (d.week?.sessions ?? []).filter((p: A) => String(p.date).slice(0, 10) === dd && p.start_time);
   // fit the hours to what's on this week (never tighter than 08–22)
-  const all = days.flatMap((dd) => [...(d.week?.busy?.[dd] ?? []).map((x: A) => [mins(x.start), mins(x.end)]), ...sessOf(dd).map((p) => [mins(p.start_time), mins(p.start_time) + Number(p.minutes ?? 45)])]);
+  const all = days.flatMap((dd) => [...(d.week?.busy?.[dd] ?? []).map((x: A) => [mins(x.start), mins(x.end) <= mins(x.start) ? 24 * 60 : mins(x.end)]), ...sessOf(dd).map((p) => [mins(p.start_time), mins(p.start_time) + Number(p.minutes ?? 45)])]);
   const lo = Math.max(H0, Math.min(8, ...all.map((x) => Math.floor(x[0] / 60))));
   const hi = Math.min(H1, Math.max(22, ...all.map((x) => Math.ceil(x[1] / 60))));
   const PX = 38, H = (hi - lo) * PX, hours = Array.from({ length: hi - lo - 1 }, (_, i) => lo + 1 + i);
@@ -371,20 +410,20 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
             {hours.map((h) => <span key={h} className={c.hl} style={{ top: (h - lo) * PX }}>{String(h).padStart(2, "0")}:00</span>)}
           </div>
           {days.map((dd, i) => {
-            const laid = layoutDay(d.week.busy?.[dd] ?? [], sessOf(dd), (p: A) => Number(p.minutes ?? 45));
+            const laid = layoutDay(joinRuns(d.week.busy?.[dd] ?? []), sessOf(dd), (p: A) => Number(p.minutes ?? 45));
             const isT = dd === today, past = todayIdx >= 0 && i < todayIdx;
             const nowY = ((now - lo * 60) / 60) * PX;
             return (
               <div key={dd} data-today={isT || undefined} className={`${c.col} ${isT ? c.colToday : ""} ${past ? c.colPast : ""}`} style={{ height: H, backgroundImage: `repeating-linear-gradient(180deg, var(--border) 0 1px, transparent 1px ${PX}px)` }}>
                 {isT && nowY > 0 && <div className={c.past} style={{ height: Math.min(H, nowY) }} />}
                 {laid.filter((l: A) => l.b > lo * 60 && l.a < hi * 60).map((l: A, k: number) => {
-                  const s = look(l), a = Math.max(l.a, lo * 60), top = ((a - lo * 60) / 60) * PX, h = Math.max(16, ((Math.min(l.b, hi * 60) - a) / 60) * PX - 2);
+                  const s = look(l), a = Math.max(l.a, lo * 60), top = ((a - lo * 60) / 60) * PX, h = Math.max(12, ((Math.min(l.b, hi * 60) - a) / 60) * PX - 2), tiny = h < 30;
                   const live = isT && l.kind === "sess" && l.a <= now && now < l.b;
                   return (
-                    <Link key={k} href="/s/school/timetable" className={c.ev} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
+                    <Link key={k} href="/s/school/timetable" className={`${c.ev} ${tiny ? c.evTiny : ""}`} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
                       style={{ top, height: h, left: `calc(${(l.col / l.ncol) * 100}% + 3px)`, width: `calc(${100 / l.ncol}% - 6px)`, zIndex: live ? 4 : l.kind === "sess" ? 2 : 1, animationDelay: `${0.12 + i * 0.04 + k * 0.015}s`, ...s.style, ...(live ? { boxShadow: `0 0 0 1.5px ${subjCol(l.it.subject)}` } : {}) }}>
                       {isT && l.a < now && now < l.b && <span className={c.evGone} style={{ height: Math.min(h, ((now - a) / 60) * PX) }} />}
-                      <span className={c.evT} style={h < 22 && s.style.background === "transparent" ? { visibility: "hidden" } : undefined}>{s.label}{live && <span style={{ opacity: 0.7, fontWeight: 400 }}> · now</span>}</span>
+                      <span className={c.evT} style={{ ...((h < 22 && s.style.background === "transparent") || h < 14 ? { visibility: "hidden" as const } : {}), ...(tiny ? { lineHeight: `${h - 2}px` } : {}) }}>{s.label}{tiny && h >= 18 && <span style={{ opacity: 0.6, fontWeight: 400 }}> {hm(l.a)}</span>}{live && <span style={{ opacity: 0.7, fontWeight: 400 }}> · now</span>}</span>
                       {h >= 32 && <span className={c.evM}>{hm(l.a)} – {hm(l.b)}{s.meta ? ` · ${s.meta}` : ""}</span>}
                     </Link>
                   );

@@ -78,7 +78,8 @@ export function layoutDay(busy: A[], sessions: A[], minsOf: (p: A) => number): L
   const fixed = busy.filter((x) => x.table);
   const out: Laid[] = [...ss];
   for (const x of busy) {
-    const a = mins(x.start), b = Math.max(mins(x.end), a + 5);
+    // something that runs past midnight (sleep 23:00–07:00) is drawn to the end of the day
+    const a = mins(x.start), e = mins(x.end), b = e <= a && e < 12 * 60 && a >= 18 * 60 ? 24 * 60 : Math.max(e, a + 5);
     if (!x.table) { if (fixed.some((f) => mins(f.start) < b && mins(f.end) > a)) continue; out.push({ kind: "busy", it: x, a, b, col: 0, ncol: 1 }); continue; }
     if (x.table === "timetable" && CONTAINER.test(`${x.subject ?? ""} ${x.room ?? ""}`)) {
       const inside = ss.filter((q) => q.a < b && q.b > a).sort((p, q) => p.a - q.a);
