@@ -10,6 +10,7 @@ import { PC_TOOLS } from "./pc.mts";
 import { FILE_TOOLS } from "./files.mts";
 import { SPEC_TOOLS } from "./spec.mts";
 import { DESK_TOOLS } from "./desk.mts";
+import { WEB_TOOLS } from "./web.mts";
 
 const store = getStore();
 if (!store) {
@@ -69,6 +70,14 @@ if (process.env.NOESIS_PC !== "0") for (const t of [...PC_TOOLS, ...DESK_TOOLS, 
     } catch (e) {
       return { isError: true, content: [{ type: "text" as const, text: String((e as Error).message ?? e) }] };
     }
+  });
+}
+
+// The hidden school browser (Teams, Arbor): on whichever machine has the signed-in profile
+if (process.env.NOESIS_SCHOOL_WEB !== "0") for (const t of WEB_TOOLS) {
+  server.registerTool(t.name, { description: t.description, inputSchema: t.input }, async (args: unknown) => {
+    try { return { content: [{ type: "text" as const, text: JSON.stringify(await t.run(ctx, args ?? {})) }] }; }
+    catch (e) { return { isError: true, content: [{ type: "text" as const, text: String((e as Error).message ?? e) }] }; }
   });
 }
 

@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "relay": "tsx relay/index.mts",
-    "relay:dev": "NOESIS_DEV_STORE=.dev/db.json tsx relay/index.mts"
+    "relay:dev": "NOESIS_DEV_STORE=.dev/db.json tsx relay/index.mts",
+    "school:login": "tsx --env-file=.env.relay relay/school-login.mts"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
@@ -24,6 +25,7 @@
     "next": "16.4.6",
     "node-screenshots": "^0.2.8",
     "pdfjs-dist": "^4.10.38",
+    "playwright-core": "1.63.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",

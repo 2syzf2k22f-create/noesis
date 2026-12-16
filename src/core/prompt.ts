@@ -98,6 +98,10 @@ export async function buildUserPrompt(store: Store, conversationId: string, text
   const st = await store.get("settings", "main").catch(() => null);
   const { anchorOf, weekOf } = await import("./schoolWeek");
   parts.push(`<now>${new Date().toLocaleString("en-GB", { timeZone: "Europe/London" })} (timetable Week ${weekOf(new Date(), anchorOf(st?.data))}; lessons with week A/B only run in that week, no week = both)</now>`);
+  const terms = (st?.data?.school_terms ?? []) as { start: string; end: string; next_back: string | null }[];
+  const arbor = st?.data?.arbor as { positive_points?: number; negative_points?: number; attendance_pct?: number; recent?: { date: string; kind: string; reason: string }[]; read_at?: string } | undefined;
+  if (arbor?.read_at) parts.push(`<arbor read="${arbor.read_at.slice(0, 16)}">Behaviour: ${arbor.positive_points ?? "?"} positive, ${arbor.negative_points ?? "?"} negative points${arbor.attendance_pct != null ? `; attendance ${arbor.attendance_pct}%` : ""}. Recent: ${(arbor.recent ?? []).slice(0, 5).map((r) => `${r.date} ${r.kind}: ${r.reason}`).join("; ") || "none"}.</arbor>`);
+  if (terms.length) parts.push(`<school_terms from="Arbor lessons">${terms.slice(0, 4).map((t) => `${t.start} to ${t.end}${t.next_back ? ` (back ${t.next_back})` : ""}`).join("; ")}. Gaps between terms are holidays or half terms: plan revision for them, and don't plan around lessons that won't happen.</school_terms>`);
   parts.push(text);
   return parts.join("\n\n");
 }

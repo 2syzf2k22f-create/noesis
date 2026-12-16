@@ -492,6 +492,28 @@ async function minuteTick() {
 }
 setTimeout(minuteTick, 20_000);
 setInterval(minuteTick, 60_000);
+
+// Teams and Arbor, read in the hidden school browser (after `npm run school:login`): after school and in the evening.
+async function schoolWebTick() {
+  if (!isMain() || process.env.NOESIS_SCHOOL_WEB === "0") return;
+  const { hasSchoolProfile, ARBOR_URL, TEAMS_URL } = await import("./web.mts");
+  if (!hasSchoolProfile()) return;
+  const now = new Date(), hm = now.toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
+  const slot = (process.env.NOESIS_SCHOOL_WEB_TIMES ?? "16:40,20:40").split(",").map((x) => x.trim()).find((t) => hm >= t && hm < `${t.slice(0, 3)}${String(Math.min(59, Number(t.slice(3)) + 14)).padStart(2, "0")}`);
+  if (!slot) return;
+  const key = `${now.toLocaleDateString("en-CA", { timeZone: "Europe/London" })} ${slot}`;
+  const st = await store!.get("settings", "main").catch(() => null);
+  if (st?.data?.school_web_last === key) return;
+  await store!.update("settings", "main", { data: { ...(st?.data ?? {}), school_web_last: key } });
+  const conv = await store!.insert("conversations", { title: "Teams & Arbor check", space: "study:teams", pinned: false, deleted_at: null, updated_at: new Date().toISOString() });
+  await store!.insert("jobs", { kind: "apollo_bg", status: "queued", ui_actions: [], output: null, conversation_id: conv.id, input: { conversation_id: conv.id, model_pref: "sonnet", mode: "chat",
+    text: `[Background task] Check Teams and Arbor for Reg in the HIDDEN school browser (school_web_open / school_web_read / school_web_click; nothing appears on his screen). Read only: never turn in, submit, upload or change anything.
+1. Teams: school_web_open ${TEAMS_URL}, click "Assignments", read the Upcoming list (and Past due if shown). For every assignment: create it as homework (title, class_name, subject, due_at; same title + due day updates rather than duplicates). Then click "Completed" and mark any matching homework in Noesis done.
+2. Arbor${ARBOR_URL() ? `: school_web_open ${ARBOR_URL()}` : " (no ARBOR_URL set, skip)"}. Find behaviour/points (positive and negative), attendance, and the school calendar or term dates if shown. Save them with school_save_arbor. If there is a NEW negative point since the last snapshot (settings.arbor), create an inbox item saying what it was for.
+If a page says signed out, create one inbox item: "Sign in again for Teams/Arbor: run npm run school:login on the relay machine" and stop. Reply with one short line of what changed.` } });
+  log(`queued the Teams & Arbor check (${slot})`);
+}
+setInterval(() => void schoolWebTick().catch((e) => log("school web check failed:", (e as Error).message.slice(0, 120))), 60_000);
 // full-text index of his documents (for search_file_contents), a batch at a time while idle
 async function fileIndexTick() { if (busy || buildBusy || !IS_WIN) return; try { const n = await indexFiles(200); if (n) log(`file index: ${n} files`); } catch (e) { log("file index failed:", (e as Error).message.slice(0, 120)); } }
 setTimeout(fileIndexTick, 90_000);

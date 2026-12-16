@@ -50,3 +50,5 @@ relay/.prompts/
 relay.log
 *.log
 run-relay.cmd
+# hidden school browser sign-in (relay)
+.relay-browser/

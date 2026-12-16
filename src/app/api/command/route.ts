@@ -29,6 +29,8 @@ export async function GET() {
     import("@/core/dailyForm").then((m) => m.getForm(s)).catch(() => null),
     relayOnline(s).then((r) => r.online).catch(() => false),
   ]);
+  const settings = await s.get("settings", "main").catch(() => null);
+  const term = ((settings?.data?.school_terms ?? []) as { start: string; end: string; next_back: string | null }[]).find((t) => t.end >= d) ?? null;
 
   // study minutes per day for 30 days, against what was planned
   const days = Array.from({ length: 30 }, (_, i) => addDays(since, i));
@@ -96,7 +98,7 @@ export async function GET() {
     mastery: { subject, rows: mastery },
     sleepAvg, sleep7: hours.slice(0, 7).reverse(),
     form: { total: sections.length, done: formDone, submitted: !!form?.form?.submitted_at, carried: form?.carried?.length ?? 0 },
-    relay,
+    relay, term, arbor: settings?.data?.arbor ?? null,
     // Apollo's suggested sessions waiting for a yes/no
     proposals: plan.filter((p) => p.status === "proposed" && String(p.date ?? "").slice(0, 10) >= d)
       .sort((a, b) => `${a.date}${a.start_time}`.localeCompare(`${b.date}${b.start_time}`)).slice(0, 12)

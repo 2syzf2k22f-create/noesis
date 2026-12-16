@@ -141,3 +141,16 @@ The relay now also runs, without blocking chats:
 - **File index**: a full-text index of Desktop/Documents/Downloads/OneDrive at `%USERPROFILE%\.noesis\fileindex.json`, refreshed every 5 minutes while idle.
 
 Desktop app: see `desktop/README.md`.
+
+## Off-screen Teams & Arbor checks
+
+The relay can read Teams assignments and Arbor (behaviour points, attendance) in a hidden browser — nothing appears on screen.
+
+1. `git pull && npm install`
+2. Add `ARBOR_URL=https://<your-school>.uk.arbor.sc` to `.env.relay`.
+3. Paste your Arbor calendar (iCal) link in Settings › Microsoft & Arbor — lessons and term dates come from that.
+4. Run `npm run school:login` once, sign in to Teams and Arbor in the window that opens, then close it. The sign-in is kept in `.relay-browser/` on this machine only; no password is stored.
+5. Restart the relay. Checks run at 16:40 and 20:40 (override with `NOESIS_SCHOOL_WEB_TIMES=HH:MM,HH:MM`). Disable with `NOESIS_SCHOOL_WEB=0`.
+
+Uses Edge on Windows. On Linux/Pi run `npx playwright-core install chromium` or set `NOESIS_BROWSER_BIN`.
+If Microsoft signs you out, an inbox item asks you to rerun step 4.

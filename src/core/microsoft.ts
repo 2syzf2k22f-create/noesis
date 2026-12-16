@@ -194,7 +194,9 @@ export async function syncIcs(store: Store, url: string) {
   const text = await fetch(url.replace(/^webcal:/, "https:")).then((r) => { if (!r.ok) throw new Error(`calendar feed answered ${r.status}`); return r.text(); });
   const unfolded = text.replace(/\r?\n[ \t]/g, "");
   const evs: Ev[] = [];
-  const now = Date.now(), until = now + 60 * 864e5;
+  // read as far ahead as Arbor publishes (term dates come from the gaps between lessons); only store the
+  // next 60 days of lessons, plus every one-off event (tests, trips) in the whole feed
+  const now = Date.now(), until = now + 400 * 864e5, keepLessons = now + 60 * 864e5;
   for (const block of unfolded.split("BEGIN:VEVENT").slice(1)) {
     const get = (k: string) => new RegExp(`^${k}(;[^:]*)?:(.*)$`, "m").exec(block);
     const dt = (k: string) => {
@@ -226,7 +228,30 @@ export async function syncIcs(store: Store, url: string) {
   }
   // lessons in an Arbor feed often aren't marked recurring: treat any subject-named timed event as a lesson
   for (const e of evs) if (!e.allDay && subjectOf(e.title)) e.recurring = true;
-  return storeEvents(store, evs);
+  const terms = termsFromLessons(evs.filter(isLesson).map((e) => e.start));
+  if (terms.length) {
+    const cur = (await store.get("settings", "main"))?.data ?? {};
+    await store.update("settings", "main", { data: { ...cur, school_terms: terms, school_terms_at: nowIso() } });
+  }
+  const r = await storeEvents(store, evs.filter((e) => !isLesson(e) || e.start.getTime() <= keepLessons));
+  return { ...r, terms: terms.length, lastLesson: terms.at(-1)?.end ?? null };
+}
+
+/** School terms from the days that have lessons: a run of 4+ weekdays without lessons is a holiday or half term. */
+export function termsFromLessons(starts: Date[]) {
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const days = [...new Set(starts.map(day))].sort();
+  if (!days.length) return [] as { start: string; end: string; next_back: string | null }[];
+  const weekdaysBetween = (a: string, b: string) => { let n = 0; for (let t = Date.parse(`${a}T12:00:00Z`) + 864e5; t < Date.parse(`${b}T12:00:00Z`); t += 864e5) { const w = new Date(t).getUTCDay(); if (w !== 0 && w !== 6) n++; } return n; };
+  const out: { start: string; end: string; next_back: string | null }[] = [];
+  let start = days[0];
+  for (let i = 1; i <= days.length; i++) {
+    if (i === days.length || weekdaysBetween(days[i - 1], days[i]) >= 4) {
+      out.push({ start, end: days[i - 1], next_back: days[i] ?? null });
+      if (i < days.length) start = days[i];
+    }
+  }
+  return out;
 }
 
 /* ---------- Outlook inbox -> inbox ---------- */
