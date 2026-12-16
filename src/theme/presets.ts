@@ -162,14 +162,15 @@ export const PRESETS: ThemePreset[] = [
       bg: "#f7f7f5",
       bloom: 0,
       blending: "normal",
+      // Pro's glass orb (clear body, thin rim, ribbons inside) in Pro Light's inks: deeper subject tones so they read on paper.
       shell: {
-        base: "#f4f4f2", rimA: "#4b8fe8", rimB: "#3db07d", iri: 0.6,
-        coreAlpha: 1, filmMix: 1.0, fresPow: 2.1, disp: 0.07, spec: 0.22, shade: 0.12, scan: 0,
+        base: "#f7f7f5", rimA: "#2f6fd6", rimB: "#1e9e61", iri: 0.25,
+        coreAlpha: 0.04, filmMix: 1.0, fresPow: 3.0, disp: 0.03, spec: 0.3, shade: 0, scan: 0,
       },
-      ribbon: { on: 0.7, a: "#4b8fe8", b: "#e5a03b" },
-      ring: { on: 0.3, a: "#3db07d", b: "#8e7cf0" },
+      ribbon: { on: 1, a: "#2f6fd6", b: "#d9822b" },
+      ring: { on: 0.65, a: "#1e9e61", b: "#7a68e0" },
       wire: { base: 0, color: "#18181b" },
-      core: { color: "#4b8fe8", intensity: 0, size: 1.0 },
+      core: { color: "#2f6fd6", intensity: 0, size: 1.0 },
     },
   },
   {
