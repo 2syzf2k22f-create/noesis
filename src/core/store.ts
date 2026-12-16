@@ -13,6 +13,10 @@ export type ListOpts = {
   isNull?: string[];
   order?: { col: string; asc?: boolean };
   limit?: number;
+  /** Only rows whose column is at or after this value (pushed into the query, so old rows never load). */
+  since?: { col: string; iso: string };
+  /** Only these columns (charts and stats don't need whole rows). Falls back to every column if one is missing. */
+  select?: string[];
 };
 
 export interface Store {
@@ -21,7 +25,7 @@ export interface Store {
   rpc?(fn: string, args: Record<string, unknown>): Promise<unknown>;
   get(table: string, id: string): Promise<Row | null>;
   list(table: string, opts?: ListOpts): Promise<Row[]>;
-  count(table: string, opts?: ListOpts & { since?: { col: string; iso: string } }): Promise<number>;
+  count(table: string, opts?: ListOpts): Promise<number>;
   insert(table: string, row: Partial<Row>): Promise<Row>;
   update(table: string, id: string, patch: Partial<Row>): Promise<Row | null>;
   remove(table: string, id: string): Promise<void>;
@@ -46,6 +50,7 @@ export function withDefaults(table: string, row: Partial<Row>): Row {
 function matches(r: Row, o: ListOpts = {}) {
   if (o.eq) for (const [k, v] of Object.entries(o.eq)) if ((r[k] ?? null) !== v) return false;
   if (o.isNull) for (const k of o.isNull) if (r[k] != null) return false;
+  if (o.since && !(String(r[o.since.col] ?? "") >= o.since.iso.slice(0, String(r[o.since.col] ?? "").length || 10))) return false;
   return true;
 }
 
@@ -81,8 +86,8 @@ export class FileStore implements Store {
   async list(table: string, o?: ListOpts) {
     return sortRows((this.read()[table] ?? []).filter((r) => matches(r, o)), o);
   }
-  async count(table: string, o?: ListOpts & { since?: { col: string; iso: string } }) {
-    return (this.read()[table] ?? []).filter((r) => matches(r, o) && (!o?.since || r[o.since.col] >= o.since.iso)).length;
+  async count(table: string, o?: ListOpts) {
+    return (this.read()[table] ?? []).filter((r) => matches(r, o)).length;
   }
   async insert(table: string, row: Partial<Row>) {
     const db = this.read();

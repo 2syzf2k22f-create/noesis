@@ -6,6 +6,7 @@ import { useApollo } from "@/shell/apollo";
 import { BlockView, type BlockCtx } from "./Blocks";
 import type { Block, PageSpec } from "./spec";
 import u from "./ui.module.css";
+import { cached, remember } from "./swr";
 
 /** Fetches every block's binding in one request; refetches after any write. */
 export function useBlockData(blocks: Block[]) {
@@ -13,6 +14,8 @@ export function useBlockData(blocks: Block[]) {
   const [data, setData] = useState<(QueryResult | undefined)[]>([]);
   const [tick, setTick] = useState(0);
   const key = JSON.stringify(blocks.map((b) => b.bind ?? null));
+  // show what this page showed last time while the fresh data loads
+  useEffect(() => { const c = cached<(QueryResult | undefined)[]>(`data:${key}`); if (!c) return; const t = setTimeout(() => setData((d) => (d.length ? d : c)), 0); return () => clearTimeout(t); }, [key]);
 
   useEffect(() => {
     const binds = JSON.parse(key) as (Block["bind"] | null)[];
@@ -26,6 +29,7 @@ export function useBlockData(blocks: Block[]) {
         const out: (QueryResult | undefined)[] = [];
         idx.forEach((i, k) => { out[i] = res[k]; });
         setData(out);
+        if (!res.some((x) => x && "error" in x)) remember(`data:${key}`, out);
       })
       .catch(() => {});
     return () => { live = false; };

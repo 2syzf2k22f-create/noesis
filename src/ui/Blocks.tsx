@@ -39,6 +39,7 @@ const Review = dynamic(() => import("./Blocks2").then((m) => m.Review), { loadin
 const ScoresBlock = dynamic(() => import("./Blocks2").then((m) => m.ScoresBlock), { loading: BlockLoading });
 const SyncBlock = dynamic(() => import("./Blocks2").then((m) => m.SyncBlock), { loading: BlockLoading });
 const GeoStats = dynamic(() => import("./Blocks2").then((m) => m.GeoStats), { loading: BlockLoading });
+const PaperLibrary = dynamic(() => import("./PaperLibrary").then((m) => m.PaperLibrary), { loading: BlockLoading });
 const QuestionBank = dynamic(() => import("./QuestionBank").then((m) => m.QuestionBank), { loading: BlockLoading });
 const MicrosoftBlock = dynamic(() => import("./MicrosoftBlock").then((m) => m.MicrosoftBlock), { loading: BlockLoading });
 const PcRulesBlock = dynamic(() => import("./SettingsBlocks").then((m) => m.PcRulesBlock), { loading: BlockLoading });
@@ -608,6 +609,7 @@ function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "puzzles": return <Puzzles ctx={ctx} />;
     case "gamereview": return <GameReview ctx={ctx} p={p} />;
     case "questionbank": return <QuestionBank ctx={ctx} />;
+    case "paperlibrary": return <PaperLibrary />;
     case "microsoft": return <MicrosoftBlock ctx={ctx} />;
     case "spotify": return <SpotifyBlock />;
     case "pc_rules": return <PcRulesBlock />;

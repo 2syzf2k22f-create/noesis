@@ -46,11 +46,17 @@ function reduce(fn: string, vals: number[]): number | null {
 export async function runBind(store: Store, b: Bind, opts: { owner?: boolean } = {}): Promise<QueryResult> {
   if (!BINDABLE.has(b.table)) return { error: `table ${b.table} is not readable` };
   const dateField = b.dateField ?? "created_at";
+  // charts and stats only need a few columns, and only the rows in their window: ask the database for just that
+  const aggCols = b.agg ? [dateField, b.agg.field, typeof b.agg.by === "object" ? b.agg.by.field : null, ...Object.keys(b.whereIn ?? {}), b.due?.field, b.upcoming?.field,
+    ...(b.table === "inbox_items" ? ["deliver_at", "due_at", "source"] : []), ...(b.table === "journal_entries" ? ["shareable"] : [])].filter(Boolean) as string[] : undefined;
   let rows = await store.list(b.table, {
     eq: b.where as Record<string, string | number | boolean | null> | undefined,
     isNull: SOFT.has(b.table) ? ["deleted_at"] : undefined,
     order: b.order ?? { col: dateField, asc: !!b.agg },
     limit: b.agg ? 5000 : b.table === "inbox_items" ? 1000 : (b.limit ?? 50),
+    // a date-only cutoff for anything but created_at, so text and date columns keep the whole first day (the filter below refines it)
+    since: b.days ? { col: dateField, iso: ((iso) => (dateField === "created_at" ? iso : iso.slice(0, 10)))(new Date(Date.now() - b.days * 864e5).toISOString()) } : undefined,
+    select: aggCols,
   });
   // timed reminders stay invisible (lists, counts, badge, Apollo panel) until their deliver_at arrives
   if (b.table === "inbox_items") { const now = new Date().toISOString(); rows = rows.filter((r) => (!r.deliver_at || String(r.deliver_at) <= now)

@@ -21,6 +21,7 @@ export class SupabaseStore implements Store {
   private apply(q: any, o: ListOpts = {}) {
     if (o.eq) for (const [k, v] of Object.entries(o.eq)) q = v === null ? q.is(k, null) : q.eq(k, v);
     if (o.isNull) for (const k of o.isNull) q = q.is(k, null);
+    if (o.since) q = q.gte(o.since.col, o.since.iso);
     return q;
   }
   private ok<T>(r: { data: T; error: { message: string } | null }): T {
@@ -34,15 +35,18 @@ export class SupabaseStore implements Store {
   async get(table: string, id: string) {
     return this.ok(await this.db.from(table).select("*").eq("id", id).maybeSingle()) as Row | null;
   }
-  async list(table: string, o: ListOpts = {}) {
-    let q = this.apply(this.db.from(table).select("*"), o);
+  async list(table: string, o: ListOpts = {}): Promise<Row[]> {
+    const cols = o.select?.length ? [...new Set(["id", ...o.select])].join(",") : "*";
+    let q = this.apply(this.db.from(table).select(cols), o);
     if (o.order) q = q.order(o.order.col, { ascending: o.order.asc ?? true });
     if (o.limit) q = q.limit(o.limit);
-    return (this.ok(await q) ?? []) as Row[];
+    const r = await q;
+    // a column that isn't on this table: ask again for whole rows rather than fail
+    if (r.error && cols !== "*" && /column|does not exist/i.test(r.error.message)) return this.list(table, { ...o, select: undefined });
+    return (this.ok(r) ?? []) as Row[];
   }
-  async count(table: string, o: ListOpts & { since?: { col: string; iso: string } } = {}) {
-    let q = this.apply(this.db.from(table).select("id", { count: "exact", head: true }), o);
-    if (o.since) q = q.gte(o.since.col, o.since.iso);
+  async count(table: string, o: ListOpts = {}) {
+    const q = this.apply(this.db.from(table).select("id", { count: "exact", head: true }), o);
     const r = await q;
     if (r.error) throw new Error(r.error.message);
     return r.count ?? 0;

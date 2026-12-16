@@ -1,4 +1,4 @@
-import { connection, type NextRequest } from "next/server";
+import { after, connection, type NextRequest } from "next/server";
 import { storeOr503 } from "@/core/api";
 import { nowIso } from "@/core/store";
 import { candidates, decideProposal, generateRevision, rebalance, revisionHelpers, revisionSettings, revisionWeek, whatNow } from "@/core/revision";
@@ -23,8 +23,10 @@ export async function GET(req: NextRequest) {
   const d = new Date(`${from}T12:00:00Z`); from = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
   // keep the plan honest each time it's opened (at most every 20 minutes)
   const st = (await s.get("settings", "main").catch(() => null))?.data ?? {};
-  if (!st.revision_rebalanced_at || Date.now() - Date.parse(st.revision_rebalanced_at) > 20 * 60e3) await rebalance(s).catch(() => null);
-  return Response.json(await revisionWeek(s, from));
+  // ...but after answering, so the page never waits for it; the page asks again once it's done
+  const due = !st.revision_rebalanced_at || Date.now() - Date.parse(st.revision_rebalanced_at) > 20 * 60e3;
+  if (due) after(() => rebalance(s).catch(() => null));
+  return Response.json({ ...(await revisionWeek(s, from)), rebalancing: due });
 }
 
 /** POST {action: generate|rebalance|add|update|delete|settings|clear|schoolwork} */

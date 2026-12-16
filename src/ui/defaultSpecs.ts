@@ -165,6 +165,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
       { type: "sharemanager", title: "Share with a friend", span: 12, props: { kind: "quiz" } },
     ],
   },
+  "school--library": {
+    title: "Paper library",
+    subtitle: "Every real past-paper question downloaded for your subjects, with mark schemes and examiners' comments. Search it, try one, and Apollo uses what you do here.",
+    blocks: [{ type: "paperlibrary", span: 12 }],
+  },
   "school--papers": {
     title: "Past papers",
     blocks: [

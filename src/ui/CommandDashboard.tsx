@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApollo } from "@/shell/apollo";
 import { uiStore } from "@/shell/uiStore";
 import { RichText } from "./RichText";
 import { mergeLocal } from "./mergeLocal";
 import { useStickyScroll } from "./useStickyScroll";
-import { colourOf, layoutDay, links } from "./RevisionTimetable";
+import { layoutDay, links } from "./RevisionTimetable";
+import { CONTAINER_RE, HATCH, SUBJ, isHw, look, subjCol, tint } from "./weekLook";
 import c from "./command.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,16 +23,8 @@ const addD = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n
 const dayName = (d: string, o: Intl.DateTimeFormatOptions = { weekday: "short" }) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", o);
 const ukNow = () => { const s = new Date().toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", second: "2-digit" }); const [h, m, x] = s.split(":").map(Number); return h * 60 + m + x / 60; };
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const CONTAINER = /school ?work|homework|free time|^study/i;
-const isHw = (p: A) => /homework/i.test(`${p.method ?? ""} ${p.kind ?? ""} ${p.source ?? ""}`) || !!p.homework_id;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/* ---- colour = meaning: one colour per subject, everywhere ---- */
-const SUBJ: [RegExp, string][] = [[/^further maths|^fm\b/i, "var(--subj-fm)"], [/^maths/i, "var(--subj-maths)"], [/^physics/i, "var(--subj-physics)"], [/^econ/i, "var(--subj-econ)"], [/gym|workout|run\b|football|swim|sport|games|^pe\b/i, "var(--subj-gym)"], [/read/i, "var(--subj-read)"]];
-const subjCol = (s?: string | null, room?: string | null) => SUBJ.find(([re]) => re.test(String(s ?? "")))?.[1] ?? colourOf(s, room);
-const tint = (col: string, pct: number) => `color-mix(in srgb, ${col} ${pct}%, transparent)`;
-const ink = (col: string) => `color-mix(in srgb, ${col} 62%, var(--text))`;
-const HATCH = "repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--text-dim) 9%, transparent) 6px 7px)";
 
 /** Animated number: eases from 0 to the target once it's known. */
 function useCountUp(target: number, ms = 900) {
@@ -51,27 +45,6 @@ function useCountUp(target: number, ms = 900) {
 }
 
 /** Look of one calendar block. */
-function look(l: A): { style: React.CSSProperties; label: string; meta?: string } {
-  const it = l.it;
-  if (l.kind === "sess") {
-    const col = subjCol(it.subject);
-    const label = `${it.subject ? `${String(it.subject).replace("Further Maths", "FM")} · ` : ""}${it.topic ?? "Revision"}`;
-    const meta = isHw(it) ? "Homework" : it.method ?? undefined;
-    if (it.status === "proposed") return { label: `+ ${label}`, meta: "Apollo · proposed", style: { background: tint(col, 8), border: `1px dashed ${col}`, color: ink(col) } };
-    if (it.status === "done") return { label: `✓ ${label}`, meta, style: { background: tint(col, 9), border: `1px solid ${tint(col, 22)}`, borderLeft: `3px solid ${tint(col, 60)}`, color: "var(--text-dim)" } };
-    if (it.status === "missed") return { label, meta: "missed", style: { background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-faint, var(--text-dim))", textDecoration: "line-through" } };
-    return { label, meta, style: { background: tint(col, 16), border: `1px solid ${tint(col, 30)}`, borderLeft: `3px solid ${col}`, color: ink(col) } };
-  }
-  const label = String(it.why ?? it.subject ?? "");
-  if (it.table === "events") {
-    if (it.kind === "exam") return { label, meta: "Test", style: { background: "var(--subj-test)", border: "1px solid var(--subj-test)", color: "#fff", fontWeight: 600 } };
-    return { label, meta: it.kind && it.kind !== "other" ? it.kind : undefined, style: { background: tint("var(--warn, #e5a03b)", 14), border: `1px solid ${tint("var(--warn, #e5a03b)", 35)}`, color: ink("var(--warn, #e5a03b)") } };
-  }
-  if (it.table === "timetable" && (CONTAINER.test(`${it.subject ?? ""} ${it.room ?? ""}`) || it.free)) return { label, style: { background: "transparent", border: "1px dashed var(--border-2, var(--border))", color: "var(--text-faint, var(--text-dim))" } };
-  if (it.table === "timetable") return { label, meta: it.room ?? undefined, style: { background: "var(--surface-2)", backgroundImage: HATCH, border: "1px solid var(--border)", borderLeft: `2px solid ${tint(subjCol(it.subject, it.room), 70)}`, color: "var(--text-dim)" } };
-  if (SUBJ[4][0].test(label)) return { label, style: { background: tint("var(--subj-gym)", 15), border: `1px solid ${tint("var(--subj-gym)", 30)}`, borderLeft: "3px solid var(--subj-gym)", color: ink("var(--subj-gym)") } };
-  return { label, style: { background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text-dim)" } };
-}
 
 export function CommandDashboard() {
   const { changes, submit, reply, orbState, openChat } = useApollo();
@@ -80,6 +53,7 @@ export function CommandDashboard() {
   const [tick, setTick] = useState(0);
   const [now, setNow] = useState(-1); // set after mount so server and browser HTML match
   const load = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => { window.addEventListener("noesis:command-refresh", load); return () => window.removeEventListener("noesis:command-refresh", load); }, [load]);
   useEffect(() => {
     fetch("/api/command").then((r) => (r.ok ? r.json() : Promise.reject())).then((j) => { setD(j); setErr(false); }).catch(() => setErr(true));
   }, [changes, tick]);
@@ -157,7 +131,7 @@ function Hero({ d, now, today, current, next, todaySess, onDone }: { d: A; now: 
   const strip = useMemo(() => {
     const busy = (d?.week?.busy?.[today] ?? []).filter((x: A) => x.table);
     return [
-      ...busy.map((x: A) => ({ a: mins(x.start), b: mins(x.end), col: x.table === "events" ? (x.kind === "exam" ? "var(--subj-test)" : "var(--warn, #e5a03b)") : CONTAINER.test(`${x.subject ?? ""} ${x.room ?? ""}`) ? "var(--border-2, var(--border))" : "var(--text-faint, var(--text-dim))", z: 0 })),
+      ...busy.map((x: A) => ({ a: mins(x.start), b: mins(x.end), col: x.table === "events" ? (x.kind === "exam" ? "var(--subj-test)" : "var(--warn, #e5a03b)") : CONTAINER_RE.test(`${x.subject ?? ""} ${x.room ?? ""}`) ? "var(--border-2, var(--border))" : "var(--text-faint, var(--text-dim))", z: 0 })),
       ...todaySess.map((s) => ({ a: mins(s.start_time), b: mins(s.start_time) + Number(s.minutes ?? 45), col: s.status === "done" ? tint(subjCol(s.subject), 55) : subjCol(s.subject), z: 1 })),
     ].filter((x) => x.b > H0 * 60).sort((x, y) => x.z - y.z || x.a - y.a);
   }, [d, today, todaySess]);
@@ -361,7 +335,7 @@ function ApolloCard({ d, left, submit, reply, busy, onChange, openChat }: { d: A
 // back-to-back blocks of the same thing (Reading 21:30–22:40 then 22:40–23:00) draw as one here; the timetable page keeps them separate so each stays editable
 const joinRuns = (busy: A[]): A[] => [...busy].sort((p, q) => mins(p.start) - mins(q.start)).reduce((acc: A[], x) => {
   const prev = acc[acc.length - 1];
-  if (prev && prev.table && prev.table === x.table && (prev.subject ?? prev.why) === (x.subject ?? x.why) && prev.end === x.start && mins(x.end) > mins(x.start)) acc[acc.length - 1] = { ...prev, end: x.end };
+  if (prev && prev.table && prev.table === x.table && (prev.subject ?? prev.why) === (x.subject ?? x.why) && prev.end === x.start && mins(x.end) > mins(x.start)) acc[acc.length - 1] = { ...prev, end: x.end, parts: [...(prev.parts ?? [prev]), x] };
   else acc.push(x);
   return acc;
 }, []);
@@ -377,6 +351,7 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
   const PX = 38, H = (hi - lo) * PX, hours = Array.from({ length: hi - lo - 1 }, (_, i) => lo + 1 + i);
   const todayIdx = days.indexOf(today);
   const scroller = useRef<HTMLDivElement>(null);
+  const [sel, setSel] = useState<{ l: A; dd: string; x: number; y: number } | null>(null);
   useEffect(() => {
     const el = scroller.current, col = el?.querySelector<HTMLElement>("[data-today]");
     if (el && col && el.scrollWidth > el.clientWidth) el.scrollLeft = Math.max(0, col.offsetLeft - 48);
@@ -420,12 +395,12 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
                   const s = look(l), a = Math.max(l.a, lo * 60), top = ((a - lo * 60) / 60) * PX, h = Math.max(12, ((Math.min(l.b, hi * 60) - a) / 60) * PX - 2), tiny = h < 30;
                   const live = isT && l.kind === "sess" && l.a <= now && now < l.b;
                   return (
-                    <Link key={k} href="/s/school/timetable" className={`${c.ev} ${tiny ? c.evTiny : ""}`} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
+                    <button type="button" key={k} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setSel(sel?.l === l ? null : { l, dd, x: r.right, y: r.top }); }} aria-expanded={sel?.l === l} className={`${c.ev} ${tiny ? c.evTiny : ""}`} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
                       style={{ top, height: h, left: `calc(${(l.col / l.ncol) * 100}% + 3px)`, width: `calc(${100 / l.ncol}% - 6px)`, zIndex: live ? 4 : l.kind === "sess" ? 2 : 1, animationDelay: `${0.12 + i * 0.04 + k * 0.015}s`, ...s.style, ...(live ? { boxShadow: `0 0 0 1.5px ${subjCol(l.it.subject)}` } : {}) }}>
                       {isT && l.a < now && now < l.b && <span className={c.evGone} style={{ height: Math.min(h, ((now - a) / 60) * PX) }} />}
                       <span className={c.evT} style={{ ...((h < 22 && s.style.background === "transparent") || h < 14 ? { visibility: "hidden" as const } : {}), ...(tiny ? { lineHeight: `${h - 2}px` } : {}) }}>{s.label}{tiny && h >= 18 && <span style={{ opacity: 0.6, fontWeight: 400 }}> {hm(l.a)}</span>}{live && <span style={{ opacity: 0.7, fontWeight: 400 }}> · now</span>}</span>
                       {h >= 32 && <span className={c.evM}>{hm(l.a)} – {hm(l.b)}{s.meta ? ` · ${s.meta}` : ""}</span>}
-                    </Link>
+                    </button>
                   );
                 })}
                 {isT && now >= lo * 60 && now <= hi * 60 && <><div className={c.now} style={{ top: nowY }} /><div className={c.nowDot} style={{ top: nowY }} /></>}
@@ -434,6 +409,7 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
           })}
         </div>
       </div>
+      {sel && <BlockInfo sel={sel} sessions={sessOf(sel.dd)} busy={d.week?.busy?.[sel.dd] ?? []} onClose={() => setSel(null)} />}
     </section>
   );
 }
@@ -574,5 +550,84 @@ function Kpis({ d }: { d: A }) {
         </div>
       ))}
     </section>
+  );
+}
+
+/** What's in a timetable block: its details, what sits inside it (homework in a Schoolwork slot, the parts of a merged block), and what you can do. */
+function BlockInfo({ sel, sessions, busy, onClose }: { sel: { l: A; dd: string; x: number; y: number }; sessions: A[]; busy: A[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const w = el.offsetWidth, h = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    let left = sel.x + 8; if (left + w > vw - 12) left = Math.max(12, sel.x - w - 8 - 90);
+    setPos({ left, top: Math.max(12, Math.min(vh - h - 12, sel.y - 8)) });
+  }, [sel]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement)?.closest?.("[aria-expanded=\"true\"]")) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const scroll = () => onClose();
+    window.addEventListener("pointerdown", down); window.addEventListener("keydown", key); window.addEventListener("scroll", scroll, { passive: true });
+    return () => { window.removeEventListener("pointerdown", down); window.removeEventListener("keydown", key); window.removeEventListener("scroll", scroll); };
+  }, [onClose]);
+  const { l, dd } = sel, it = l.it, s = look(l);
+  const isSess = l.kind === "sess";
+  const a0 = isSess ? l.a : mins(it.start), b0 = isSess ? l.b : (mins(it.end) <= mins(it.start) ? 24 * 60 : mins(it.end));
+  const col = isSess ? subjCol(it.subject) : it.table === "events" ? (it.kind === "exam" ? "var(--subj-test)" : "var(--warn, #e5a03b)") : subjCol(it.subject, it.room);
+  const title = isSess ? `${it.subject ? `${it.subject} · ` : ""}${it.topic ?? "Revision"}` : s.label;
+  // what's inside: sessions and other blocks that fall within this one, or the pieces it was merged from
+  const inside: { a: number; b: number; label: string; col: string; note?: string }[] = isSess ? [] : [
+    ...(it.parts ?? []).map((x: A) => ({ a: mins(x.start), b: mins(x.end), label: String(x.why ?? x.subject ?? ""), col, note: x.room ?? undefined })),
+    ...sessions.filter((p) => { const a = mins(p.start_time); return a >= a0 && a < b0; }).map((p) => ({ a: mins(p.start_time), b: mins(p.start_time) + Number(p.minutes ?? 45), label: `${p.subject ? `${p.subject} · ` : ""}${p.topic ?? "Revision"}`, col: subjCol(p.subject), note: p.status === "done" ? "done" : p.status === "proposed" ? "proposed" : isHw(p) ? "homework" : p.method ?? undefined })),
+    ...busy.filter((x) => x !== it && !(it.parts ?? []).includes(x) && x.start && mins(x.start) >= a0 && mins(x.start) < b0 && mins(x.start) !== a0).map((x) => ({ a: mins(x.start), b: mins(x.end), label: String(x.why ?? x.subject ?? ""), col: x.table === "events" ? "var(--warn, #e5a03b)" : subjCol(x.subject, x.room), note: x.room ?? x.kind ?? undefined })),
+  ].sort((p, q) => p.a - q.a);
+  const total = b0 - a0, used = (it.parts ?? []).length ? 0 : inside.reduce((acc, x) => acc + Math.max(0, Math.min(x.b, b0) - x.a), 0);
+  const mark = async (status: string) => {
+    setSaving(true);
+    await fetch("/api/revision", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "update", id: it.id, status }) }).catch(() => null);
+    setSaving(false); onClose(); window.dispatchEvent(new Event("noesis:command-refresh"));
+  };
+  return createPortal(
+    <div ref={ref} className={`${c.vars} ${c.pop}`} role="dialog" aria-label={title} style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden", left: 0, top: 0 }}>
+      <div className={c.popHead}>
+        <span className={c.popBar} style={{ background: col }} />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className={c.popTitle}>{title}</div>
+          <div className={c.popSub}>{dayName(dd, { weekday: "long", day: "numeric", month: "short" })} · {hm(a0)}–{hm(b0)} · {dur(total)}</div>
+        </div>
+        <button className={c.popX} onClick={onClose} aria-label="Close">✕</button>
+      </div>
+      <div className={c.popKv}>
+        {isSess && <><span>Status</span><b>{it.status === "proposed" ? "Proposed by Apollo" : it.status ?? "planned"}</b></>}
+        {isSess && it.method && <><span>Method</span><b>{it.method}</b></>}
+        {isSess && it.spec_code && <><span>Spec</span><b>{it.spec_code}</b></>}
+        {!isSess && it.table && <><span>Type</span><b>{it.table === "events" ? (it.kind === "exam" ? "Test" : it.kind && it.kind !== "other" ? it.kind : "Event") : CONTAINER_RE.test(`${it.subject ?? ""} ${it.room ?? ""}`) ? "Time slot" : SUBJ.slice(0, 4).some(([re]) => re.test(String(it.subject ?? it.why ?? ""))) ? "Lesson" : "Routine"}</b></>}
+        {!isSess && it.room && <><span>Room</span><b>{it.room}</b></>}
+        {!isSess && it.location && <><span>Where</span><b>{it.location}</b></>}
+        {!isSess && it.teacher && <><span>Teacher</span><b>{it.teacher}</b></>}
+      </div>
+      {(it.reason || it.notes) && <p className={c.popNote}>{String(it.reason ?? it.notes).replace(/^added by you$/, "You added it")}</p>}
+      {!isSess && (
+        <div className={c.popIn}>
+          <div className={c.popInHd}><span>{(it.parts ?? []).length ? "Made up of" : "Inside this block"}</span>{inside.length > 0 && !(it.parts ?? []).length && <span>{dur(used)} of {dur(total)} booked</span>}</div>
+          {inside.length ? inside.map((x, i) => (
+            <div key={i} className={c.popRow}>
+              <span className={c.popT}>{hm(x.a)}</span>
+              <i style={{ background: x.col }} />
+              <span className={c.popL}>{x.label}{x.note && <small> · {x.note}</small>}</span>
+              <span className={c.popD}>{dur(Math.max(0, x.b - x.a))}</span>
+            </div>
+          )) : <div className={c.popEmpty}>Nothing booked inside it{CONTAINER_RE.test(`${it.subject ?? ""} ${it.room ?? ""}`) ? ": it's free for homework or revision" : ""}.</div>}
+        </div>
+      )}
+      <div className={c.popAct}>
+        {isSess && it.status !== "done" && it.status !== "proposed" && <Link className={`${c.btn} ${c.primary}`} href={links(it).questions}>Practice questions</Link>}
+        {isSess && it.status !== "done" && it.status !== "proposed" && <Link className={c.btn} href={links(it).tutor}>Tutor</Link>}
+        {isSess && it.status === "planned" && <button className={`${c.btn} ${c.ghost}`} disabled={saving} onClick={() => void mark("done")}>Mark done</button>}
+        <Link className={`${c.btn} ${c.ghost}`} href={`/s/school/timetable?date=${dd}`}>Open in timetable</Link>
+      </div>
+    </div>,
+    document.body,
   );
 }

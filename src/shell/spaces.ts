@@ -43,6 +43,7 @@ export const SPACES: Space[] = [
     { id: "tests", name: "Tests", blurb: "School tests by topic, mistake log and stats" },
     { id: "questions", name: "Questions", blurb: "Question bank: past-paper and exam-style questions, practice and tests" },
     { id: "papers", name: "Past papers", blurb: "Marks by paper and topic, weak-topic finder" },
+    { id: "library", name: "Paper library", blurb: "Every downloaded past-paper question: search by words, topic, paper, year, style and marks" },
     { id: "tutor", name: "Tutor", blurb: "Chunk-by-chunk lessons, revise and exam modes, tutor chats (saved here)" },
     { id: "notes", name: "Notes", blurb: "Lesson and topic notes, notes to flashcards, websites" },
     { id: "revisionpages", name: "Revision pages", blurb: "Full revision notes per topic: explanations, diagrams, exam technique, mark schemes and model answers" },
