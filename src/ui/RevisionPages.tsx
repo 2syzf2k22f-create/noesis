@@ -1,103 +1,233 @@
 "use client";
 // School > Revision pages: a full revision page per topic, in spec order. Each section says which spec statements
 // it covers, then explanation, diagrams and graphs, worked examples, exam technique, and practice questions with
-// the mark scheme and a model answer hidden until he's tried them. Contents bar to jump around; print-friendly.
-import { useEffect, useState } from "react";
+// the mark scheme and a model answer hidden until he's tried them.
+// The list is grouped subject → spec unit (Edexcel themes, AQA sections) in spec order, with search, and remembers
+// what he's read; the reader is colour-coded per subject and per section, with contents, progress and prev/next.
+import Link from "next/link";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { RichText } from "./RichText";
+import r from "./revision.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type A = any;
 const SUBJ = ["Maths", "Further Maths", "Physics", "Economics"];
+const COL: Record<string, string> = { Maths: "var(--subj-maths)", "Further Maths": "var(--subj-fm)", Physics: "var(--subj-physics)", Economics: "var(--subj-econ)" };
+const colOf = (s: string) => COL[s] ?? "var(--accent)";
+// Section accents cycle through the subject palette so a long page has landmarks.
+const HUES = ["var(--subj-maths)", "var(--subj-econ)", "var(--subj-physics)", "var(--subj-fm)", "var(--subj-read)", "var(--subj-gym)"];
+
+const UNITS: Record<string, Record<string, string>> = {
+  Economics: { "1": "Theme 1 · Introduction to markets and market failure", "2": "Theme 2 · The UK economy: performance and policies", "3": "Theme 3 · Business behaviour and the labour market", "4": "Theme 4 · A global perspective" },
+  Physics: { "3.1": "3.1 · Measurements and their errors", "3.2": "3.2 · Particles and radiation", "3.3": "3.3 · Waves", "3.4": "3.4 · Mechanics and materials", "3.5": "3.5 · Electricity", "3.6": "3.6 · Further mechanics and thermal physics", "3.7": "3.7 · Fields and their consequences", "3.8": "3.8 · Nuclear physics", "3.9": "3.9 · Astrophysics" },
+};
+const unitKey = (p: A) => { const c = String(p.spec_code ?? ""); const parts = c.split("."); return p.subject === "Physics" && parts.length > 1 ? parts.slice(0, 2).join(".") : parts[0] || "?"; };
+const unitName = (subject: string, k: string) => UNITS[subject]?.[k] ?? (k === "?" ? "Other topics" : `Section ${k}`);
+const codeCmp = (a: string, b: string) => { const x = String(a ?? "").split(".").map(Number), y = String(b ?? "").split(".").map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? -1) - (y[i] ?? -1); if (d) return d; } return 0; };
+
+// Reading memory (this device only): last place, and which sections of each page he's scrolled through.
+type Mem = { last?: { id: string; sec: number; topic: string; subject: string }; seen: Record<string, number[]> };
+const MEM = "noesis.revision";
+const readMem = (): Mem => { try { return { seen: {}, ...JSON.parse(localStorage.getItem(MEM) ?? "{}") }; } catch { return { seen: {} }; } };
+const writeMem = (m: Mem) => { try { localStorage.setItem(MEM, JSON.stringify(m)); } catch {} };
 
 export function RevisionPages() {
   const [list, setList] = useState<A[] | null>(null);
   const [subject, setSubject] = useState("");
+  const [q, setQ] = useState("");
+  const dq = useDeferredValue(q.trim().toLowerCase());
   const [page, setPage] = useState<A | null>(null);
-  useEffect(() => { void fetch("/api/revision-pages").then((r) => r.json()).then((j) => setList(Array.isArray(j) ? j : [])).catch(() => setList([])); }, []);
-  const open = async (id: string) => { const p = await fetch(`/api/revision-pages?id=${id}`).then((r) => r.json()); if (!p.error) { setPage(p); window.scrollTo({ top: 0 }); } };
-  useEffect(() => { const id = new URLSearchParams(location.search).get("page"); if (id) void fetch(`/api/revision-pages?id=${id}`).then((r) => r.json()).then((p) => { if (!p.error) setPage(p); }); }, []);
+  const [mem, setMem] = useState<Mem>({ seen: {} });
+  const [shut, setShut] = useState<Record<string, boolean>>({});
+  useEffect(() => { const t = setTimeout(() => setMem(readMem()), 0); return () => clearTimeout(t); }, [page]);
+  useEffect(() => { void fetch("/api/revision-pages").then((x) => x.json()).then((j) => setList(Array.isArray(j) ? j : [])).catch(() => setList([])); }, []);
+  const open = async (id: string, sec?: number) => {
+    const p = await fetch(`/api/revision-pages?id=${id}`).then((x) => x.json());
+    if (p.error) return;
+    setPage(p);
+    history.replaceState(null, "", `?page=${id}`);
+    setTimeout(() => sec ? document.getElementById(`rv-${sec}`)?.scrollIntoView() : window.scrollTo({ top: 0 }), 60);
+  };
+  useEffect(() => { const id = new URLSearchParams(location.search).get("page"); if (id) void fetch(`/api/revision-pages?id=${id}`).then((x) => x.json()).then((p) => { if (!p.error) setPage(p); }); }, []);
   // Deep link from elsewhere (timetable, spec, videos): ?subject=&topic= or ?code= opens the best-matching page.
   useEffect(() => {
-    const q = new URLSearchParams(location.search), code = q.get("code"), topic = (q.get("topic") ?? "").toLowerCase(), sj = q.get("subject");
-    if (!list || (!code && !topic)) return;
+    const u = new URLSearchParams(location.search), code = u.get("code"), topic = (u.get("topic") ?? "").toLowerCase(), sj = u.get("subject");
+    if (!list || (!code && !topic)) { if (list && sj) queueMicrotask(() => setSubject(sj)); return; }
     const pool = list.filter((p) => !sj || p.subject === sj);
     const words = topic.split(/\W+/).filter((w) => w.length > 3);
     const score = (p: A) => (code && (p.spec_code === code || (p.spec_codes ?? []).some((c: string) => c === code || code.startsWith(c) || c.startsWith(code)) || (p.sections ?? []).some((x: A) => (x.codes ?? []).includes(code))) ? 10 : 0)
       + words.filter((w) => `${p.topic} ${(p.sections ?? []).map((x: A) => x.heading).join(" ")}`.toLowerCase().includes(w)).length;
     const best = pool.map((p) => [score(p), p] as const).sort((a, b) => b[0] - a[0])[0];
     queueMicrotask(() => { if (best && best[0] > 0) void open(best[1].id); else if (sj) setSubject(sj); });
-  }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = (list ?? []).filter((p) => !subject || p.subject === subject);
-  if (page) return <Reader p={page} onBack={() => setPage(null)} />;
+  }, [list]);
+
+  // subject → unit → pages, all in spec order
+  const groups = useMemo(() => {
+    const hit = (p: A) => !dq || `${p.topic} ${p.spec_code} ${p.summary ?? ""} ${(p.sections ?? []).map((x: A) => x.heading).join(" ")}`.toLowerCase().includes(dq);
+    const pages = (list ?? []).filter((p) => (!subject || p.subject === subject) && hit(p));
+    const order = [...SUBJ, ...new Set(pages.map((p) => p.subject).filter((s) => !SUBJ.includes(s)))];
+    return order.map((s) => {
+      const mine = pages.filter((p) => p.subject === s).sort((a, b) => codeCmp(a.spec_code, b.spec_code));
+      const units = new Map<string, A[]>();
+      for (const p of mine) { const k = unitKey(p); units.set(k, [...(units.get(k) ?? []), p]); }
+      return { subject: s, count: mine.length, units: [...units.entries()].sort((a, b) => codeCmp(a[0], b[0])) };
+    }).filter((g) => g.count);
+  }, [list, subject, dq]);
+  const counts = useMemo(() => Object.fromEntries(SUBJ.map((s) => [s, (list ?? []).filter((p) => p.subject === s).length])), [list]);
+  const ordered = useMemo(() => groups.flatMap((g) => g.units.flatMap(([, ps]) => ps)), [groups]);
+
+  if (page) {
+    const sib = (list ?? []).filter((p) => p.subject === page.subject).sort((a, b) => codeCmp(a.spec_code, b.spec_code));
+    const i = sib.findIndex((p) => p.id === page.id);
+    return <Reader key={page.id} p={page} prev={sib[i - 1]} next={i >= 0 ? sib[i + 1] : undefined} onOpen={(id) => void open(id)} onBack={() => { setPage(null); history.replaceState(null, "", location.pathname); }} />;
+  }
+  const last = mem.last && list?.find((p) => p.id === mem.last!.id);
   return (
-    <div style={{ display: "grid", gap: 12 }}>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <button className="pill" data-active={!subject} onClick={() => setSubject("")}>All</button>
-        {SUBJ.map((s) => <button key={s} className="pill" data-active={subject === s} onClick={() => setSubject(s)}>{s}</button>)}
-      </div>
-      {list === null ? <span className="label">Loading…</span> : !shown.length ? <span className="label">No revision pages yet. Ask Apollo (or Claude) to write one for a topic.</span> : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
-          {shown.map((p) => (
-            <button key={p.id} onClick={() => void open(p.id)} style={{ textAlign: "left", padding: 14, borderRadius: 14, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", cursor: "pointer", display: "grid", gap: 6 }}>
-              <small className="label">{p.subject}{p.spec_code ? ` · ${p.spec_code}` : ""}</small>
-              <b style={{ fontSize: 17 }}>{p.topic}</b>
-              {p.summary && <span style={{ fontSize: 13, color: "var(--text-dim)" }}>{p.summary}</span>}
-              <small className="label">{p.sections.length} sections · {p.spec_codes?.length ?? 0} statements {p.updated_at && !isNaN(Date.parse(p.updated_at)) ? ` · updated ${new Date(p.updated_at).toLocaleDateString("en-GB")}` : ""}</small>
-            </button>
-          ))}
+    <div className={r.wrap}>
+      <div className={r.bar}>
+        <input className={r.search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search topics, sections or spec codes…" />
+        <div className={r.chips}>
+          <button className={r.chip} data-on={!subject || undefined} onClick={() => setSubject("")}>All <em>{list?.length ?? ""}</em></button>
+          {SUBJ.map((s) => <button key={s} className={r.chip} data-on={subject === s || undefined} style={{ "--c": colOf(s) } as React.CSSProperties} onClick={() => setSubject(subject === s ? "" : s)}><i />{s} <em>{counts[s] || 0}</em></button>)}
         </div>
+      </div>
+
+      {last && !dq && (
+        <button className={r.resume} style={{ "--c": colOf(last.subject) } as React.CSSProperties} onClick={() => void open(last.id, mem.last!.sec)}>
+          <span className={r.resumeK}>Continue reading</span>
+          <b>{last.topic}</b>
+          <span className={r.resumeS}>{last.subject} · section {mem.last!.sec + 1} of {last.sections.length}: {last.sections[mem.last!.sec]?.heading}</span>
+          <Progress n={(mem.seen[last.id] ?? []).length} of={last.sections.length} />
+        </button>
       )}
+
+      {list === null ? <div className={r.empty}>Loading…</div> : !ordered.length ? <div className={r.empty}>{dq ? `Nothing matches “${q}”.` : "No revision pages yet. Ask Apollo to write one for a topic."}</div> : groups.map((g) => (
+        <section key={g.subject} className={r.subject} style={{ "--c": colOf(g.subject) } as React.CSSProperties}>
+          <header className={r.subjHead}><i /><h2>{g.subject}</h2><span>{g.count} topic{g.count === 1 ? "" : "s"}</span></header>
+          <div className={r.units}>
+          {g.units.map(([k, ps]) => {
+            const id = `${g.subject}:${k}`, closed = shut[id] && !dq;
+            const done = ps.filter((p) => (mem.seen[p.id] ?? []).length >= p.sections.length).length;
+            return (
+              <div key={k} className={r.unit}>
+                <button className={r.unitHead} aria-expanded={!closed} onClick={() => setShut({ ...shut, [id]: !shut[id] })}>
+                  <span className={r.caret}>{closed ? "▸" : "▾"}</span>
+                  <b>{unitName(g.subject, k)}</b>
+                  <span className={r.unitMeta}>{ps.length} page{ps.length === 1 ? "" : "s"}{done ? ` · ${done} read` : ""}</span>
+                </button>
+                {!closed && (
+                  <div className={r.grid}>
+                    {ps.map((p) => {
+                      const seen = (mem.seen[p.id] ?? []).length;
+                      return (
+                        <button key={p.id} className={r.card} onClick={() => void open(p.id)}>
+                          <span className={r.code}>{p.spec_code || "—"}</span>
+                          <b className={r.title}>{p.topic}</b>
+                          {p.summary && <span className={r.sum}>{p.summary}</span>}
+                          <span className={r.foot}>
+                            <span>{p.sections.length} sections · {p.spec_codes?.length ?? 0} statements</span>
+                            {seen > 0 && <span className={r.read}>{seen >= p.sections.length ? "✓ Read" : `${seen}/${p.sections.length}`}</span>}
+                          </span>
+                          <Progress n={seen} of={p.sections.length} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
 
-function Reader({ p, onBack }: { p: A; onBack: () => void }) {
-  const secs: A[] = p.sections ?? [];
+function Progress({ n, of }: { n: number; of: number }) {
+  return <span className={r.prog} aria-hidden="true"><span style={{ width: `${of ? Math.min(100, (n / of) * 100) : 0}%` }} /></span>;
+}
+
+function Reader({ p, prev, next, onBack, onOpen }: { p: A; prev?: A; next?: A; onBack: () => void; onOpen: (id: string) => void }) {
+  const secs: A[] = useMemo(() => p.sections ?? [], [p]);
   const [cur, setCur] = useState(0);
   const [menu, setMenu] = useState(false);
+  const [seen, setSeen] = useState<number[]>([]);
+  useEffect(() => { const t = setTimeout(() => setSeen(readMem().seen[p.id] ?? []), 0); return () => clearTimeout(t); }, [p.id]);
   useEffect(() => {
     const els = secs.map((_, i) => document.getElementById(`rv-${i}`)).filter(Boolean) as HTMLElement[];
-    const io = new IntersectionObserver((es) => { const v = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]; if (v) setCur(Number(v.target.id.slice(3))); }, { rootMargin: "-20% 0px -70% 0px" });
+    const io = new IntersectionObserver((es) => {
+      const v = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (!v) return;
+      const i = Number(v.target.id.slice(3));
+      setCur(i);
+      const m = readMem(), s = new Set(m.seen[p.id] ?? []); s.add(i);
+      m.seen[p.id] = [...s].sort((a, b) => a - b); m.last = { id: p.id, sec: i, topic: p.topic, subject: p.subject };
+      writeMem(m); setSeen(m.seen[p.id]);
+    }, { rootMargin: "-20% 0px -70% 0px" });
     els.forEach((e) => io.observe(e)); return () => io.disconnect();
-  }, [secs]);
+  }, [secs, p.id, p.topic, p.subject]);
+  const col = colOf(p.subject);
+  const practice = secs.reduce((n, s) => n + (String(s.body ?? "").match(/```answer/g)?.length ?? 0), 0);
+  const hue = (i: number) => HUES[i % HUES.length];
+  const pct = secs.length ? Math.round((seen.length / secs.length) * 100) : 0;
   return (
-    <div style={{ display: "grid", gap: 12 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }} className="no-print">
-        <button className="pill" onClick={onBack}>◀ All revision pages</button>
+    <div className={r.reader} style={{ "--c": col } as React.CSSProperties}>
+      <div className={`${r.topBar} no-print`}>
+        <button className={r.ghost} onClick={onBack}>← All revision pages</button>
         <span style={{ flex: 1 }} />
-        <button className="pill" onClick={() => window.print()}>🖨 Print / PDF</button>
+        <Link className={r.ghost} href={`/s/school/library?subject=${encodeURIComponent(p.subject)}&q=${encodeURIComponent(p.topic)}`}>Past-paper questions ↗</Link>
+        <button className={r.ghost} onClick={() => window.print()}>Print / PDF</button>
       </div>
-      <header style={{ display: "grid", gap: 4 }}>
-        <small className="label">{p.subject}{p.spec_code ? ` · spec ${p.spec_code}` : ""}</small>
-        <h2 style={{ margin: 0, fontSize: 28 }}>{p.topic}</h2>
-        {p.summary && <p style={{ margin: 0, color: "var(--text-dim)" }}>{p.summary}</p>}
+
+      <header className={r.hero}>
+        <div className={r.heroK}><span className={r.code}>{p.subject}{p.spec_code ? ` · ${p.spec_code}` : ""}</span></div>
+        <h1>{p.topic}</h1>
+        {p.summary && <p>{p.summary}</p>}
+        <div className={r.stats}>
+          <span><b>{secs.length}</b> sections</span>
+          <span><b>{p.spec_codes?.length ?? 0}</b> spec statements</span>
+          {practice > 0 && <span><b>{practice}</b> practice questions</span>}
+          <span><b>{pct}%</b> read</span>
+        </div>
+        <Progress n={seen.length} of={secs.length} />
       </header>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 220px) minmax(0, 1fr)", gap: 16, alignItems: "start" }} className="rvGrid">
-        <nav style={{ position: "sticky", top: 12, display: "grid", gap: 2, maxHeight: "calc(100vh - 40px)", overflowY: "auto", padding: 8, borderRadius: 12, background: "var(--surface)", border: "1px solid var(--border)" }} className="no-print">
-          <small className="label" style={{ padding: "2px 6px" }}>Contents</small>
-          {secs.map((s, i) => <a key={i} href={`#rv-${i}`} style={{ padding: "5px 8px", borderRadius: 8, fontSize: 13, textDecoration: "none", color: "var(--text)", background: cur === i ? "color-mix(in srgb, var(--accent) 22%, transparent)" : undefined, fontWeight: cur === i ? 600 : 400 }}>{i + 1}. {s.heading}</a>)}
-        </nav>
-        <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
+
+      <div className={r.body}>
+        <nav className={`${r.toc} no-print`}>
+          <small>Contents</small>
           {secs.map((s, i) => (
-            <section key={i} id={`rv-${i}`} style={{ scrollMarginTop: 12, padding: "16px 20px", borderRadius: 16, background: "var(--surface)", border: "1px solid var(--border)", minWidth: 0 }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6 }}>
-                <h3 style={{ margin: 0, fontSize: 21 }}>{i + 1}. {s.heading}</h3>
-                {(s.codes ?? []).map((c: string) => <span key={c} className="pill" style={{ height: 22, fontSize: 11, cursor: "default" }}>spec {c}</span>)}
+            <a key={i} href={`#rv-${i}`} data-cur={cur === i || undefined} style={{ "--h": hue(i) } as React.CSSProperties}>
+              <span className={r.num}>{seen.includes(i) && cur !== i ? "✓" : i + 1}</span>{s.heading}
+            </a>
+          ))}
+        </nav>
+        <div className={r.secs}>
+          {secs.map((s, i) => (
+            <section key={i} id={`rv-${i}`} className={r.sec} style={{ "--h": hue(i) } as React.CSSProperties}>
+              <div className={r.secHead}>
+                <span className={r.secNum}>{i + 1}</span>
+                <h3>{s.heading}</h3>
+                <span className={r.codes}>{(s.codes ?? []).map((c: string) => <span key={c}>{c}</span>)}</span>
               </div>
-              <RichText text={s.body ?? ""} />
+              <RichText className={r.md} text={s.body ?? ""} />
             </section>
           ))}
+          <div className={`${r.pager} no-print`}>
+            {prev ? <button onClick={() => onOpen(prev.id)}><small>← Previous</small><b>{prev.spec_code} {prev.topic}</b></button> : <span />}
+            {next ? <button onClick={() => onOpen(next.id)} data-next><small>Next →</small><b>{next.spec_code} {next.topic}</b></button> : <span />}
+          </div>
         </div>
       </div>
+
       {/* floating contents: always reachable however far down you are */}
-      <div className="no-print" style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: 16, zIndex: 40, display: "grid", justifyItems: "center", gap: 6 }}>
-        {menu && <div style={{ display: "grid", gap: 2, padding: 8, borderRadius: 12, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 10px 40px rgba(0,0,0,.45)", maxHeight: "60vh", overflowY: "auto", width: "min(340px, calc(100vw - 32px))" }}>
-          {secs.map((x, i) => <a key={i} href={`#rv-${i}`} onClick={() => setMenu(false)} style={{ padding: "6px 10px", borderRadius: 8, fontSize: 13, textDecoration: "none", color: "var(--text)", background: cur === i ? "color-mix(in srgb, var(--accent) 22%, transparent)" : undefined }}>{i + 1}. {x.heading}</a>)}
-          <a href="#" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); setMenu(false); }} style={{ padding: "6px 10px", fontSize: 12, color: "var(--text-dim)", textDecoration: "none" }}>↑ Back to top</a>
+      <div className={`${r.float} no-print`}>
+        {menu && <div className={r.floatMenu}>
+          {secs.map((x, i) => <a key={i} href={`#rv-${i}`} onClick={() => setMenu(false)} data-cur={cur === i || undefined} style={{ "--h": hue(i) } as React.CSSProperties}><span className={r.num}>{i + 1}</span>{x.heading}</a>)}
+          <a href="#" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); setMenu(false); }}>↑ Back to top</a>
         </div>}
-        <button className="pill" data-active="true" onClick={() => setMenu(!menu)} style={{ height: 34, boxShadow: "0 6px 20px rgba(0,0,0,.35)", maxWidth: "calc(100vw - 32px)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>☰ {cur + 1}/{secs.length} · {secs[cur]?.heading}</button>
+        <button className={r.floatBtn} style={{ "--h": hue(cur) } as React.CSSProperties} onClick={() => setMenu(!menu)}><span className={r.num}>{cur + 1}</span>{secs[cur]?.heading}<em>{cur + 1}/{secs.length}</em></button>
       </div>
-      <style>{`@media (max-width: 820px) { .rvGrid { grid-template-columns: 1fr !important; } .rvGrid nav { position: static !important; } } @media print { .no-print, nav, aside, header ~ .rvGrid > nav { display: none !important; } .rvGrid { grid-template-columns: 1fr !important; } section { break-inside: avoid-page; } }`}</style>
     </div>
   );
 }

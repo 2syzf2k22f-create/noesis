@@ -27,7 +27,7 @@ const short = (p: Paper) => `${p.b.replace("Pearson ", "")} ${p.series} ${p.ref}
 
 function useLocal<T>(key: string, init: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(init);
-  useEffect(() => { const t = setTimeout(() => { try { const s = localStorage.getItem(key); if (s) setV({ ...init, ...JSON.parse(s) }); } catch {} }, 0); return () => clearTimeout(t); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const t = setTimeout(() => { try { const s = localStorage.getItem(key); const u = new URLSearchParams(location.search), q = u.get("q"), sj = u.get("subject"); const url = q || sj ? { ...(q ? { q } : {}), ...(sj ? { subject: sj } : {}) } : null; if (s || url) setV({ ...init, ...(s && !url ? JSON.parse(s) : {}), ...url }); } catch {} }, 0); return () => clearTimeout(t); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return [v, (x: T) => { setV(x); try { localStorage.setItem(key, JSON.stringify(x)); } catch {} }];
 }
 
