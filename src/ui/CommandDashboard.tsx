@@ -383,12 +383,13 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
                   return (
                     <Link key={k} href="/s/school/timetable" className={c.ev} title={`${s.label} · ${hm(l.a)}–${hm(l.b)}`}
                       style={{ top, height: h, left: `calc(${(l.col / l.ncol) * 100}% + 3px)`, width: `calc(${100 / l.ncol}% - 6px)`, zIndex: live ? 4 : l.kind === "sess" ? 2 : 1, animationDelay: `${0.12 + i * 0.04 + k * 0.015}s`, ...s.style, ...(live ? { boxShadow: `0 0 0 1.5px ${subjCol(l.it.subject)}` } : {}) }}>
+                      {isT && l.a < now && now < l.b && <span className={c.evGone} style={{ height: Math.min(h, ((now - a) / 60) * PX) }} />}
                       <span className={c.evT} style={h < 22 && s.style.background === "transparent" ? { visibility: "hidden" } : undefined}>{s.label}{live && <span style={{ opacity: 0.7, fontWeight: 400 }}> · now</span>}</span>
                       {h >= 32 && <span className={c.evM}>{hm(l.a)} – {hm(l.b)}{s.meta ? ` · ${s.meta}` : ""}</span>}
                     </Link>
                   );
                 })}
-                {isT && now >= lo * 60 && now <= hi * 60 && <div className={c.now} style={{ top: nowY }} />}
+                {isT && now >= lo * 60 && now <= hi * 60 && <><div className={c.now} style={{ top: nowY }} /><div className={c.nowDot} style={{ top: nowY }} /></>}
               </div>
             );
           })}

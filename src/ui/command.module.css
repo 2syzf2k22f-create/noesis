@@ -158,8 +158,11 @@ a.row:hover { padding-left: 4px; }
 .colToday { background-color: color-mix(in srgb, var(--c-t1) 2.5%, transparent); }
 .colPast .ev { opacity: 0.5; }
 .past { position: absolute; inset: 0 0 auto 0; background: color-mix(in srgb, var(--bg) 45%, transparent); z-index: 2; pointer-events: none; }
-.now { position: absolute; left: -1px; right: 0; height: 2px; background: var(--c-red); z-index: 3; pointer-events: none; }
-.now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--c-red); animation: breathe 2s ease-in-out infinite; }
+.now { position: absolute; left: -1px; right: 0; height: 2px; margin-top: -1px; background: var(--c-red); z-index: 0; pointer-events: none; }
+/* the line runs behind blocks so it never crosses a title; the dot and an elapsed tint inside the block keep "now" readable */
+.nowDot { position: absolute; left: -5px; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--c-red); z-index: 5; pointer-events: none; animation: breathe 2s ease-in-out infinite; box-shadow: 0 0 0 2px var(--bg); }
+.evGone { position: absolute; inset: 0 0 auto 0; background: color-mix(in srgb, var(--c-red) 9%, transparent); pointer-events: none; }
+.ev > span:not(.evGone) { position: relative; }
 .ev {
   position: absolute; border-radius: 5px; padding: 3px 7px; overflow: hidden; display: flex; flex-direction: column; gap: 1px;
   text-decoration: none; z-index: 1;
