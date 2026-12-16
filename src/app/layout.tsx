@@ -1,7 +1,7 @@
 import "katex/dist/katex.min.css";
 import { VersionBadge } from "@/shell/VersionBadge";
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Inter, JetBrains_Mono, Space_Grotesk, Syne, VT323 } from "next/font/google";
+import { Fraunces, Geist, Geist_Mono, Inter } from "next/font/google";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { DEFAULT_THEME, PRESETS, presetsToCss, THEME_KEY } from "@/theme/presets";
 import { CUSTOM_CSS_KEY } from "@/theme/ThemeProvider";
@@ -10,14 +10,12 @@ import { AppShell } from "@/shell/AppShell";
 import "./globals.css";
 import "../theme/skins.css";
 import "../theme/pro.css";
+import "../theme/apollo.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--f-inter", display: "swap" });
-const grotesk = Space_Grotesk({ subsets: ["latin"], variable: "--f-grotesk", display: "swap" });
-const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--f-mono", display: "swap" });
-const wide = Syne({ subsets: ["latin"], variable: "--f-wide", display: "swap" });
+const fraunces = Fraunces({ subsets: ["latin"], weight: ["300", "400"], variable: "--f-fraunces", display: "swap" });
 const geist = Geist({ subsets: ["latin"], variable: "--f-geist", display: "swap" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--f-geist-mono", display: "swap" });
-const pixel = VT323({ subsets: ["latin"], weight: "400", variable: "--f-pixel", display: "swap" });
 
 export const metadata: Metadata = {
   title: "NOESIS",
@@ -52,7 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       data-nav={def.nav}
       data-skin={def.skin ?? def.id}
       suppressHydrationWarning
-      className={`${inter.variable} ${grotesk.variable} ${mono.variable} ${wide.variable} ${pixel.variable} ${geist.variable} ${geistMono.variable}`}
+      className={`${inter.variable} ${fraunces.variable} ${geist.variable} ${geistMono.variable}`}
     >
       <head>
         <style id="noesis-presets" dangerouslySetInnerHTML={{ __html: presetsToCss() }} />

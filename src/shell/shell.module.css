@@ -963,8 +963,7 @@
   background: radial-gradient(ellipse 75% 70% at var(--cx) var(--cy), transparent 55%, color-mix(in srgb, var(--bg) 92%, #000) 100%);
 }
 
-:global(html[data-scheme-light]) .vignette,
-:global(html[data-theme="iridescent"]) .vignette {
+:global(html[data-scheme-light]) .vignette {
   background: radial-gradient(ellipse 75% 70% at var(--cx) var(--cy), transparent 60%, color-mix(in srgb, var(--bg) 80%, #000 6%) 100%);
 }
 

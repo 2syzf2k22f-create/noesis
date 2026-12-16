@@ -40,7 +40,7 @@ export function toPreset(c: Custom): ThemePreset | null {
   const orb = deepMerge<OrbTheme>(base.orb, c.tokens.orb ?? {});
   if (css["--bg"]) orb.bg = css["--bg"];
   const accent = css["--accent"] ?? base.swatch[1], accent2 = css["--accent-2"] ?? base.swatch[2];
-  return { ...base, skin: base.id, id: c.id, name: c.name, note: `Custom · based on ${base.name}`, css, orb, swatch: [css["--bg"] ?? base.swatch[0], accent, accent2] };
+  return { ...base, skin: base.skin ?? base.id, id: c.id, name: c.name, note: `Custom · based on ${base.name}`, css, orb, swatch: [css["--bg"] ?? base.swatch[0], accent, accent2] };
 }
 
 // The active preset lives on <html data-theme>; the inline script in the layout sets it before paint.

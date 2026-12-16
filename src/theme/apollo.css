@@ -1,0 +1,131 @@
+/*
+ * Apollo / Apollo Light: the Apollo browser look layered on the Pro skin.
+ * True black (or soft white), two corner glows, glass panels, pills, Fraunces titles,
+ * and one cyan-to-pink gradient used only on the marks that matter: active nav, primary buttons, now line.
+ */
+html[data-theme^="apollo"] {
+  --display-strong: 400;
+  --display-mid: 300;
+  --display-ls: -0.01em;
+  --ease-out: cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+/* page: corner glows, fixed behind everything */
+html[data-theme^="apollo"] body {
+  background:
+    radial-gradient(700px 480px at 8% 0, var(--glow-a), transparent 70%) fixed,
+    radial-gradient(700px 520px at 100% 100%, var(--glow-b), transparent 70%) fixed,
+    var(--bg);
+  font-family: var(--f-inter), system-ui, sans-serif;
+}
+html[data-theme^="apollo"] ::selection { background: color-mix(in srgb, var(--grad-b) 30%, transparent); }
+html[data-theme^="apollo"] :focus-visible { outline-color: var(--accent); }
+
+@keyframes ap-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes ap-pop { from { opacity: 0; transform: translateY(6px) scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes ap-breathe { 50% { box-shadow: 0 0 26px color-mix(in srgb, var(--grad-b) 45%, transparent); } }
+
+/* titles: light serif */
+html[data-theme^="apollo"] [data-ui="page-head"] h1 {
+  font-family: var(--f-fraunces), Georgia, serif !important;
+  font-weight: 300 !important;
+  letter-spacing: -0.01em !important;
+  font-size: 24px !important;
+}
+html[data-theme^="apollo"] .display,
+html[data-theme^="apollo"] h1,
+html[data-theme^="apollo"] h2 { font-family: var(--f-fraunces), Georgia, serif; font-weight: 300; letter-spacing: -0.01em; }
+
+/* rail: gradient marker on the current page */
+html[data-theme^="apollo"] [data-ui="nav-item"] { border-radius: 14px !important; }
+html[data-theme^="apollo"] [data-ui="nav-item"][aria-current="page"] {
+  background: var(--surface-2) !important;
+  box-shadow: inset 0 0 0 1px var(--border-2) !important;
+}
+html[data-theme^="apollo"] [data-ui="nav-item"][aria-current="page"]::before { background: var(--grad) !important; width: 3px !important; }
+html[data-theme^="apollo"] [data-ui="nav-item"]:hover { background: color-mix(in srgb, var(--text) 5%, transparent) !important; }
+
+/* subpage tabs: gradient underline */
+html[data-theme^="apollo"] [data-ui="subnav-item"][aria-current="page"]::after { background: var(--grad) !important; }
+
+/* glass panels and blocks */
+html[data-theme^="apollo"] .panel,
+html[data-theme^="apollo"] [data-ui="block"] {
+  background: var(--glass) !important;
+  border-color: var(--border) !important;
+  border-radius: 16px !important;
+  animation: ap-rise 0.6s var(--ease-out) both;
+}
+html[data-theme^="apollo"] [data-ui="block"]:hover {
+  border-color: var(--border-2) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent), var(--shadow);
+}
+
+/* menus and popovers: glass card, 10px rows */
+html[data-theme^="apollo"] [data-ui="menu"],
+html[data-theme^="apollo"] [data-ui="page-info"] > p,
+html[data-theme^="apollo"] [data-ui="page-menu"] > div,
+html[data-theme^="apollo"] [data-ui="subnav-more"] > div {
+  background: var(--glass) !important;
+  border: 1px solid var(--border-2) !important;
+  border-radius: 16px !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+  animation: ap-pop 0.22s var(--ease-out) both;
+}
+html[data-theme^="apollo"] [data-ui="menu-item"] { border-radius: 10px !important; }
+
+/* buttons: pills; the selected/primary one carries the gradient */
+html[data-theme^="apollo"] .pill {
+  border-radius: 999px;
+  background: var(--surface-2);
+  border-color: var(--border-2);
+  padding: 0 14px;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.25s, transform 0.15s var(--ease-spring);
+}
+html[data-theme^="apollo"] .pill:hover { border-color: var(--accent); }
+html[data-theme^="apollo"] .pill[aria-pressed="true"],
+html[data-theme^="apollo"] .pill[data-active="true"] {
+  background: var(--grad);
+  border-color: transparent;
+  color: var(--on-grad);
+  font-weight: 600;
+}
+html[data-theme^="apollo"] .pill[data-active="true"]:hover { box-shadow: 0 8px 26px -10px color-mix(in srgb, var(--grad-b) 70%, transparent); }
+
+/* fields: 10px, accent border on focus with a soft ring */
+html[data-theme^="apollo"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme^="apollo"] textarea,
+html[data-theme^="apollo"] select {
+  border-radius: 10px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+html[data-theme^="apollo"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+html[data-theme^="apollo"] textarea:focus,
+html[data-theme^="apollo"] select:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+}
+html[data-theme^="apollo"] input[type="checkbox"],
+html[data-theme^="apollo"] input[type="radio"],
+html[data-theme^="apollo"] input[type="range"],
+html[data-theme^="apollo"] progress { accent-color: var(--accent); }
+
+/* Apollo chat dock */
+html[data-theme^="apollo"] section[data-ui="chatdock"] {
+  background: var(--glass) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-radius: 16px !important;
+  animation: ap-pop 0.25s var(--ease-out) both;
+}
+
+/* top band behind the corner buttons: let the glows show through */
+html[data-theme^="apollo"] body:has([data-home="false"])::before { background: color-mix(in srgb, var(--bg) 70%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme^="apollo"] [data-ui="block"],
+  html[data-theme^="apollo"] [data-ui="menu"],
+  html[data-theme^="apollo"] section[data-ui="chatdock"] { animation: none; }
+}

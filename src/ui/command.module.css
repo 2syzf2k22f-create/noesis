@@ -24,7 +24,7 @@
 
 /* ---------- header row ---------- */
 .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; animation: fade 0.3s ease both; }
-.title { margin: 0 6px 0 0; font: 600 20px/1.2 var(--font-display), system-ui, sans-serif; letter-spacing: -0.025em; }
+.title { margin: 0 6px 0 0; font: var(--display-strong, 600) 20px/1.2 var(--font-display), system-ui, sans-serif; letter-spacing: var(--display-ls, -0.025em); }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 7px;
   font-size: 12px; color: var(--c-t2); background: var(--c-s1); border: 1px solid var(--c-line); white-space: nowrap;
@@ -91,9 +91,9 @@ button.chip { cursor: pointer; font: inherit; font-size: 12px; }
 .ring svg { display: block; overflow: visible; }
 .ringArc { transition: stroke-dasharray 0.9s var(--ease); animation: draw 1.1s var(--ease) both; }
 .ringText { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
-.big { font: 500 40px/1 var(--font-display), system-ui, sans-serif; letter-spacing: -0.045em; }
+.big { font: var(--display-mid, 500) 40px/1 var(--font-display), system-ui, sans-serif; letter-spacing: var(--display-ls, -0.045em); }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
-.heroTitle { margin: 10px 0 6px; font: 600 clamp(20px, 2vw, 26px)/1.15 var(--font-display), system-ui, sans-serif; letter-spacing: -0.03em; animation: slideR 0.45s var(--ease) both 0.08s; }
+.heroTitle { margin: 10px 0 6px; font: var(--display-strong, 600) clamp(20px, 2vw, 26px)/1.15 var(--font-display), system-ui, sans-serif; letter-spacing: var(--display-ls, -0.03em); animation: slideR 0.45s var(--ease) both 0.08s; }
 .why { color: var(--c-t2); font-size: 13px; line-height: 1.5; }
 .strip { position: relative; height: 8px; border-radius: 4px; background: var(--c-s3); margin: 8px 0 6px; }
 .strip > i { position: absolute; top: 0; bottom: 0; border-radius: 3px; transform-origin: left; animation: growX 0.6s var(--ease) both; }
@@ -193,7 +193,7 @@ a.row:hover { padding-left: 4px; }
 .evM { font-size: 10.5px; opacity: 0.75; white-space: nowrap; line-height: 13px; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- study ---------- */
-.kv { font: 600 22px var(--font-display), system-ui, sans-serif; letter-spacing: -0.03em; }
+.kv { font: var(--display-strong, 600) 22px var(--font-display), system-ui, sans-serif; letter-spacing: var(--display-ls, -0.03em); }
 .split { display: flex; height: 6px; border-radius: 3px; overflow: hidden; gap: 2px; margin: 12px 0 10px; }
 .split > span { transform-origin: left; animation: growX 0.7s var(--ease) both 0.15s; }
 .chart { position: relative; padding-left: 26px; }
@@ -224,7 +224,7 @@ a.row:hover { padding-left: 4px; }
 @media (max-width: 640px) { .kpis { grid-template-columns: 1fr 1fr; } }
 .kpi { padding: 14px; display: flex; flex-direction: column; gap: 4px; min-height: 128px; }
 .kl { font-size: 12px; color: var(--c-t3); display: flex; align-items: center; gap: 6px; }
-.kval { font: 600 22px var(--font-display), system-ui, sans-serif; letter-spacing: -0.03em; }
+.kval { font: var(--display-strong, 600) 22px var(--font-display), system-ui, sans-serif; letter-spacing: var(--display-ls, -0.03em); }
 .ks { font-size: 11.5px; color: var(--c-t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spark path { stroke-dasharray: 400; animation: line 1.2s var(--ease) both 0.3s; }
 .ticks { display: grid; grid-template-columns: repeat(14, 1fr); gap: 2px; }
