@@ -305,7 +305,8 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
 /** The Figures and Extracts a data-response question refers to, as printed in the paper. Beside the question on wide
  *  screens (it scrolls on its own, like having the source booklet open next to you); a fold-out above it on narrow ones. */
 function Sources({ list, text }: { list: Src[]; text: string }) {
-  const [open, setOpen] = useState(true);
+  // open beside the question on wide screens; folded away on phones, where it would push the question off screen
+  const [open, setOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 1000);
   const names = [...new Set([...text.matchAll(/^\s*(Figure\s+\d+|Extract\s+[A-H])\b/gm)].map((m) => m[1].replace(/\s+/g, " ")))];
   return (
     <aside className={l.sources} data-open={open}>
