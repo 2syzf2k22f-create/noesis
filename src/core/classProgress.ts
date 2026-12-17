@@ -3,7 +3,11 @@
 import { nowIso, type Row, type Store } from "./store";
 
 const SCHOOL = ["Maths", "Further Maths", "Physics", "Economics"];
-const order = (a: Row, b: Row) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) || String(a.code).localeCompare(String(b.code), undefined, { numeric: true });
+// spec order is code order (3.2 before 3.10, 1.1.1 before 1.1.1a), whatever order the points were imported in
+export const codeCmp = (a: string, b: string) => String(a).localeCompare(String(b), undefined, { numeric: true });
+const order = (a: Row, b: Row) => codeCmp(a.code, b.code);
+/** Is `a` a heading that contains `c` (3.4 contains 3.4.1 and 3.4.1a, but not 3.40)? */
+export const contains = (a: string, c: string) => c.length > a.length && c.startsWith(a) && !/\d/.test(c[a.length]);
 
 /** Per subject: the topic headings (level 3 where the spec has it, else level 2) with their class status. */
 export async function classProgress(store: Store) {
@@ -17,19 +21,24 @@ export async function classProgress(store: Store) {
   });
 }
 
-/** Set a topic's status (and everything under it). upto: also mark every earlier topic in that subject done. */
+/** Set a topic's status (and everything under it). The code can be at any depth (a heading, a subtopic or one
+ *  statement). upto: everything earlier in the spec is marked done and the headings it sits in become current. */
 export async function setClassProgress(store: Store, o: { subject: string; code: string; status: "done" | "current" | null; upto?: boolean }) {
-  const spec = (await store.list("spec_points", { eq: { subject: o.subject }, limit: 5000 }).catch(() => [] as Row[])).filter((p) => !p.deleted_at);
-  const lvl = spec.some((p) => p.level === 3) ? 3 : 2;
-  const heads = spec.filter((p) => p.level === lvl).sort(order);
-  const idx = heads.findIndex((h) => h.code === o.code);
-  const under = (code: string) => spec.filter((p) => String(p.code) === code || String(p.code).startsWith(code) && !/\d/.test(String(p.code)[code.length] ?? "") && Number(p.level) > lvl);
-  const set = async (code: string, status: string | null) => { for (const p of under(code)) if ((p.class_status ?? null) !== status) await store.update("spec_points", p.id, { class_status: status, class_at: status ? nowIso() : null }); };
-  if (o.upto && idx >= 0) {
-    for (const h of heads.slice(0, idx)) if (h.class_status !== "done") await set(String(h.code), "done");
-    for (const h of heads) if (h.class_status === "current" && h.code !== o.code) await set(String(h.code), "done"); // only one "current" per subject
+  const spec = (await store.list("spec_points", { eq: { subject: o.subject }, limit: 5000 }).catch(() => [] as Row[])).filter((p) => !p.deleted_at && Number(p.level) >= 2);
+  const code = String(o.code);
+  const want = new Map<string, string | null>(); // id -> status
+  for (const p of spec) {
+    const c = String(p.code);
+    if (c === code || contains(code, c)) want.set(p.id, o.status);
+    else if (o.upto && o.status === "current" && contains(c, code)) want.set(p.id, "current");
+    else if (o.upto && o.status === "current" && codeCmp(c, code) < 0) want.set(p.id, "done");
+    else if (o.upto && o.status === "current" && p.class_status === "current") want.set(p.id, null); // only one place "current" per subject
   }
-  await set(o.code, o.status);
+  for (const p of spec) {
+    const st = want.has(p.id) ? want.get(p.id)! : undefined;
+    if (st === undefined || (p.class_status ?? null) === st) continue;
+    await store.update("spec_points", p.id, { class_status: st, class_at: st ? nowIso() : null });
+  }
   return { ok: true };
 }
 

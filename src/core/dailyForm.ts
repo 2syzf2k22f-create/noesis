@@ -36,7 +36,7 @@ const answered = (k: SectionKey, a: Rec | undefined) => {
 };
 
 /** The context each section needs for a given day. */
-async function contextFor(store: Store, day: string) {
+async function contextFor(store: Store, day: string, full = false) {
   const [plan, hw, tests, tt, st, books, spec] = await Promise.all([
     store.list("plan_items", { limit: 3000 }).catch(() => [] as Row[]),
     store.list("homework", { limit: 400 }).catch(() => [] as Row[]),
@@ -56,18 +56,20 @@ async function contextFor(store: Store, day: string) {
   const testsNeed = tests.filter((t) => !t.deleted_at && t.status === "upcoming" && String(t.date).slice(0, 10) >= day)
     .map((t) => ({ id: t.id, title: t.title, subject: t.subject, date: String(t.date).slice(0, 10), prep_minutes: t.prep_minutes ?? null }));
   const classSubjects = [...new Set(lessons.map((l) => String(l.subject ?? "")).filter((s) => SCHOOL.includes(s)))];
-  // topic headings per subject (level 3 where it exists, else level 2), in spec order
-  const headings: Record<string, { code: string; title: string; status: string | null }[]> = {};
+  // the whole spec per subject in number order (headings, subtopics, statements), so he can drill down to exactly where the class is
+  const cmp = (a: string, b: string) => String(a).localeCompare(String(b), undefined, { numeric: true });
+  const headings: Record<string, { code: string; title: string; level: number; status: string | null }[]> = {};
   for (const s of classSubjects) {
-    const pts = spec.filter((p) => p.subject === s && !p.deleted_at && (!p.optional || p.chosen));
-    const lvl = pts.some((p) => p.level === 3) ? 3 : 2;
-    headings[s] = pts.filter((p) => p.level === lvl).sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) || String(a.code).localeCompare(String(b.code), undefined, { numeric: true }))
-      .map((p) => ({ code: p.code, title: p.title ?? "", status: p.class_status ?? null }));
+    headings[s] = spec.filter((p) => p.subject === s && !p.deleted_at && Number(p.level) >= 2 && (!p.optional || p.chosen))
+      .sort((a, b) => cmp(a.code, b.code))
+      .map((p) => ({ code: String(p.code), title: String(p.title || p.text || "").replace(/\s+/g, " ").slice(0, 140), level: Number(p.level), status: p.class_status ?? null }));
   }
   const gym = lessons.some((l) => /gym|workout/i.test(String(l.subject ?? ""))) || (await store.list("recurring_reminders", { limit: 100 }).catch(() => [] as Row[])).some((r) => r.active !== false && r.kind === "workout" && Number(r.weekday) === dow(day));
   const reading = books.filter((b) => !b.deleted_at && b.status !== "read").map((b) => ({ id: b.id, title: b.title, pages: b.pages, current_page: b.current_page ?? null, status: b.status }));
   const readingSlot = lessons.some((l) => /read/i.test(String(l.subject ?? "")));
-  return { day, items: [...items, ...hwOpen], tests: testsNeed, classSubjects, headings, gym, reading, readingSlot };
+  // where every open homework stands (for the New homework section)
+  const hwNow = !full ? [] : await import("./schoolwork").then((m) => m.schoolworkSummary(store)).then((x) => x.homework).catch(() => []);
+  return { day, items: [...items, ...hwOpen], tests: testsNeed, classSubjects, headings, gym, reading, readingSlot, hwNow };
 }
 
 /** Which sections apply on a day (the rest are hidden, not carried). */
@@ -78,15 +80,20 @@ const applies = (k: SectionKey, c: Awaited<ReturnType<typeof contextFor>>) =>
 export async function getForm(store: Store, day = today()) {
   const forms = await store.list("daily_forms", { limit: 60 }).catch(() => [] as Row[]);
   const mine = forms.find((f) => String(f.day).slice(0, 10) === day) ?? null;
-  const ctx = await contextFor(store, day);
+  const ctx = await contextFor(store, day, true);
   const sections = SECTIONS.filter((k) => applies(k, ctx));
   const carried: { day: string; key: SectionKey; ctx: Rec }[] = [];
-  for (const f of forms.filter((x) => x.submitted_at && String(x.day).slice(0, 10) < day && String(x.day).slice(0, 10) >= addDays(day, -7)).sort((a, b) => String(a.day).localeCompare(String(b.day)))) {
-    const d = String(f.day).slice(0, 10);
+  const back = (d: string) => forms.find((x) => String(x.day).slice(0, 10) === d);
+  const days = new Set<string>();
+  for (const f of forms) { const d = String(f.day).slice(0, 10); if (d < day && d >= addDays(day, -7) && f.submitted_at) days.add(d); }
+  for (let i = 1; i <= 3; i++) days.add(addDays(day, -i)); // the last few days count even if their form was never opened or sent
+  for (const d of [...days].sort()) {
+    const f = back(d);
     const fc = await contextFor(store, d);
     for (const k of SECTIONS) {
-      if (k === "notes" || k === "homework" || k === "tests") continue; // nothing to chase: blank means none
-      if (!applies(k, fc) || f.skipped?.[k] || answered(k, f.answers?.[k])) continue;
+      if (k === "notes" || k === "homework" || k === "tests" || k === "screentime") continue; // nothing to chase: blank means none
+      if (!applies(k, fc) || f?.skipped?.[k] || answered(k, f?.answers?.[k])) continue;
+      if (k === "done" && fc.items.every((it) => it.kind === "plan" && it.status !== "planned")) continue; // already ticked off elsewhere
       carried.push({ day: d, key: k, ctx: fc });
     }
   }
@@ -114,7 +121,7 @@ export async function saveForm(store: Store, o: { day: string; answers: Rec; ski
     }
     // answers to sections carried over from earlier forms: apply them and store them on that day's form
     for (const c of o.carried ?? []) {
-      const f = forms.find((x) => String(x.day).slice(0, 10) === c.day); if (!f) continue;
+      const f = forms.find((x) => String(x.day).slice(0, 10) === c.day) ?? await store.insert("daily_forms", { day: c.day, answers: {}, skipped: {}, updated_at: nowIso() });
       if (c.skip) await store.update("daily_forms", f.id, { skipped: { ...(f.skipped ?? {}), [c.key]: c.skip }, updated_at: nowIso() });
       else if (c.answer && answered(c.key, c.answer)) { results.push(...await apply(store, c.day, c.key, c.answer, slots)); await store.update("daily_forms", f.id, { answers: { ...(f.answers ?? {}), [c.key]: c.answer }, updated_at: nowIso() }); }
     }
