@@ -5,7 +5,7 @@
 // The list is grouped subject → spec unit (Edexcel themes, AQA sections) in spec order, with search, and remembers
 // what he's read; the reader is colour-coded per subject and per section, with contents, progress and prev/next.
 import Link from "next/link";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { RichText } from "./RichText";
 import r from "./revision.module.css";
 
@@ -41,12 +41,14 @@ export function RevisionPages() {
   const [shut, setShut] = useState<Record<string, boolean>>({});
   useEffect(() => { const t = setTimeout(() => setMem(readMem()), 0); return () => clearTimeout(t); }, [page]);
   useEffect(() => { void fetch("/api/revision-pages").then((x) => x.json()).then((j) => setList(Array.isArray(j) ? j : [])).catch(() => setList([])); }, []);
+  const [startSec, setStartSec] = useState(0);
   const open = async (id: string, sec?: number) => {
     const p = await fetch(`/api/revision-pages?id=${id}`).then((x) => x.json());
     if (p.error) return;
+    setStartSec(sec ?? 0);
     setPage(p);
     history.replaceState(null, "", `?page=${id}`);
-    setTimeout(() => sec ? document.getElementById(`rv-${sec}`)?.scrollIntoView() : window.scrollTo({ top: 0 }), 60);
+    setTimeout(() => window.scrollTo({ top: 0 }), 60);
   };
   useEffect(() => { const id = new URLSearchParams(location.search).get("page"); if (id) void fetch(`/api/revision-pages?id=${id}`).then((x) => x.json()).then((p) => { if (!p.error) setPage(p); }); }, []);
   // Deep link from elsewhere (timetable, spec, videos): ?subject=&topic= or ?code= opens the best-matching page.
@@ -79,7 +81,7 @@ export function RevisionPages() {
   if (page) {
     const sib = (list ?? []).filter((p) => p.subject === page.subject).sort((a, b) => codeCmp(a.spec_code, b.spec_code));
     const i = sib.findIndex((p) => p.id === page.id);
-    return <Reader key={page.id} p={page} prev={sib[i - 1]} next={i >= 0 ? sib[i + 1] : undefined} onOpen={(id) => void open(id)} onBack={() => { setPage(null); history.replaceState(null, "", location.pathname); }} />;
+    return <Reader key={page.id} p={page} start={startSec} prev={sib[i - 1]} next={i >= 0 ? sib[i + 1] : undefined} onOpen={(id) => void open(id)} onBack={() => { setPage(null); history.replaceState(null, "", location.pathname); }} />;
   }
   const last = mem.last && list?.find((p) => p.id === mem.last!.id);
   return (
@@ -148,29 +150,38 @@ function Progress({ n, of }: { n: number; of: number }) {
   return <span className={r.prog} aria-hidden="true"><span style={{ width: `${of ? Math.min(100, (n / of) * 100) : 0}%` }} /></span>;
 }
 
-function Reader({ p, prev, next, onBack, onOpen }: { p: A; prev?: A; next?: A; onBack: () => void; onOpen: (id: string) => void }) {
+function Reader({ p, prev, next, onBack, onOpen, start = 0 }: { p: A; prev?: A; next?: A; onBack: () => void; onOpen: (id: string) => void; start?: number }) {
   const secs: A[] = useMemo(() => p.sections ?? [], [p]);
-  const [cur, setCur] = useState(0);
-  const [menu, setMenu] = useState(false);
+  const [cur, setCur] = useState(Math.min(start, Math.max(0, secs.length - 1)));
   const [seen, setSeen] = useState<number[]>([]);
+  const top = useRef<HTMLDivElement>(null);
   useEffect(() => { const t = setTimeout(() => setSeen(readMem().seen[p.id] ?? []), 0); return () => clearTimeout(t); }, [p.id]);
+  // the section on screen counts as read; remember where he is
   useEffect(() => {
-    const els = secs.map((_, i) => document.getElementById(`rv-${i}`)).filter(Boolean) as HTMLElement[];
-    const io = new IntersectionObserver((es) => {
-      const v = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-      if (!v) return;
-      const i = Number(v.target.id.slice(3));
-      setCur(i);
-      const m = readMem(), s = new Set(m.seen[p.id] ?? []); s.add(i);
-      m.seen[p.id] = [...s].sort((a, b) => a - b); m.last = { id: p.id, sec: i, topic: p.topic, subject: p.subject };
-      writeMem(m); setSeen(m.seen[p.id]);
-    }, { rootMargin: "-20% 0px -70% 0px" });
-    els.forEach((e) => io.observe(e)); return () => io.disconnect();
-  }, [secs, p.id, p.topic, p.subject]);
+    const m = readMem(), s = new Set(m.seen[p.id] ?? []); s.add(cur);
+    m.seen[p.id] = [...s].sort((a, b) => a - b); m.last = { id: p.id, sec: cur, topic: p.topic, subject: p.subject };
+    writeMem(m);
+    const t = setTimeout(() => setSeen(m.seen[p.id]), 0);
+    return () => clearTimeout(t);
+  }, [cur, p.id, p.topic, p.subject]);
+  const go = (i: number) => {
+    if (i < 0 || i >= secs.length) return;
+    setCur(i);
+    const y = (top.current?.getBoundingClientRect().top ?? 0) + window.scrollY - 64;
+    if (window.scrollY > y) window.scrollTo({ top: y, behavior: "smooth" });
+  };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowRight") go(cur + 1); else if (e.key === "ArrowLeft") go(cur - 1);
+    };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  });
   const col = colOf(p.subject);
   const practice = secs.reduce((n, s) => n + (String(s.body ?? "").match(/```answer/g)?.length ?? 0), 0);
   const hue = (i: number) => HUES[i % HUES.length];
   const pct = secs.length ? Math.round((seen.length / secs.length) * 100) : 0;
+  const s = secs[cur];
   return (
     <div className={r.reader} style={{ "--c": col } as React.CSSProperties}>
       <div className={`${r.topBar} no-print`}>
@@ -193,40 +204,38 @@ function Reader({ p, prev, next, onBack, onOpen }: { p: A; prev?: A; next?: A; o
         <Progress n={seen.length} of={secs.length} />
       </header>
 
-      <div className={r.body}>
-        <nav className={`${r.toc} no-print`}>
+      <div className={r.body} ref={top}>
+        <nav className={`${r.toc} no-print`} aria-label="Contents">
           <small>Contents</small>
-          {secs.map((s, i) => (
-            <a key={i} href={`#rv-${i}`} data-cur={cur === i || undefined} style={{ "--h": hue(i) } as React.CSSProperties}>
-              <span className={r.num}>{seen.includes(i) && cur !== i ? "✓" : i + 1}</span>{s.heading}
-            </a>
+          {secs.map((x, i) => (
+            <button key={i} onClick={() => go(i)} aria-current={cur === i ? "true" : undefined} data-cur={cur === i || undefined} style={{ "--h": hue(i) } as React.CSSProperties}>
+              <span className={r.num}>{seen.includes(i) && cur !== i ? "✓" : i + 1}</span>{x.heading}
+            </button>
           ))}
         </nav>
+        {/* phone: contents as a dropdown above the section */}
+        <select className={`${r.tocSelect} no-print`} value={cur} onChange={(e) => go(Number(e.target.value))} aria-label="Section">
+          {secs.map((x, i) => <option key={i} value={i}>{i + 1}. {x.heading}{seen.includes(i) ? " ✓" : ""}</option>)}
+        </select>
         <div className={r.secs}>
-          {secs.map((s, i) => (
-            <section key={i} id={`rv-${i}`} className={r.sec} style={{ "--h": hue(i) } as React.CSSProperties}>
+          {secs.map((x, i) => (
+            <section key={i} id={`rv-${i}`} className={r.sec} data-hidden={i !== cur || undefined} style={{ "--h": hue(i) } as React.CSSProperties}>
               <div className={r.secHead}>
                 <span className={r.secNum}>{i + 1}</span>
-                <h3>{s.heading}</h3>
-                <span className={r.codes}>{(s.codes ?? []).map((c: string) => <span key={c}>{c}</span>)}</span>
+                <h3>{x.heading}</h3>
+                <span className={r.codes}>{(x.codes ?? []).map((c: string) => <span key={c}>{c}</span>)}</span>
               </div>
-              <RichText className={r.md} text={s.body ?? ""} />
+              <RichText className={r.md} text={x.body ?? ""} />
             </section>
           ))}
           <div className={`${r.pager} no-print`}>
-            {prev ? <button onClick={() => onOpen(prev.id)}><small>← Previous</small><b>{prev.spec_code} {prev.topic}</b></button> : <span />}
-            {next ? <button onClick={() => onOpen(next.id)} data-next><small>Next →</small><b>{next.spec_code} {next.topic}</b></button> : <span />}
+            {cur > 0 ? <button onClick={() => go(cur - 1)}><small>← Section {cur}</small><b>{secs[cur - 1].heading}</b></button>
+              : prev ? <button onClick={() => onOpen(prev.id)}><small>← Previous topic</small><b>{prev.spec_code} {prev.topic}</b></button> : <span />}
+            {cur < secs.length - 1 ? <button onClick={() => go(cur + 1)} data-next><small>Section {cur + 2} →</small><b>{secs[cur + 1].heading}</b></button>
+              : next ? <button onClick={() => onOpen(next.id)} data-next><small>Next topic →</small><b>{next.spec_code} {next.topic}</b></button> : <span />}
           </div>
+          {s && <div className={`${r.dots} no-print`} aria-hidden="true">{secs.map((_, i) => <i key={i} data-on={i === cur || undefined} data-seen={seen.includes(i) || undefined} style={{ "--h": hue(i) } as React.CSSProperties} />)}</div>}
         </div>
-      </div>
-
-      {/* floating contents: always reachable however far down you are */}
-      <div className={`${r.float} no-print`}>
-        {menu && <div className={r.floatMenu}>
-          {secs.map((x, i) => <a key={i} href={`#rv-${i}`} onClick={() => setMenu(false)} data-cur={cur === i || undefined} style={{ "--h": hue(i) } as React.CSSProperties}><span className={r.num}>{i + 1}</span>{x.heading}</a>)}
-          <a href="#" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); setMenu(false); }}>↑ Back to top</a>
-        </div>}
-        <button className={r.floatBtn} style={{ "--h": hue(cur) } as React.CSSProperties} onClick={() => setMenu(!menu)}><span className={r.num}>{cur + 1}</span>{secs[cur]?.heading}<em>{cur + 1}/{secs.length}</em></button>
       </div>
     </div>
   );
