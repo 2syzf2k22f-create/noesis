@@ -241,6 +241,7 @@ export async function rebalance(store: Store) {
     const done = recent.filter((x) => x.subject === p.subject && ((x.spec_code && p.spec_code && String(x.spec_code).startsWith(String(p.spec_code))) || (x.topic && p.topic && String(x.topic).toLowerCase() === String(p.topic).toLowerCase()))).reduce((a, x) => a + Number(x.minutes ?? 0), 0);
     if (done >= Number(p.minutes ?? 45) && !String(p.reason ?? "").includes("ahead")) { await store.update("plan_items", p.id, { minutes: 20, end_time: p.start_time ? hm(mins(p.start_time) + 20) : p.end_time, method: "questions", reason: `you're ahead: ${done} min on this already, so this is a 20-min check` }); thinned++; }
   }
+  await import("./schoolwork").then((m) => m.closeFinishedHomework(store)).catch(() => 0);
   const st = await store.get("settings", "main");
   await store.update("settings", "main", { data: { ...(st?.data ?? {}), revision_rebalanced_at: nowIso() } });
   const schoolwork = await import("./schoolwork").then((m) => m.ensureSchoolwork(store)).catch(() => null);

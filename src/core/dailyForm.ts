@@ -140,7 +140,9 @@ async function apply(store: Store, day: string, k: SectionKey, a: Rec, slots: Re
       patch.reason = `daily form: ${v.status}${took != null ? `, took ${took} min` : ""}`;
       await store.update("plan_items", id, patch).catch(() => null);
     }
+    const closed = await import("./schoolwork").then((m) => m.closeFinishedHomework(store)).catch(() => 0);
     out.push("plan updated from what you did");
+    if (closed) out.push(`${closed} homework marked done`);
   }
   if (k === "homework") {
     const { addHomework } = await import("./schoolwork");

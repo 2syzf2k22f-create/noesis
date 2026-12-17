@@ -119,6 +119,28 @@ const doneFor = (plan: Row[], key: string, testId?: string) => plan
   .filter((p) => ["done", "partial"].includes(p.status) && (p.notes === key || (testId && p.test_id === testId)))
   .reduce((a, p) => a + Number(p.done_minutes ?? p.minutes ?? 0), 0);
 
+/** Homework whose sessions are finished (some done, nothing still planned, and either all of them done or most of
+ *  the time it needs) is marked done, so it leaves To do instead of sitting there with "done" on every session. */
+export async function closeFinishedHomework(store: Store) {
+  const [hw, plan] = await Promise.all([
+    store.list("homework", { limit: 400 }).catch(() => [] as Row[]),
+    store.list("plan_items", { limit: 3000 }).catch(() => [] as Row[]),
+  ]);
+  let n = 0;
+  for (const h of hw.filter((x) => !x.deleted_at && x.status !== "done")) {
+    const key = `homework:${h.id}`;
+    const mine = plan.filter((p) => p.notes === key && p.status !== "proposed");
+    if (!mine.length || mine.some((p) => p.status === "planned")) continue;
+    const done = mine.filter((p) => p.status === "done");
+    if (!done.length) continue;
+    if (done.length === mine.length || doneFor(plan, key) >= homeworkMinutes(h) * 0.8) {
+      await store.update("homework", h.id, { status: "done", updated_at: nowIso() }).catch(() => null);
+      n++;
+    }
+  }
+  return n;
+}
+
 /** Fill the coming weeks' Schoolwork blocks from what needs doing. Returns what got placed and anything that won't fit. */
 export async function allocateSchoolwork(store: Store, o: { days?: number } = {}) {
   const t0 = today(), nm = nowMin();

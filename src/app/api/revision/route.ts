@@ -54,6 +54,7 @@ export async function POST(req: Request) {
         if (b.date || b.start_time) patch.reason = "moved by you";
         await s.update("plan_items", b.id, patch);
         if (patch.status === "done" && b.log !== false) { const p = await s.get("plan_items", b.id); if (p?.subject) await s.insert("study_sessions", { subject: p.subject, topic: p.topic, label: `plan: ${p.method ?? "revise"}`, minutes: Number(b.done_minutes ?? p.minutes ?? 45), spec_code: p.spec_code ?? null }); }
+        if (patch.status === "done") await import("@/core/schoolwork").then((m) => m.closeFinishedHomework(s)).catch(() => 0);
         return Response.json({ ok: true });
       }
       case "prep": await s.update("upcoming_tests", b.id, { prep_minutes: b.minutes == null ? null : Number(b.minutes), updated_at: nowIso() }); { const m = await import("@/core/schoolwork"); return Response.json(await m.allocateSchoolwork(s)); }
