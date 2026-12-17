@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useApollo, type Action } from "./apollo";
 import { Icon } from "./Icon";
 import s from "./shell.module.css";
+import { matcher } from "@/core/searchTerms";
 
 type Found = { table: string; id: string; title: string; sub: string; href: string; link?: string };
 type Row = ({ kind: "action"; a: Action } | { kind: "ask"; q: string } | { kind: "found"; f: Found }) & { head?: string };
@@ -24,11 +25,8 @@ function Palette() {
   }, [q]);
 
   const rows = useMemo<Row[]>(() => {
-    const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = actions.filter((a) => {
-      const hay = `${a.label} ${a.group} ${a.keywords.join(" ")}`.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    });
+    const m = matcher(q);
+    const hits = actions.filter((a) => m(`${a.label} ${a.group} ${a.keywords.join(" ")}`));
     const out: Row[] = hits.slice(0, 30).map((a) => ({ kind: "action", a }));
     for (const f of found.slice(0, 12)) out.push({ kind: "found", f });
     if (q.trim()) out.push({ kind: "ask", q: q.trim() });

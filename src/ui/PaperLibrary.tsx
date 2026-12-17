@@ -12,6 +12,7 @@ import { parseQuestion, mcqAnswer, type Option } from "@/core/examParts";
 import { RoomChat } from "./RoomChat";
 import { subjCol } from "./weekLook";
 import l from "./library.module.css";
+import { matcher, highlightRe } from "@/core/searchTerms";
 
 type Paper = { k: string; title: string; s: string; b: string; ref: string; paper: string; series: string; level: string; n: number };
 type Q = { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1; pm?: number[] };
@@ -54,7 +55,7 @@ export function PaperLibrary() {
 
   const results = useMemo(() => {
     if (!lib) return [];
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = q.trim() ? matcher(q) : null;
     const [, lo, hi] = MARKS[f.marks] ?? MARKS[0];
     const out = inSubject.filter((x) => {
       const p = byKey.get(x.k)!;
@@ -63,7 +64,7 @@ export function PaperLibrary() {
       if (f.topic && x.t !== f.topic) return false;
       if (f.marks && ![x.m, ...(x.pm ?? [])].some((m) => m != null && m >= lo && m <= hi)) return false;
       if (f.styles.length && !f.styles.every((i) => (x.st >> i) & 1)) return false;
-      if (words.length) { const hay = `${x.x} ${x.t ?? ""} ${x.c ?? ""} ${p.title} q${x.n}`.toLowerCase(); if (!words.every((w) => hay.includes(w))) return false; }
+      if (hit && !hit(`${x.x} ${x.t ?? ""} ${x.c ?? ""} ${p.title} q${x.n}`)) return false;
       return true;
     });
     const pp = (x: Q) => byKey.get(x.k)!;
@@ -125,10 +126,12 @@ export function PaperLibrary() {
   );
 }
 
+/** Section of the "Long-answer structures" revision page for a question worth `m` marks. */
+const structSec = (m: number) => (m <= 5 ? 1 : m <= 8 ? 2 : m <= 12 ? 3 : m <= 15 ? 4 : 5);
+
 function Hl({ text, q }: { text: string; q: string }) {
-  const words = q.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
-  if (!words.length) return <>{text}</>;
-  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+  const re = highlightRe(q);
+  if (!re) return <>{text}</>;
   return <>{text.split(re).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
@@ -190,6 +193,7 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
   const parsed = useMemo(() => (full?.question ? parseQuestion(full.question, full.marks, baseN) : null), [full, baseN]);
   const parts = parsed ? (focus ? parsed.parts.filter((pt) => pt.label === focus) : parsed.parts) : [];
   const total = x.m ?? parsed?.total ?? null;
+  const biggest = Math.max(0, ...(focus ? [total ?? 0] : parts.length ? parts.map((pt) => pt.marks ?? 0) : [total ?? 0]));
   const label = `${short(p)} Q${x.n.replace(/^0/, "")}`;
   const set = (k: string, v: string) => { const next = { ...ans, [k]: v }; setAns(next); writeDraft(id, { answers: next, at: Date.now() }); if (phase !== "open") setPhase("open"); };
   const pickUp = () => { setConv(prior?.conv ?? null); setAns(readDraft(id)?.answers ?? {}); setMarked(!!prior?.conv); setPhase("open"); };
@@ -271,6 +275,7 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
             <div className={l.actions}>
               <button className={l.primary} onClick={() => void mark()} disabled={!anyAnswer}>{marked ? "Mark again" : "Mark my answer"}</button>
               <button onClick={onSimilar} disabled={!x.t}>More on {x.t ?? "this topic"}</button>
+              {p.s === "Economics" && biggest >= 5 && <a className={l.link} href={`/s/school/revise?subject=Economics&topic=${encodeURIComponent("Long-answer structures")}&sec=${structSec(biggest)}`}>How to structure a {biggest}-marker ↗</a>}
               {score != null && <span className={l.saved}>{score}/{total} · {saved}</span>}
             </div>
           )}

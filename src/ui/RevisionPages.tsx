@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { RichText } from "./RichText";
 import r from "./revision.module.css";
+import { matcher } from "@/core/searchTerms";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type A = any;
@@ -18,7 +19,7 @@ const colOf = (s: string) => COL[s] ?? "var(--accent)";
 const HUES = ["var(--subj-maths)", "var(--subj-econ)", "var(--subj-physics)", "var(--subj-fm)", "var(--subj-read)", "var(--subj-gym)"];
 
 const UNITS: Record<string, Record<string, string>> = {
-  Economics: { "1": "Theme 1 · Introduction to markets and market failure", "2": "Theme 2 · The UK economy: performance and policies", "3": "Theme 3 · Business behaviour and the labour market", "4": "Theme 4 · A global perspective" },
+  Economics: { "0": "Exam skills · Long-answer structures", "1": "Theme 1 · Introduction to markets and market failure", "2": "Theme 2 · The UK economy: performance and policies", "3": "Theme 3 · Business behaviour and the labour market", "4": "Theme 4 · A global perspective" },
   Physics: { "3.1": "3.1 · Measurements and their errors", "3.2": "3.2 · Particles and radiation", "3.3": "3.3 · Waves", "3.4": "3.4 · Mechanics and materials", "3.5": "3.5 · Electricity", "3.6": "3.6 · Further mechanics and thermal physics", "3.7": "3.7 · Fields and their consequences", "3.8": "3.8 · Nuclear physics", "3.9": "3.9 · Astrophysics" },
 };
 const unitKey = (p: A) => { const c = String(p.spec_code ?? ""); const parts = c.split("."); return p.subject === "Physics" && parts.length > 1 ? parts.slice(0, 2).join(".") : parts[0] || "?"; };
@@ -60,12 +61,14 @@ export function RevisionPages() {
     const score = (p: A) => (code && (p.spec_code === code || (p.spec_codes ?? []).some((c: string) => c === code || code.startsWith(c) || c.startsWith(code)) || (p.sections ?? []).some((x: A) => (x.codes ?? []).includes(code))) ? 10 : 0)
       + words.filter((w) => `${p.topic} ${(p.sections ?? []).map((x: A) => x.heading).join(" ")}`.toLowerCase().includes(w)).length;
     const best = pool.map((p) => [score(p), p] as const).sort((a, b) => b[0] - a[0])[0];
-    queueMicrotask(() => { if (best && best[0] > 0) void open(best[1].id); else if (sj) setSubject(sj); });
+    const sec = Math.max(0, Number(u.get("sec")) || 0);
+    queueMicrotask(() => { if (best && best[0] > 0) void open(best[1].id, Math.min(sec, (best[1].sections?.length ?? 1) - 1)); else if (sj) setSubject(sj); });
   }, [list]);
 
   // subject → unit → pages, all in spec order
   const groups = useMemo(() => {
-    const hit = (p: A) => !dq || `${p.topic} ${p.spec_code} ${p.summary ?? ""} ${(p.sections ?? []).map((x: A) => x.heading).join(" ")}`.toLowerCase().includes(dq);
+    const m = dq ? matcher(dq) : null;
+    const hit = (p: A) => !m || m(`${p.topic} ${p.spec_code} ${p.subject} ${p.summary ?? ""} ${(p.sections ?? []).map((x: A) => x.heading).join(" ")}`);
     const pages = (list ?? []).filter((p) => (!subject || p.subject === subject) && hit(p));
     const order = [...SUBJ, ...new Set(pages.map((p) => p.subject).filter((s) => !SUBJ.includes(s)))];
     return order.map((s) => {

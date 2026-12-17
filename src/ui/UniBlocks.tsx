@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useApollo } from "@/shell/apollo";
 import type { BlockCtx } from "./Blocks";
 import u from "./ui.module.css";
+import { matcher } from "@/core/searchTerms";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = { id: string; [k: string]: any };
@@ -123,7 +124,7 @@ export function UniExplorer({ ctx }: { ctx: BlockCtx }) {
   }, [changes, tick, ctx.data]);
   const uniOf = (name: string) => unis.find((x) => x.name === name);
   const regions = [...new Set(unis.map((x) => x.region).filter(Boolean))].sort();
-  const match = (txt: string) => !q || txt.toLowerCase().includes(q.toLowerCase());
+  const match = (txt: string) => !q || matcher(q)(txt);
   const cs = useMemo(() => courses.filter((c) => match(`${c.name} ${c.uni} ${c.modules ?? ""}`) && (!region || uniOf(c.uni)?.region === region) && (!rg || uniOf(c.uni)?.russell_group))
     .sort((a, b) => {
       const ua = uniOf(a.uni), ub = uniOf(b.uni);

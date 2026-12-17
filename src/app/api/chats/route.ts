@@ -1,5 +1,6 @@
 import { connection, type NextRequest } from "next/server";
 import { storeOr503 } from "@/core/api";
+import { matcher } from "@/core/searchTerms";
 
 export async function GET(req: NextRequest) {
   await connection();
@@ -13,8 +14,10 @@ export async function GET(req: NextRequest) {
   if (q) {
     // Title match first; message search when a title doesn't match.
     const msgs = await s.list("messages", { order: { col: "created_at", asc: false }, limit: 2000 });
-    const hit = new Set(msgs.filter((m) => m.content?.toLowerCase().includes(q)).map((m) => m.conversation_id));
-    rows = rows.filter((c) => c.title?.toLowerCase().includes(q) || hit.has(c.id));
+    const text = new Map<string, string>();
+    for (const m of msgs) if (m.content) text.set(m.conversation_id, `${text.get(m.conversation_id) ?? ""} ${m.content}`);
+    const hit = matcher(q);
+    rows = rows.filter((c) => hit(`${c.title ?? ""} ${text.get(c.id) ?? ""}`));
   }
   rows.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
   // tokens and jobs per chat (from the usage log), so the biggest chats are visible

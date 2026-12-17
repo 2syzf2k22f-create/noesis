@@ -8,6 +8,7 @@ import { useApollo } from "@/shell/apollo";
 import { usePersist } from "./usePersist";
 import u from "./ui.module.css";
 import { useTests } from "./UpcomingTests";
+import { matcher } from "@/core/searchTerms";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type P = { id: string; subject: string; code: string; title: string | null; text: string | null; notes: string | null; examples: string | null; level: number; parent_code: string | null; sort_order: number | null; paper: string | null; optional: boolean; chosen: boolean; source_url: string | null; source_version: string | null; source_page: number | null; verified: boolean; verified_at: string | null; previous_text: string | null; confidence: number | null; last_reviewed_at: string | null; evidence: { last_at?: string | null; last_kind?: string | null; cards: number; questions: number; attempts: number; attempt_pct: number | null; tests: number; mistakes: number; minutes: number; notes: number; resources: number } };
@@ -64,7 +65,7 @@ export function SpecBlock() {
   const under = (code: string): P[] => (kids.get(code) ?? []).flatMap((k) => [k, ...under(k.code)]);
   const statementsUnder = (code: string | null) => (code ? [all.find((r) => r.code === code)!, ...under(code)] : all).filter((r) => r && r.level === 4);
   const matches = (r: P) => {
-    if (q && !`${r.code} ${r.title ?? ""} ${r.text ?? ""} ${r.notes ?? ""}`.toLowerCase().includes(q.toLowerCase())) return false;
+    if (q && !matcher(q)(`${r.code} ${r.title ?? ""} ${r.text ?? ""} ${r.notes ?? ""}`)) return false;
     if (conf === "unrated" && r.confidence != null) return false;
     if (conf === "weak" && !(r.confidence != null && r.confidence <= 2)) return false;
     if (conf === "strong" && !(r.confidence != null && r.confidence >= 4)) return false;

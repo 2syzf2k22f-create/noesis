@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import u from "./ui.module.css";
+import { matcher } from "@/core/searchTerms";
 
 type B = {
   id: string; status: string; request: string; title?: string | null; proposed?: boolean; at: string; finished?: string | null;
@@ -93,7 +94,7 @@ export function BuildBlock() {
     void load();
   };
   const all = useMemo(() => (d?.builds ?? [])
-    .filter((b) => !q.trim() || `${b.title ?? ""} ${b.request} ${b.summary ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())), [d, q]);
+    .filter((b) => !q.trim() || matcher(q)(`${b.title ?? ""} ${b.request} ${b.summary ?? ""}`)), [d, q]);
   if (!d) return <div className="label">Loading…</div>;
   const waiting = all.filter((b) => b.status === "proposed");
   const queue = all.filter((b) => b.status === "queued" || b.status === "running").reverse(); // oldest first = next up

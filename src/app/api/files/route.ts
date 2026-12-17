@@ -2,6 +2,7 @@ import { connection, type NextRequest } from "next/server";
 import { storeOr503 } from "@/core/api";
 import { nowIso, type Row } from "@/core/store";
 import { copyObject, removeObjects, signUpload, storageReady } from "@/core/storage";
+import { matcher, firstHit } from "@/core/searchTerms";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const TEXT = /^(text\/|application\/(json|xml|javascript|x-yaml|x-sh|sql))/;
@@ -21,11 +22,13 @@ export async function GET(req: NextRequest) {
   let rows = all.filter((f) => (trash ? f.deleted_at && f.deleted_at > days30() : !f.deleted_at));
   const snippets: Record<string, string> = {};
   if (q) {
+    const hit = matcher(q);
     rows = rows.filter((f) => {
-      const inName = String(f.name).toLowerCase().includes(q);
-      const c = String(f.content ?? ""), i = c.toLowerCase().indexOf(q);
-      if (i >= 0) snippets[f.id] = `${i > 60 ? "…" : ""}${c.slice(Math.max(0, i - 60), i + q.length + 80).replace(/\s+/g, " ")}…`;
-      return inName || i >= 0 || (f.tags ?? []).some((t: string) => t.toLowerCase().includes(q)) || String(f.folder ?? "").toLowerCase().includes(q);
+      const c = String(f.content ?? "");
+      if (!hit(`${f.name} ${c} ${(f.tags ?? []).join(" ")} ${f.folder ?? ""}`)) return false;
+      const at = firstHit(c, q);
+      if (at) snippets[f.id] = `${at.i > 60 ? "…" : ""}${c.slice(Math.max(0, at.i - 60), at.i + at.len + 80).replace(/\s+/g, " ")}…`;
+      return true;
     });
   }
   const live = all.filter((f) => !f.deleted_at);

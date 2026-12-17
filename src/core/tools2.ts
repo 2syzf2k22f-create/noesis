@@ -2,6 +2,7 @@
 // search, running code for exact answers, timers. Kept separate from tools.ts (which spreads these in).
 import { z } from "zod";
 import { nowIso, type Row, type Store } from "./store";
+import { coverage } from "./searchTerms";
 
 type Ctx = { store: Store; jobId?: string | null; actor?: string };
 type Def = { name: string; description: string; input: z.ZodRawShape; run: (ctx: Ctx, a: any) => Promise<unknown> }; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -34,15 +35,15 @@ export const TOOLS2: Def[] = [
     input: { subject: z.enum(["Physics", "Maths", "Further Maths", "Economics"]).optional(), query: z.string().max(300).optional().describe("words to find in the question / mark scheme"), spec_code: z.string().max(30).optional().describe("spec code or prefix, e.g. 3.5.1"), paper: z.string().max(60).optional().describe("e.g. 7408/1, H240/03, Y542, 9EC0/01"), year: z.string().max(30).optional().describe("e.g. June 2019"), limit: z.number().int().min(1).max(12).optional(), with_answers: z.boolean().optional().describe("include mark scheme + examiner comments (default true); set false when giving him the question to attempt") },
     async run(ctx, a) {
       const rows = (await ctx.store.list("questions", { eq: { source: "past paper" }, limit: 5000 }).catch(() => [] as Row[])).filter((q) => !q.deleted_at);
-      const words = (a.query ?? "").toLowerCase().match(/[a-z0-9.]{3,}/g) ?? [];
+      const query = (a.query ?? "").trim();
       const hit = rows.map((q) => {
         if (a.subject && String(q.subject ?? "Physics") !== a.subject) return null;
         if (a.spec_code && !String(q.spec_code ?? "").startsWith(a.spec_code.replace(/[a-z]$/, "").split(".").slice(0, 3).join("."))) return null;
         if (a.paper && !String(q.paper ?? "").includes(a.paper)) return null;
         if (a.year && !String(q.year ?? "").toLowerCase().includes(a.year.toLowerCase())) return null;
-        const t = `${q.question} ${q.mark_scheme ?? ""} ${q.topic ?? ""}`.toLowerCase();
-        const score = words.length ? words.filter((w: string) => t.includes(w)).length / words.length : 1;
-        return score >= (words.length ? 0.5 : 0) ? { q, score: score + (Number(q.marks) || 0) / 100 } : null;
+        // Abbreviations and same-meaning wording count ("XED" finds "cross elasticity of demand").
+        const score = query ? coverage(`${q.question} ${q.mark_scheme ?? ""} ${q.topic ?? ""}`, query) : 1;
+        return score >= (query ? 0.5 : 0) ? { q, score: score + (Number(q.marks) || 0) / 100 } : null;
       }).filter(Boolean) as { q: Row; score: number }[];
       hit.sort((x, y) => y.score - x.score);
       const show = a.with_answers !== false;

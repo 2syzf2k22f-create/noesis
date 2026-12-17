@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { CATALOG } from "./catalog";
 import type { Block } from "./spec";
 import u from "./ui.module.css";
+import { matcher } from "@/core/searchTerms";
 
 /** Toolbar shown while editing a page layout: add boxes, save, cancel, reset. */
 export function LayoutToolbar({ onAdd, onSave, onCancel, onReset, saving, custom }: {
@@ -13,7 +14,8 @@ export function LayoutToolbar({ onAdd, onSave, onCancel, onReset, saving, custom
   const [q, setQ] = useState("");
   const items = useMemo(() => {
     const t = q.toLowerCase();
-    return CATALOG.filter((c) => !t || `${c.block.title ?? ""} ${c.block.props?.label ?? ""} ${c.block.type} ${c.page}`.toLowerCase().includes(t));
+    const m = matcher(t);
+    return CATALOG.filter((c) => !t || m(`${c.block.title ?? ""} ${c.block.props?.label ?? ""} ${c.block.type} ${c.page}`));
   }, [q]);
   return (
     <div className={u.layoutBar} data-ui="layout-bar">

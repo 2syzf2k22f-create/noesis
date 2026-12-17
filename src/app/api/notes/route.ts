@@ -1,6 +1,7 @@
 import { connection, type NextRequest } from "next/server";
 import { storeOr503 } from "@/core/api";
 import { nowIso, type Row } from "@/core/store";
+import { matcher } from "@/core/searchTerms";
 
 const lite = (n: Row) => ({ id: n.id, title: n.title, subject: n.subject, topic: n.topic, kind: n.kind, spec_code: n.spec_code, tags: n.tags ?? [], pinned: !!n.pinned, color: n.color, lesson_date: n.lesson_date, review: !!n.review_at, updated_at: n.updated_at ?? n.created_at, source: n.source, preview: String(n.body ?? "").replace(/[#*`>$\\]/g, "").slice(0, 160), words: String(n.body ?? "").split(/\s+/).filter(Boolean).length, links: (n.links ?? []).length });
 
@@ -17,7 +18,8 @@ export async function GET(req: NextRequest) {
     return Response.json({ ...n, versions: (n.versions ?? []).length, resources: res });
   }
   const q = (req.nextUrl.searchParams.get("q") ?? "").toLowerCase().trim();
-  const rows = (await s.list("notes", { order: { col: "updated_at", asc: false }, limit: 3000 })).filter((n) => !n.deleted_at && (!q || `${n.title} ${n.body} ${n.topic ?? ""} ${(n.tags ?? []).join(" ")}`.toLowerCase().includes(q)));
+  const hit = q ? matcher(q) : null;
+  const rows = (await s.list("notes", { order: { col: "updated_at", asc: false }, limit: 3000 })).filter((n) => !n.deleted_at && (!hit || hit(`${n.title} ${n.body} ${n.topic ?? ""} ${(n.tags ?? []).join(" ")}`)));
   return Response.json(rows.map(lite));
 }
 

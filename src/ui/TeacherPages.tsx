@@ -3,6 +3,7 @@
 // page and roughly where they're tagged. Read-only (the originals stay in OneNote).
 import { useEffect, useMemo, useState } from "react";
 import { RichText } from "./RichText";
+import { matcher } from "@/core/searchTerms";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type A = any;
@@ -12,7 +13,7 @@ export function TeacherPages({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState("");
   useEffect(() => { void fetch("/api/notes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "teacher_index" }) }).then((r) => r.json()).then((j) => setRows(Array.isArray(j) ? j : [])).catch(() => setRows([])); }, []);
   const subs = useMemo(() => [...new Set((rows ?? []).map((r) => r.subject ?? "Other"))].sort(), [rows]);
-  const shown = (rows ?? []).filter((r) => (subject === "all" || (r.subject ?? "Other") === subject) && (!q || `${r.title} ${r.section} ${r.nuggets.map((n: A) => n.excerpt).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const shown = (rows ?? []).filter((r) => (subject === "all" || (r.subject ?? "Other") === subject) && (!q || matcher(q)(`${r.title} ${r.section} ${r.nuggets.map((n: A) => n.excerpt).join(" ")}`)));
   const bySection = useMemo(() => { const m = new Map<string, A[]>(); for (const r of shown) { const k = `${r.subject ?? "Other"} › ${r.section ?? "—"}`; m.set(k, [...(m.get(k) ?? []), r]); } return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })); }, [shown]);
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,.5)", display: "grid", placeItems: "center", padding: 12 }} onClick={onClose}>

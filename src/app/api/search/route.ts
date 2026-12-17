@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { storeOr503 } from "@/core/api";
+import { matcher } from "@/core/searchTerms";
 
 // Where each kind of record lives on the site, and which fields to search.
 const SOURCES: { table: string; fields: string[]; title: string; sub?: string[]; href: string }[] = [
@@ -25,14 +26,13 @@ export async function GET(req: Request) {
   if (s instanceof Response) return s;
   const q = (new URL(req.url).searchParams.get("q") ?? "").trim().toLowerCase();
   if (q.length < 2) return Response.json([]);
-  const words = q.split(/\s+/);
+  const hit = matcher(q);
   const out: { table: string; id: string; title: string; sub: string; href: string; link?: string }[] = [];
   await Promise.all(SOURCES.map(async (src) => {
     const rows = await s.list(src.table, { order: { col: "created_at", asc: false }, limit: 1500 }).catch(() => []);
     for (const r of rows) {
       if (r.deleted_at || (r.deliver_at && Date.parse(r.deliver_at) > Date.now())) continue;
-      const hay = src.fields.map((f) => String(r[f] ?? "")).join(" ").toLowerCase();
-      if (!words.every((w) => hay.includes(w))) continue;
+      if (!hit(src.fields.map((f) => String(r[f] ?? "")).join(" "))) continue;
       out.push({ table: src.table, id: r.id, title: String(r[src.title] ?? "").slice(0, 90), sub: (src.sub ?? []).map((f) => r[f]).filter(Boolean).map((v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : String(v))).join(" · "), href: src.href, link: r.link ?? r.url ?? undefined });
       if (out.length > 60) break;
     }

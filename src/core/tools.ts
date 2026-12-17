@@ -13,6 +13,7 @@ import { compactAnalysis, schoolAnalysis } from "./schoolAnalysis";
 import { ingestUrl, searchNotes } from "./notes";
 import { BindSchema } from "../ui/spec";
 import { nowIso, type Row, type Store } from "./store";
+import { matcher } from "@/core/searchTerms";
 
 export const WRITABLE = [
   "settings", "themes", "pages", "widgets", "profile_facts", "inbox_items", "files", "conversations",
@@ -426,7 +427,7 @@ export const TOOLS: ToolDef[] = [
       const { ago } = await import("./practice");
       let rows = await specWithEvidence(ctx.store, a.subject);
       if (a.code) rows = rows.filter((r) => r.code === a.code || r.code.startsWith(a.code!) );
-      if (a.query) { const q = a.query.toLowerCase(); rows = rows.filter((r) => `${r.code} ${r.title ?? ""} ${r.text ?? ""} ${r.notes ?? ""}`.toLowerCase().includes(q)); }
+      if (a.query) { const m = matcher(a.query); rows = rows.filter((r) => m(`${r.code} ${r.title ?? ""} ${r.text ?? ""} ${r.notes ?? ""}`)); }
       rows = rows.filter((r) => !(r.optional && !r.chosen));
       if (a.weakest) rows = rows.filter((r) => r.level === 4).sort((x, y) => priority(y) - priority(x));
       else rows.sort((x, y) => (x.sort_order ?? 0) - (y.sort_order ?? 0) || x.code.localeCompare(y.code, undefined, { numeric: true }));
@@ -717,9 +718,9 @@ export const TOOLS: ToolDef[] = [
     description: "List or search Reg's Library › Files (names AND contents). Filters: folder/tag, starred, type words. Returns ids for read_saved_file / update_saved_file.",
     input: { query: z.string().max(200).optional(), folder: z.string().max(100).optional(), starred: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional() },
     async run(ctx, a) {
-      const q = (a.query ?? "").toLowerCase();
+      const q = (a.query ?? "").toLowerCase(), m = matcher(q);
       const rows = (await ctx.store.list("files", { order: { col: "created_at", asc: false }, limit: 2000 })).filter((f) => !f.deleted_at
-        && (!q || String(f.name).toLowerCase().includes(q) || String(f.content ?? "").toLowerCase().includes(q))
+        && (!q || m(`${f.name} ${f.content ?? ""}`))
         && (!a.folder || f.folder === a.folder || (f.tags ?? []).includes(a.folder)) && (a.starred == null || !!f.starred === a.starred));
       return { count: rows.length, files: rows.slice(0, a.limit ?? 50).map((f) => ({ id: f.id, name: f.name, mime: f.mime, size_bytes: f.size_bytes, folder: f.folder, tags: f.tags, starred: f.starred, source: f.source, created_at: f.created_at, has_text: f.content != null })) };
     },

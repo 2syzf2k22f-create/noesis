@@ -2,6 +2,7 @@
 // Search is keyword-ranked for now; pgvector embeddings (on the relay) can replace the ranking later.
 import type { Row, Store } from "./store";
 import type { ToolCtx } from "./tools";
+import { coverage } from "./searchTerms";
 
 const UA = "NOESIS-personal-revision-bot/1.0";
 const CHUNK = 1200;
@@ -97,7 +98,8 @@ async function keywordSearch(store: Store, query: string, subject?: string, limi
   return rows
     .map((r) => {
       const t = String(r.text).toLowerCase();
-      const score = q.reduce((a, w) => a + (t.includes(w) ? 1 + Math.min(3, t.split(w).length - 2) * 0.25 : 0), 0) / q.length;
+      // Exact words (with a bonus for repeats), or the same idea worded differently ("XED" ⇄ "cross elasticity of demand").
+      const score = Math.max(q.reduce((a, w) => a + (t.includes(w) ? 1 + Math.min(3, t.split(w).length - 2) * 0.25 : 0), 0) / q.length, coverage(t, query));
       return { r, score };
     })
     .filter((x) => x.score > 0.3)

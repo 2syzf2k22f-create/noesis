@@ -10,6 +10,7 @@ import { useApollo } from "@/shell/apollo";
 import { readAttachment } from "@/shell/files";
 import { Markdown } from "./Blocks";
 import u from "./ui.module.css";
+import { firstHit } from "@/core/searchTerms";
 
 type F = { id: string; name: string; mime: string | null; size_bytes: number | null; source: string | null; project: string | null; folder: string | null; tags: string[] | null; subject: string | null; starred: boolean; storage_path: string | null; has_content: boolean; versions: number; created_at: string; updated_at: string | null; deleted_at: string | null; snippet: string | null };
 type Kind = "md" | "code" | "pdf" | "image" | "text" | "other";
@@ -29,8 +30,10 @@ const api = (body: object) => fetch("/api/files", { method: "POST", headers: { "
 const field: React.CSSProperties = { height: 32, padding: "0 10px", borderRadius: 8, background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", font: "13px var(--font-body)" };
 const mark = (text: string, q: string) => {
   if (!q) return text;
-  const i = text.toLowerCase().indexOf(q.toLowerCase());
-  return i < 0 ? text : <>{text.slice(0, i)}<mark>{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
+  const at = firstHit(text, q);
+  if (!at) return text;
+  const { i, len } = at;
+  return <>{text.slice(0, i)}<mark>{text.slice(i, i + len)}</mark>{text.slice(i + len)}</>;
 };
 
 export function FilesBlock() {
