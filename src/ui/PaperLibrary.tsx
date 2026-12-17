@@ -3,14 +3,18 @@
 // Edexcel Economics), searchable by words, subject, paper, year, topic, spec point, question style and marks.
 // The index (public/refdata/library.json, built by scripts/build-library.mts) is small and cached; a paper's
 // full questions, mark scheme and examiners' comments load only when you open one of its questions.
-// Attempts made here are saved like any other question attempt, so they feed mastery and what Apollo sets you.
+// Questions are laid out like the printed paper, with an answer space under each part. "Mark my answer" marks it
+// against that question's mark scheme in a chat right under it (multiple choice is marked instantly); coming back
+// later offers to pick up where you left off or try again. Attempts feed mastery like any other question attempt.
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useApollo } from "@/shell/apollo";
+import { parseQuestion, mcqAnswer, type Option } from "@/core/examParts";
+import { RoomChat } from "./RoomChat";
 import { subjCol } from "./weekLook";
 import l from "./library.module.css";
 
 type Paper = { k: string; title: string; s: string; b: string; ref: string; paper: string; series: string; level: string; n: number };
-type Q = { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1 };
+type Q = { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1; pm?: number[] };
 type Lib = { built: string; styles: string[]; papers: Paper[]; qs: Q[] };
 type Full = { number: string; question: string; mark_scheme?: string; examiner?: string; marks: number | null };
 
@@ -57,7 +61,7 @@ export function PaperLibrary() {
       if (f.paper && p.ref !== f.paper) return false;
       if (f.year && p.series !== f.year) return false;
       if (f.topic && x.t !== f.topic) return false;
-      if (f.marks && (x.m == null || x.m < lo || x.m > hi)) return false;
+      if (f.marks && ![x.m, ...(x.pm ?? [])].some((m) => m != null && m >= lo && m <= hi)) return false;
       if (f.styles.length && !f.styles.every((i) => (x.st >> i) & 1)) return false;
       if (words.length) { const hay = `${x.x} ${x.t ?? ""} ${x.c ?? ""} ${p.title} q${x.n}`.toLowerCase(); if (!words.every((w) => hay.includes(w))) return false; }
       return true;
@@ -142,34 +146,87 @@ function Row({ x, p, styles, q, open, onToggle, onSimilar, delay }: { x: Q; p: P
             {tags.slice(0, 3).map((t) => <span key={t} className={l.tag}>{t}</span>)}
           </span>
         </span>
-        <span className={l.marks}>{x.m ?? "–"}<small>{x.m === 1 ? "mark" : "marks"}</small></span>
+        <span className={l.marks}>{x.m ?? "–"}<small>{x.m === 1 ? "mark" : "marks"}</small>{x.pm && x.pm.length > 1 && x.pm.length <= 6 && <small className={l.pm}>{x.pm.join("+")}</small>}</span>
       </button>
       {open && <Detail x={x} p={p} onSimilar={onSimilar} />}
     </div>
   );
 }
 
+type Saved = { answers: Record<string, string>; at: number };
+const DRAFTS = "noesis.paper-drafts";
+const readDraft = (id: string): Saved | null => { try { return JSON.parse(localStorage.getItem(DRAFTS) ?? "{}")[id] ?? null; } catch { return null; } };
+const writeDraft = (id: string, v: Saved | null) => { try { const all = JSON.parse(localStorage.getItem(DRAFTS) ?? "{}"); if (v) all[id] = v; else delete all[id]; localStorage.setItem(DRAFTS, JSON.stringify(all)); } catch {} };
+const ago = (t: number) => { const d = Math.round((Date.now() - t) / 86400000); return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+
+/** How each board prints marks: Edexcel "(4)", OCR "[4]", AQA "[4 marks]". */
+const markLabel = (b: string, m: number) => (/AQA/.test(b) ? `[${m} mark${m === 1 ? "" : "s"}]` : /OCR/.test(b) ? `[${m}]` : `(${m})`);
+
 function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) {
   const { submit } = useApollo();
   const [full, setFull] = useState<Full | null>(null);
   const [tab, setTab] = useState<"q" | "ms" | "er">("q");
-  const [ans, setAns] = useState("");
+  const id = `${x.k}#${x.n}`, space = `study:paper:${id}|`;
+  const focus = /\(([a-z])\)$/.exec(x.n)?.[1] ?? null, baseN = x.n.replace(/\([a-z]\)$/, "");
+  // "fresh": never tried; "ask": tried before, choose pick up / try again; "open": answering
+  const [phase, setPhase] = useState<"loading" | "fresh" | "ask" | "open">("loading");
+  const [prior, setPrior] = useState<{ conv: string | null; at: number } | null>(null);
+  const [conv, setConv] = useState<string | null>(null);
+  const [ans, setAns] = useState<Record<string, string>>({});
+  const [marked, setMarked] = useState(false);
   const [score, setScore] = useState<number | null>(null);
   const [saved, setSaved] = useState("");
-  useEffect(() => { let live = true; loadPaper(x.k).then((d) => { if (live) setFull(d.questions.find((y) => y.number === x.n) ?? null); }).catch(() => {}); return () => { live = false; }; }, [x.k, x.n]);
+  useEffect(() => { let live = true; loadPaper(x.k).then((d) => { if (live) setFull(d.questions.find((y) => y.number === baseN) ?? null); }).catch(() => {}); return () => { live = false; }; }, [x.k, baseN]);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/chats?space=${encodeURIComponent(space)}`).then((r) => (r.ok ? r.json() : [])).catch(() => []).then((rows: { id: string; updatedAt: string }[]) => {
+      if (!live) return;
+      const d = readDraft(id), c = Array.isArray(rows) ? rows[0] : undefined;
+      const at = Math.max(d?.at ?? 0, c ? Date.parse(c.updatedAt) : 0);
+      if (c || (d && Object.values(d.answers).some((v) => v.trim()))) { setPrior({ conv: c?.id ?? null, at }); setPhase("ask"); } else setPhase("fresh");
+    });
+    return () => { live = false; };
+  }, [id, space]);
+  const parsed = useMemo(() => (full?.question ? parseQuestion(full.question, full.marks) : null), [full]);
+  const parts = parsed ? (focus ? parsed.parts.filter((pt) => pt.label === focus) : parsed.parts) : [];
+  const total = x.m ?? parsed?.total ?? null;
   const label = `${short(p)} Q${x.n.replace(/^0/, "")}`;
-  const save = async (m: number) => {
-    setScore(m); setSaved("Saving…");
-    const row = await fetch("/api/data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ binds: [{ table: "questions", where: { source_key: x.k, number: x.n }, limit: 1 }] }) }).then((r) => r.json()).then((j) => j?.[0]?.rows?.[0]).catch(() => null);
-    const r = await fetch("/api/records", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "create", table: "question_attempts", data: { question_id: row?.id ?? null, subject: p.s, topic: x.t, spec_code: x.c, answer: ans, marks: m, total: x.m ?? m, marked_by: "self" } }) }).catch(() => null);
-    setSaved(r?.ok ? `Saved ${m}/${x.m}: it counts towards your ${x.t ?? p.s} mastery.` : "Couldn't save the attempt.");
+  const set = (k: string, v: string) => { const next = { ...ans, [k]: v }; setAns(next); writeDraft(id, { answers: next, at: Date.now() }); if (phase !== "open") setPhase("open"); };
+  const pickUp = () => { setConv(prior?.conv ?? null); setAns(readDraft(id)?.answers ?? {}); setMarked(!!prior?.conv); setPhase("open"); };
+  const tryAgain = () => { writeDraft(id, null); setConv(null); setAns({}); setMarked(false); setScore(null); setSaved(""); setPhase("open"); };
+
+  const record = async (marks: number | null, by: string, answer: string) => {
+    const row = await fetch("/api/data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ binds: [{ table: "questions", where: { source_key: x.k, number: baseN }, limit: 1 }] }) }).then((r) => r.json()).then((j) => j?.[0]?.rows?.[0]).catch(() => null);
+    return fetch("/api/records", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "create", table: "question_attempts", data: { question_id: row?.id ?? null, subject: p.s, topic: x.t, spec_code: x.c, answer, marks, total: total ?? marks, marked_by: by } }) }).then((r) => r.json()).catch(() => null);
   };
-  const ask = (kind: "mark" | "explain" | "similar") => {
-    const ctx = `${label} [${x.m ?? "?"} marks] (${p.s}, ${x.t ?? ""}${x.c ? `, spec ${x.c}` : ""})\nQuestion: ${full?.question ?? x.x}\nMark scheme: ${full?.mark_scheme ?? "(not stored)"}${full?.examiner ? `\nExaminers' comments: ${full.examiner}` : ""}`;
-    submit(kind === "mark" ? `Mark my answer to this real past-paper question strictly against its mark scheme, point by point (which marks I got and missed, and what a full-mark answer needs).\n${ctx}\nMy answer: ${ans || "(none yet)"}`
-      : kind === "explain" ? `Teach me how to answer this real past-paper question: the method, how the marks are awarded and the mistakes examiners warn about. Don't just give the answer; walk me through it.\n${ctx}`
-      : `Write me 3 new questions in exactly the style and difficulty of this real past-paper question (same board, command words and mark split), with mark schemes, and save them to my question bank (source generated, same topic and spec_code). Don't present them as real.\n${ctx}`);
+  const selfMark = async (m: number) => { setScore(m); setSaved("Saving…"); const r = await record(m, "self", answerText()); setSaved(r?.id || r?.ok ? `Saved ${m}/${total}: it counts towards your ${x.t ?? p.s} mastery.` : "Couldn't save the attempt."); };
+  const keys = parts.length ? parts.map((pt) => pt.label) : [""];
+  const answerText = () => keys.map((k) => (k ? `(${k}) ` : "") + (ans[k]?.trim() || "(left blank)")).join("\n");
+  const anyAnswer = keys.some((k) => ans[k]?.trim());
+  const mark = async () => {
+    // multiple choice with a known answer is marked here, no need to ask
+    const auto = parts.length > 0 && parts.every((pt) => pt.options && mcqAnswer(full?.mark_scheme, pt.label));
+    if (auto) {
+      const got = parts.reduce((a, pt) => a + (ans[pt.label] === mcqAnswer(full?.mark_scheme, pt.label) ? pt.marks ?? 1 : 0), 0);
+      setMarked(true); setScore(got); await record(got, "auto", answerText()); setSaved(`${got}/${total} saved.`); return;
+    }
+    if (!parts.length && parsed?.stemOptions && mcqAnswer(full?.mark_scheme)) {
+      const ok = ans[""] === mcqAnswer(full?.mark_scheme), got = ok ? total ?? 1 : 0;
+      setMarked(true); setScore(got); await record(got, "auto", answerText()); setSaved(`${got}/${total} saved.`); return;
+    }
+    const row = await record(null, "apollo", answerText());
+    setMarked(true);
+    submit(`My answer${keys.length > 1 ? "s" : ""}:\n${answerText()}\n\nMark ${keys.length > 1 ? "them" : "it"}.${row?.id ? ` (attempt_id ${row.id})` : ""}`, { mode: "tutor", space, conversationId: conv, context: ctx() });
   };
+  const ctx = () => [
+    `Reg is answering a real past-paper question in the paper library: ${label} (${p.s}, ${p.title}${x.t ? `, topic ${x.t}` : ""}${x.c ? `, spec ${x.c}` : ""}), ${total ?? "?"} marks${focus ? `, part (${focus}) only` : ""}.`,
+    "When he sends answers: mark them strictly against the mark scheme below. Reply SHORT: first line 'Score: X/Y', then one line per part with the marks gained and which marking points were missed, then at most 2–3 lines of quick advice only where he lost marks. Don't paste the mark scheme or write a model answer unless he asks. If an attempt_id is given, call mark_attempt with it and the score.",
+    "Later messages may be follow-up questions about this question: answer them briefly.",
+    `<question>\n${(full?.question ?? x.x).slice(0, 5000)}\n</question>`,
+    `<mark_scheme>\n${(full?.mark_scheme ?? "(not stored: mark using the board's usual standard)").slice(0, 6000)}\n</mark_scheme>`,
+  ].join("\n").slice(0, 11900);
+
+  const showAnswers = phase === "open" || phase === "fresh";
   return (
     <div className={l.detail}>
       <div className={l.tabs}>
@@ -178,28 +235,70 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
         <button data-on={tab === "er"} onClick={() => setTab("er")} disabled={!x.er}>Examiners&apos; comments</button>
         <span className={l.src2}>{p.title}</span>
       </div>
-      <div className={l.body}>
-        {!full ? <div className={l.skel} style={{ height: 90 }} /> : (
-          <pre className={l.text} data-kind={tab}>{tab === "q" ? (full.question || "The question text isn't in the downloaded file (it's a diagram or a page-image question). Use the mark scheme, or open the paper.") : tab === "ms" ? full.mark_scheme : full.examiner}</pre>
-        )}
-      </div>
-      <div className={l.try}>
-        <textarea value={ans} onChange={(e) => setAns(e.target.value)} rows={3} placeholder="Have a go: write your answer or working here (optional)…" />
-        <div className={l.actions}>
-          <button className={l.primary} onClick={() => ask("mark")} disabled={!ans.trim()}>Mark it with Apollo</button>
-          <button onClick={() => ask("explain")}>Teach me this one</button>
-          <button onClick={() => ask("similar")}>Make 3 like it</button>
-          <button onClick={onSimilar} disabled={!x.t}>More on {x.t ?? "this topic"}</button>
-        </div>
-        {x.m != null && (
-          <div className={l.self}>
-            <span>Self-mark:</span>
-            {Array.from({ length: x.m + 1 }, (_, m) => <button key={m} data-on={score === m} onClick={() => void save(m)}>{m}</button>)}
-            <span className={l.saved}>{saved}</span>
+      {!full ? <div className={l.skel} style={{ height: 90 }} /> : tab !== "q" ? (
+        <div className={l.body}><pre className={l.text}>{tab === "ms" ? full.mark_scheme : full.examiner}</pre></div>
+      ) : (
+        <>
+          {phase === "ask" && prior && (
+            <div className={l.resume}>
+              <span>You started this {ago(prior.at)}.</span>
+              <button className={l.primaryBtn} onClick={pickUp}>Pick up where I left off</button>
+              <button className={l.ghostBtn} onClick={tryAgain}>Try again</button>
+            </div>
+          )}
+          <div className={l.paper}>
+            <div className={l.qhead}><b>{baseN.replace(/^0/, "")}</b>{total != null && <span>{total} mark{total === 1 ? "" : "s"}</span>}</div>
+            {!full.question ? <p className={l.note}>The question text isn&apos;t in the downloaded file (it&apos;s a diagram or a page-image question). Use the mark scheme tab, or open the paper.</p> : <>
+              {parsed?.stem && <div className={l.stem}>{parsed.stem}</div>}
+              {!parts.length && parsed?.stemOptions && <Options opts={parsed.stemOptions} pick={showAnswers ? ans[""] : undefined} onPick={showAnswers ? (v) => set("", v) : undefined} right={marked ? mcqAnswer(full.mark_scheme) : null} />}
+              {focus && parsed && parsed.parts.length > 1 && <p className={l.note}>Part ({focus}) of a {parsed.total}-mark question; the other parts are listed separately.</p>}
+              {parts.map((pt) => (
+                <div key={pt.label} className={l.part}>
+                  <div className={l.plabel}>{pt.label.includes(".") ? pt.label.replace(/^(\d)\./, "0$1.") : `(${pt.label.replace("(", ")(")}`}</div>
+                  <div className={l.pbody}>
+                    {pt.choice && <span className={l.choice}>Choose one</span>}
+                    <div className={l.ptext}>{pt.text}</div>
+                    {pt.options && <Options opts={pt.options} pick={showAnswers ? ans[pt.label] : undefined} onPick={showAnswers ? (v) => set(pt.label, v) : undefined} right={marked ? mcqAnswer(full.mark_scheme, pt.label) : null} />}
+                    {showAnswers && !pt.options && <textarea className={l.answer} value={ans[pt.label] ?? ""} onChange={(e) => set(pt.label, e.target.value)} rows={pt.marks && pt.marks >= 8 ? 6 : 2} placeholder="Your answer…" />}
+                  </div>
+                  <div className={l.pmarks}>{pt.marks != null ? markLabel(p.b, pt.marks) : ""}</div>
+                </div>
+              ))}
+            </>}
+            {showAnswers && !parts.length && !parsed?.stemOptions && <textarea className={l.answer} value={ans[""] ?? ""} onChange={(e) => set("", e.target.value)} rows={4} placeholder="Your answer or working…" />}
           </div>
-        )}
-      </div>
+          {showAnswers && (
+            <div className={l.actions}>
+              <button className={l.primary} onClick={() => void mark()} disabled={!anyAnswer}>{marked ? "Mark again" : "Mark my answer"}</button>
+              <button onClick={onSimilar} disabled={!x.t}>More on {x.t ?? "this topic"}</button>
+              {score != null && <span className={l.saved}>{score}/{total} · {saved}</span>}
+            </div>
+          )}
+          {phase === "open" && (marked || conv) && (
+            <RoomChat space={space} conversationId={conv} onConversation={setConv} mode="tutor" context={ctx()} height={360}
+              placeholder="Ask about this question: “why didn’t I get the 2nd mark?”, “show me a full-mark answer”…"
+              empty={<p className="label">Marking against the mark scheme…</p>} />
+          )}
+          {showAnswers && total != null && !marked && (
+            <div className={l.self}>
+              <span>Or mark it yourself:</span>
+              {Array.from({ length: Math.min(total, 30) + 1 }, (_, m) => <button key={m} data-on={score === m} onClick={() => void selfMark(m)}>{m}</button>)}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
+function Options({ opts, pick, onPick, right }: { opts: Option[]; pick?: string; onPick?: (l: string) => void; right: string | null }) {
+  return (
+    <div className={l.opts}>
+      {opts.map((o) => (
+        <button key={o.l} type="button" className={l.opt} disabled={!onPick} data-on={pick === o.l} data-right={right ? right === o.l : undefined} data-wrong={right && pick === o.l && right !== o.l ? true : undefined} onClick={() => onPick?.(o.l)}>
+          <b>{o.l}</b><span>{o.t}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

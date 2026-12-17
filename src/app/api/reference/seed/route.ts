@@ -1,4 +1,4 @@
-// Loads the bundled past papers (AQA Physics, OCR Maths + Further Maths, Edexcel Economics; public/refdata) into reference material, one paper per call:
+// Loads the bundled past papers (AQA Physics, OCR Maths + Further Maths incl. AS, Edexcel Economics A-level/AS/International; public/refdata) into reference material, one paper per call:
 // a source + one searchable chunk per question (question, mark scheme, examiners' comments) + a questions row.
 // Idempotent: a paper whose ref_key is already in sources is skipped.
 import { connection, type NextRequest } from "next/server";
