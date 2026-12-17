@@ -61,7 +61,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   // with side-by-side panes open, each pane has its own toolbar instead of the global one
   const panes = useUi().windows.length > 0;
   return (
-    <div className={s.shell} data-home={home}>
+    <div className={s.shell} data-home={home} data-glow={home || pathname === "/s/dashboard" || pathname.startsWith("/s/settings")}>
       <Extras />
       {home && <Backdrop />}
       {(home || !panes) && <CornerMenus />}

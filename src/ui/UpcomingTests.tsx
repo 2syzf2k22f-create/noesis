@@ -10,7 +10,7 @@ import u from "./ui.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type A = any;
-export const SUBJECT_COLOR: Record<string, string> = { Maths: "#5b8def", "Further Maths": "#8e4ec6", Physics: "#12a594", Economics: "#f5a524", Other: "#888" };
+export const SUBJECT_COLOR: Record<string, string> = { Maths: "var(--subj-maths)", "Further Maths": "var(--subj-fm)", Physics: "var(--subj-physics)", Economics: "var(--subj-econ)", Other: "#888" };
 const SUBJ = ["Maths", "Further Maths", "Physics", "Economics", "Other"];
 const post = (body: object) => fetch("/api/tests", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
 const field: React.CSSProperties = { height: 32, padding: "0 8px", borderRadius: 8, background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", font: "13px var(--font-body)", minWidth: 0 };

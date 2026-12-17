@@ -4,7 +4,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type A = any;
 
-const NAMED: [RegExp, string][] = [[/^further maths/i, "#8e7cf0"], [/^maths/i, "#4b8fe8"], [/^physics/i, "#e5a03b"], [/^econ/i, "#3db07d"], [/^free time/i, "#2dd4bf"], [/^free/i, "#94a3b8"], [/^lunch/i, "#fde68a"], [/^break/i, "#e2e8f0"], [/^games|football|^pe\b|sport/i, "#a3e635"], [/^gym/i, "#e46a6c"], [/^pshe|tutor time|assembly/i, "#f9a8d4"], [/^tutor/i, "#e879f9"], [/^schoolwork|homework/i, "#60a5fa"], [/^dinner/i, "#fdba74"], [/^morning/i, "#c4b5fd"], [/^sleep|bed/i, "#818cf8"], [/^study|^other/i, "#86efac"]];
+const NAMED: [RegExp, string][] = [[/^further maths/i, "var(--subj-fm)"], [/^maths/i, "var(--subj-maths)"], [/^physics/i, "var(--subj-physics)"], [/^econ/i, "var(--subj-econ)"], [/^free time/i, "#2dd4bf"], [/^free/i, "#94a3b8"], [/^lunch/i, "#fde68a"], [/^break/i, "#e2e8f0"], [/^games|football|^pe\b|sport/i, "#a3e635"], [/^gym/i, "#e46a6c"], [/^pshe|tutor time|assembly/i, "#f9a8d4"], [/^tutor/i, "#e879f9"], [/^schoolwork|homework/i, "#60a5fa"], [/^dinner/i, "#fdba74"], [/^morning/i, "#c4b5fd"], [/^sleep|bed/i, "#818cf8"], [/^study|^other/i, "#86efac"]];
 export const colourOf = (subject?: string | null, room?: string | null) => {
   const sj = String(subject ?? ""); const hit = NAMED.find(([re]) => re.test(sj === "Other" && room ? String(room) : sj)); if (hit) return hit[1];
   let h = 0; for (const ch of sj) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 70% 68%)`;

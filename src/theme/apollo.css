@@ -10,14 +10,25 @@ html[data-theme^="apollo"] {
   --ease-out: cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
-/* page: corner glows, fixed behind everything */
+/* page: corner glows only on a few pages (home, dashboard, settings); the rest stay plain black/white */
 html[data-theme^="apollo"] body {
-  background:
-    radial-gradient(700px 480px at 8% 0, var(--glow-a), transparent 70%) fixed,
-    radial-gradient(700px 520px at 100% 100%, var(--glow-b), transparent 70%) fixed,
-    var(--bg);
+  background: var(--bg);
   font-family: var(--f-inter), system-ui, sans-serif;
 }
+html[data-theme^="apollo"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(700px 480px at 8% 0, var(--glow-a), transparent 70%),
+    radial-gradient(700px 520px at 100% 100%, var(--glow-b), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+html[data-theme^="apollo"] body:has([data-glow="true"])::after { opacity: 1; }
+
 html[data-theme^="apollo"] ::selection { background: color-mix(in srgb, var(--grad-b) 30%, transparent); }
 html[data-theme^="apollo"] :focus-visible { outline-color: var(--accent); }
 

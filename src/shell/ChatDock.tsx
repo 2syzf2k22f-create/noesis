@@ -48,7 +48,13 @@ export function ChatDock() {
 
   // a new answer opens the box
   // only answers to the main chat open it: tutor rooms, notes, ask-boxes answer on their own page
-  useEffect(() => { if (reply?.pending && !reply.origin && pathname !== "/") uiStore.setChat({ open: true }); }, [reply?.pending, reply?.origin, pathname]);
+  // Only when a reply *starts* (not on every page change while one is still queued), and never after he closed it.
+  const wasPending = useRef(false);
+  useEffect(() => {
+    const starts = !!reply?.pending && !wasPending.current;
+    wasPending.current = !!reply?.pending;
+    if (starts && !reply?.origin && location.pathname !== "/") uiStore.setChat({ open: true });
+  }, [reply?.pending, reply?.origin]);
   // "/" focuses the box
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
