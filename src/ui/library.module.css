@@ -110,3 +110,4 @@
 .primaryBtn { background: var(--grad, var(--l-t1)); color: var(--on-grad, var(--bg)); border-color: transparent; }
 .pm { font-size: 10px !important; color: var(--l-t3); margin-top: 1px; }
 @media (max-width: 640px) { .paper { padding: 12px; } .part { grid-template-columns: 28px 1fr; } .pmarks { grid-column: 2; justify-self: end; } }
+.pmissing { color: var(--text-dim); font-style: italic; font-size: .92em; }

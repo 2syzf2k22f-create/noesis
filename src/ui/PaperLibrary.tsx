@@ -187,7 +187,7 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
     });
     return () => { live = false; };
   }, [id, space]);
-  const parsed = useMemo(() => (full?.question ? parseQuestion(full.question, full.marks) : null), [full]);
+  const parsed = useMemo(() => (full?.question ? parseQuestion(full.question, full.marks, baseN) : null), [full, baseN]);
   const parts = parsed ? (focus ? parsed.parts.filter((pt) => pt.label === focus) : parsed.parts) : [];
   const total = x.m ?? parsed?.total ?? null;
   const label = `${short(p)} Q${x.n.replace(/^0/, "")}`;
@@ -257,7 +257,7 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
                   <div className={l.plabel}>{pt.label.includes(".") ? pt.label.replace(/^(\d)\./, "0$1.") : `(${pt.label.replace("(", ")(")}`}</div>
                   <div className={l.pbody}>
                     {pt.choice && <span className={l.choice}>Choose one</span>}
-                    <div className={l.ptext}>{pt.text}</div>
+                    <div className={pt.missing ? `${l.ptext} ${l.pmissing}` : l.ptext}>{pt.text}</div>
                     {pt.options && <Options opts={pt.options} pick={showAnswers ? ans[pt.label] : undefined} onPick={showAnswers ? (v) => set(pt.label, v) : undefined} right={marked ? mcqAnswer(full.mark_scheme, pt.label) : null} />}
                     {showAnswers && !pt.options && <textarea className={l.answer} value={ans[pt.label] ?? ""} onChange={(e) => set(pt.label, e.target.value)} rows={pt.marks && pt.marks >= 8 ? 6 : 2} placeholder="Your answer…" />}
                   </div>

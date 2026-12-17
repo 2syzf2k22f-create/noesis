@@ -362,7 +362,7 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
   return (
     <section className={`${c.card} ${c.s8}`} style={{ animationDelay: ".1s" }}>
       <div className={c.ch}>
-        <h2 className={c.h2}>This week</h2>
+        <h2 className={c.h2}><Link href="/s/school/timetable" className={c.hlink}>This week</Link></h2>
         <span className={c.sub}>{dayName(from, { day: "numeric", month: "short" })} – {dayName(days[6], { day: "numeric", month: "short" })}</span>
         <Link href="/s/school/timetable" className={c.chip}>Edit</Link>
         <div className={c.legend}>{legend.map(([n, st]) => <span key={n} className={c.lg}><i style={st} />{n}</span>)}</div>
@@ -433,7 +433,7 @@ function Study({ d }: { d: A }) {
   const hit = s.filter((x) => x.planned && x.minutes >= x.planned * 0.9).length, planned = s.filter((x) => x.planned).length;
   return (
     <section className={`${c.card} ${c.s5}`} style={{ animationDelay: ".14s" }}>
-      <div className={c.ch}><h2 className={c.h2}>Study time</h2><span className={c.sub}>Last 30 days · ticks show what you planned</span></div>
+      <div className={c.ch}><h2 className={c.h2}><Link href="/s/school" className={c.hlink}>Study time</Link></h2><span className={c.sub}>Last 30 days · ticks show what you planned</span></div>
       <div style={{ padding: "14px 16px 16px" }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 16, flexWrap: "wrap" }}>
           <span className={c.kv}>{dur(totalShown)}</span>
@@ -486,7 +486,7 @@ function Mastery({ d }: { d: A }) {
   const cell = (v: number | null) => v == null ? "var(--surface-3, var(--surface-2))" : v <= 1 ? tint("var(--subj-test)", 75) : v === 2 ? tint("var(--subj-test)", 40) : tint(col, v === 3 ? 45 : v === 4 ? 75 : 100);
   return (
     <section className={`${c.card} ${c.s4}`} style={{ animationDelay: ".18s", display: "flex", flexDirection: "column" }}>
-      <div className={c.ch}><h2 className={c.h2}>Mastery</h2><span className={c.sub}><span className={c.dot} style={{ background: col, marginRight: 6 }} />{d.mastery?.subject ?? "—"}</span><span className={c.sub} style={{ marginLeft: "auto" }}>confidence per spec point</span></div>
+      <div className={c.ch}><h2 className={c.h2}><Link href={d.mastery?.subject ? `/s/school/spec?subject=${encodeURIComponent(d.mastery.subject)}` : "/s/school/spec"} className={c.hlink}>Mastery</Link></h2><span className={c.sub}><span className={c.dot} style={{ background: col, marginRight: 6 }} />{d.mastery?.subject ?? "—"}</span><span className={c.sub} style={{ marginLeft: "auto" }}>confidence per spec point</span></div>
       <div style={{ padding: "8px 16px 12px", display: "flex", flexDirection: "column", flex: 1 }}>
         {rows.length ? rows.map((r, ri) => {
           const weak = r.avg != null && r.avg < 50;
@@ -533,6 +533,7 @@ function Kpis({ d }: { d: A }) {
   const hwDays = Array.from({ length: 7 }, (_, i) => hw.filter((h) => h.due === addD(d.today, i)).length);
   const hwMax = Math.max(1, ...hwDays);
   const wkShown = useCountUp(wk), hwShown = useCountUp(hw.length, 600), sleepShown = useCountUp(Number(d.sleepAvg ?? 0) * 60);
+  const HREF: Record<string, string> = { week: "/s/school", hw: "/s/school/homework", sleep: "/s/nutrition/sleep", test: "/s/school/tests" };
   const items: { key: string; label: string; value: string; sub: React.ReactNode; viz: React.ReactNode }[] = [
     { key: "week", label: "This week", value: dur(wkShown), sub: delta == null ? "so far" : <><span style={{ color: delta >= 0 ? "var(--good)" : "var(--warn, #e5a03b)" }}>{delta >= 0 ? "↑" : "↓"} {Math.abs(delta)}%</span> vs last week</>, viz: <Spark vals={s.slice(-7).map((x) => x.minutes)} /> },
     { key: "hw", label: "Homework", value: String(Math.round(hwShown)), sub: soon ? <span style={{ color: "var(--subj-test)" }}>{soon} due within 2 days</span> : "nothing urgent",
@@ -544,12 +545,13 @@ function Kpis({ d }: { d: A }) {
   return (
     <section className={`${c.s3} ${c.kpis}`}>
       {items.map((k, i) => (
-        <div key={k.key} className={`${c.card} ${c.kpi}`} style={{ animationDelay: `${0.22 + i * 0.05}s` }}>
+        <Link key={k.key} href={HREF[k.key]} className={`${c.card} ${c.kpi} ${c.kpiLink}`} style={{ animationDelay: `${0.22 + i * 0.05}s` }} title={`Open ${k.label.toLowerCase()}`}>
           <span className={c.kl}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[k.key]}</svg>{k.label}</span>
           <span className={c.kval}>{k.value}</span>
           <span className={c.ks}>{k.sub}</span>
           <div style={{ marginTop: "auto" }}>{k.viz}</div>
-        </div>
+          <span className={c.kgo} aria-hidden="true">→</span>
+        </Link>
       ))}
     </section>
   );

@@ -45,7 +45,7 @@ for (const f of files) {
   papers.push({ k: p.key, title: p.title, s: p.subject ?? "Physics", b: p.board ?? "AQA", ref: p.ref, paper: p.paper, series: p.series, level: p.level, n: p.questions.length });
   for (const q of p.questions) {
     if (!q.question?.trim() && q.marks == null) continue; // stray mark-scheme fragments with no question
-    const parsed = parseQuestion(q.question ?? "", q.marks);
+    const parsed = parseQuestion(q.question ?? "", q.marks, q.number);
     const pm = parsed.parts.map((x) => x.marks).filter((x): x is number => x != null);
     const mcq = !!parsed.stemOptions || parsed.parts.some((x) => x.options);
     const base = { k: p.key, t: q.topic, c: q.spec_code, ms: (q.mark_scheme ? 1 : 0) as 0 | 1, er: (q.examiner ? 1 : 0) as 0 | 1 };

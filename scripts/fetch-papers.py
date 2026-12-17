@@ -376,7 +376,60 @@ def econ_refresh():
             print(f"   {key}: {fixed}/{len(p['questions'])} re-read", [(q["number"], q["marks"]) for q in p["questions"]])
 
 
+OCR_FOLDERS = {"01": "Paper-1", "02": "Paper-2", "03": "Paper-3", "as1": "AS-Paper-1", "as2": "AS-Paper-2",
+               "Y540": "Pure-Core-1", "Y541": "Pure-Core-2", "Y542": "Statistics", "Y543": "Mechanics", "Y544": "Discrete", "Y545": "Additional-Pure",
+               "y531": "Pure-Core-AS", "y532": "Statistics-AS", "y533": "Mechanics-AS", "y534": "Discrete-AS", "y535": "Additional-Pure-AS"}
+
+
+def ocr_refresh():
+    """Re-read OCR Maths/Further Maths question papers with the font-aware extractor (scripts/ocr_maths_text.py), so
+    symbols, powers and fractions come out right. Topics, spec codes, mark schemes and examiner notes are kept; a
+    question is only replaced when its marks still add up to the same total."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("omt", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr_maths_text.py"))
+    omt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(omt)
+    for f in sorted(os.listdir(DIR)):
+        m = re.match(r"ocr-(maths|fm)-([A-Za-z0-9]+)-(.+)\.json$", f)
+        if not m:
+            continue
+        kind, code, ser = m.groups()
+        folder = OCR_FOLDERS.get(code)
+        if not folder:
+            continue
+        ser = re.sub(r"^(June|Nov|November)(\d{4})$", lambda x: f"{'Nov' if x.group(1).startswith('Nov') else 'June'} {x.group(2)}", ser)
+        base = f"{PMT}Maths/A-level/Papers/{'OCR' if kind == 'maths' else 'OCR-Further'}/{folder}/QP/{ser} QP.pdf"
+        with tempfile.TemporaryDirectory() as d:
+            pth = os.path.join(d, "q.pdf")
+            try:
+                data = get(base, True)
+            except Exception as e:  # noqa: BLE001
+                print("   ! no PDF", f, e)
+                continue
+            if not data.startswith(b"%PDF"):
+                print("   ! not a PDF", f)
+                continue
+            open(pth, "wb").write(data)
+            text = omt.pdf_text(pth)
+        new = {q["number"]: q for q in ocr_questions(text)}
+        p = json.load(open(os.path.join(DIR, f)))
+        fixed = 0
+        for q in p["questions"]:
+            nq = new.get(q["number"].zfill(2))
+            if not nq or len(nq["question"]) < 20:
+                continue
+            if q.get("marks") is not None and nq["marks"] not in (None, q["marks"]):
+                continue
+            q["question"] = nq["question"]
+            fixed += 1
+        json.dump(p, open(os.path.join(DIR, f), "w"), ensure_ascii=False)
+        print(f"   {f}: {fixed}/{len(p['questions'])} re-read")
+
+
 if __name__ == "__main__":
+    if "--refresh-ocr" in sys.argv:
+        ocr_refresh()
+        sys.exit()
     if "--refresh-econ" in sys.argv:
         econ_refresh()
         sys.exit()
