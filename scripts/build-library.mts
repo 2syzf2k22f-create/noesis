@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseQuestion } from "../src/core/examParts";
 
-type Q = { number: string; question: string; marks: number | null; spec_code: string | null; topic: string | null; mark_scheme?: string; examiner?: string };
+type Q = { number: string; question: string; marks: number | null; spec_code: string | null; topic: string | null; mark_scheme?: string; examiner?: string; sources?: unknown[]; source_text?: string };
 type Paper = { subject?: string; board?: string; key: string; title: string; level: string; paper: string; ref: string; series: string; questions: Q[] };
 
 const DIR = join(process.cwd(), "public", "refdata");
@@ -31,7 +31,7 @@ export const STYLES: [string, RegExp][] = [
 const clean = (t: string) => t.replace(/\s+/g, " ").trim();
 const files = readdirSync(DIR).filter((f) => f.endsWith(".json") && f !== "index.json" && f !== "library.json" && !f.endsWith("-SPEC.json")).sort();
 const papers: { k: string; title: string; s: string; b: string; ref: string; paper: string; series: string; level: string; n: number }[] = [];
-const qs: { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1; pm?: number[] }[] = [];
+const qs: { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1; pm?: number[]; h?: string }[] = [];
 const styleOf = (text: string, marks: number | null, key: string, mcq: boolean) => {
   let st = 0;
   STYLES.forEach(([, re], i) => { if (re.test(text)) st |= 1 << i; });
@@ -40,6 +40,12 @@ const styleOf = (text: string, marks: number | null, key: string, mcq: boolean) 
   if (mcq || (marks === 1 && /^aqa-physics-7408[12]-/.test(key))) st |= 1;
   return st;
 };
+function caseTitle(t: string): string {
+  const lines = t.split("\n").map((x) => x.trim()).filter(Boolean);
+  const i = lines.findIndex((x) => /^Question \d+$|^Sources for use/.test(x));
+  const cand = lines.slice(i + 1, i + 3).find((x) => !/^(Figure|Extract|Table|Read|Study|Sources)\b/.test(x) && x.length < 80 && /^[\p{L}\d\s,'’‘\u2011–—\-()&:.%]+$/u.test(x));
+  return cand ?? "";
+}
 for (const f of files) {
   const p = JSON.parse(readFileSync(join(DIR, f), "utf8")) as Paper;
   papers.push({ k: p.key, title: p.title, s: p.subject ?? "Physics", b: p.board ?? "AQA", ref: p.ref, paper: p.paper, series: p.series, level: p.level, n: p.questions.length });
@@ -48,7 +54,9 @@ for (const f of files) {
     const parsed = parseQuestion(q.question ?? "", q.marks, q.number);
     const pm = parsed.parts.map((x) => x.marks).filter((x): x is number => x != null);
     const mcq = !!parsed.stemOptions || parsed.parts.some((x) => x.options);
-    const base = { k: p.key, t: q.topic, c: q.spec_code, ms: (q.mark_scheme ? 1 : 0) as 0 | 1, er: (q.examiner ? 1 : 0) as 0 | 1 };
+    // data-response questions carry their Figures/Extracts: h = the case study's title, for the list and for search
+    const h = q.sources?.length ? caseTitle(q.source_text ?? "") : undefined;
+    const base = { k: p.key, t: q.topic, c: q.spec_code, ms: (q.mark_scheme ? 1 : 0) as 0 | 1, er: (q.examiner ? 1 : 0) as 0 | 1, ...(q.sources?.length ? { h: h || "Extracts" } : {}) };
     // long data-response questions (Economics 50-markers) are really 5–15 mark questions: list each part on its own
     if ((q.marks ?? 0) >= 20 && parsed.parts.length >= 3 && parsed.parts.every((x) => x.marks != null && !x.label.includes("."))) {
       for (const x of parsed.parts) qs.push({ ...base, n: `${q.number}(${x.label})`, m: x.marks, st: styleOf(x.text, x.marks, p.key, !!x.options), x: clean(x.text).slice(0, 700) });

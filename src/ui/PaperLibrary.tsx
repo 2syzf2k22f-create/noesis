@@ -15,9 +15,10 @@ import l from "./library.module.css";
 import { matcher, highlightRe } from "@/core/searchTerms";
 
 type Paper = { k: string; title: string; s: string; b: string; ref: string; paper: string; series: string; level: string; n: number };
-type Q = { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1; pm?: number[] };
+type Q = { k: string; n: string; m: number | null; t: string | null; c: string | null; st: number; x: string; ms: 0 | 1; er: 0 | 1; pm?: number[]; h?: string };
 type Lib = { built: string; styles: string[]; papers: Paper[]; qs: Q[] };
-type Full = { number: string; question: string; mark_scheme?: string; examiner?: string; marks: number | null };
+type Src = { src: string; w: number; h: number };
+type Full = { number: string; question: string; mark_scheme?: string; examiner?: string; marks: number | null; sources?: Src[]; source_text?: string };
 
 let libCache: Promise<Lib> | null = null;
 const loadLib = () => (libCache ??= fetch("/refdata/library.json").then((r) => { if (!r.ok) throw new Error(); return r.json(); }).catch((e) => { libCache = null; throw e; }));
@@ -64,7 +65,7 @@ export function PaperLibrary() {
       if (f.topic && x.t !== f.topic) return false;
       if (f.marks && ![x.m, ...(x.pm ?? [])].some((m) => m != null && m >= lo && m <= hi)) return false;
       if (f.styles.length && !f.styles.every((i) => (x.st >> i) & 1)) return false;
-      if (hit && !hit(`${x.x} ${x.t ?? ""} ${x.c ?? ""} ${p.title} q${x.n}`)) return false;
+      if (hit && !hit(`${x.x} ${x.t ?? ""} ${x.c ?? ""} ${x.h ?? ""} ${p.title} q${x.n}`)) return false;
       return true;
     });
     const pp = (x: Q) => byKey.get(x.k)!;
@@ -146,7 +147,8 @@ function Row({ x, p, styles, q, open, onToggle, onSimilar, delay }: { x: Q; p: P
           <span className={l.snip}>{x.x ? <Hl text={x.x.slice(0, 220)} q={q} /> : <i>Question text is only in the PDF: the mark scheme is here.</i>}</span>
           <span className={l.tags}>
             {x.t && <span className={l.topic}>{x.t}{x.c ? ` · ${x.c}` : ""}</span>}
-            {tags.slice(0, 3).map((t) => <span key={t} className={l.tag}>{t}</span>)}
+            {x.h && <span className={l.tag} title="Comes with its Figures and Extracts">📄 {x.h}</span>}
+            {tags.slice(0, x.h ? 2 : 3).map((t) => <span key={t} className={l.tag}>{t}</span>)}
           </span>
         </span>
         <span className={l.marks}>{x.m ?? "–"}<small>{x.m === 1 ? "mark" : "marks"}</small>{x.pm && x.pm.length > 1 && x.pm.length <= 6 && <small className={l.pm}>{x.pm.join("+")}</small>}</span>
@@ -226,8 +228,9 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
     `Reg is answering a real past-paper question in the paper library: ${label} (${p.s}, ${p.title}${x.t ? `, topic ${x.t}` : ""}${x.c ? `, spec ${x.c}` : ""}), ${total ?? "?"} marks${focus ? `, part (${focus}) only` : ""}.`,
     "When he sends answers: mark them strictly against the mark scheme below. Reply SHORT: first line 'Score: X/Y', then one line per part with the marks gained and which marking points were missed, then at most 2–3 lines of quick advice only where he lost marks. Don't paste the mark scheme or write a model answer unless he asks. If an attempt_id is given, call mark_attempt with it and the score.",
     "Later messages may be follow-up questions about this question: answer them briefly.",
-    `<question>\n${(full?.question ?? x.x).slice(0, 5000)}\n</question>`,
-    `<mark_scheme>\n${(full?.mark_scheme ?? "(not stored: mark using the board's usual standard)").slice(0, 6000)}\n</mark_scheme>`,
+    `<question>\n${(full?.question ?? x.x).slice(0, full?.source_text ? 2500 : 5000)}\n</question>`,
+    ...(full?.source_text ? [`<extracts>\n${full.source_text.slice(0, 4200)}\n</extracts>`, "Give application marks only for using the extracts' data and context; quote what he should have used if he missed it."] : []),
+    `<mark_scheme>\n${(full?.mark_scheme ?? "(not stored: mark using the board's usual standard)").slice(0, full?.source_text ? 4500 : 6000)}\n</mark_scheme>`,
   ].join("\n").slice(0, 11900);
 
   const showAnswers = phase === "open" || phase === "fresh";
@@ -250,6 +253,8 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
               <button className={l.ghostBtn} onClick={tryAgain}>Try again</button>
             </div>
           )}
+          <div className={full.sources?.length ? l.withSrc : l.noSrc}>
+          {!!full.sources?.length && <Sources list={full.sources} text={full.source_text ?? ""} />}
           <div className={l.paper}>
             <div className={l.qhead}><b>{baseN.replace(/^0/, "")}</b>{total != null && <span>{total} mark{total === 1 ? "" : "s"}</span>}</div>
             {!full.question ? <p className={l.note}>The question text isn&apos;t in the downloaded file (it&apos;s a diagram or a page-image question). Use the mark scheme tab, or open the paper.</p> : <>
@@ -258,7 +263,7 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
               {focus && parsed && parsed.parts.length > 1 && <p className={l.note}>Part ({focus}) of a {parsed.total}-mark question; the other parts are listed separately.</p>}
               {parts.map((pt) => (
                 <div key={pt.label} className={l.part}>
-                  <div className={l.plabel}>{pt.label.includes(".") ? pt.label.replace(/^(\d)\./, "0$1.") : `(${pt.label.replace("(", ")(")}`}</div>
+                  <div className={l.plabel}>{pt.label.includes(".") ? pt.label.replace(/^(\d)\./, "0$1.") : `(${pt.label.replace("(", ")(")})`}</div>
                   <div className={l.pbody}>
                     {pt.choice && <span className={l.choice}>Choose one</span>}
                     <div className={pt.missing ? `${l.ptext} ${l.pmissing}` : l.ptext}>{pt.text}</div>
@@ -270,6 +275,7 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
               ))}
             </>}
             {showAnswers && !parts.length && !parsed?.stemOptions && <textarea className={l.answer} value={ans[""] ?? ""} onChange={(e) => set("", e.target.value)} rows={4} placeholder="Your answer or working…" />}
+          </div>
           </div>
           {showAnswers && (
             <div className={l.actions}>
@@ -293,6 +299,32 @@ function Detail({ x, p, onSimilar }: { x: Q; p: Paper; onSimilar: () => void }) 
         </>
       )}
     </div>
+  );
+}
+
+/** The Figures and Extracts a data-response question refers to, as printed in the paper. Beside the question on wide
+ *  screens (it scrolls on its own, like having the source booklet open next to you); a fold-out above it on narrow ones. */
+function Sources({ list, text }: { list: Src[]; text: string }) {
+  const [open, setOpen] = useState(true);
+  const names = [...new Set([...text.matchAll(/^\s*(Figure\s+\d+|Extract\s+[A-H])\b/gm)].map((m) => m[1].replace(/\s+/g, " ")))];
+  return (
+    <aside className={l.sources} data-open={open}>
+      <button className={l.srcHead} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <b>Source material</b>
+        <span>{names.length ? names.join(" · ") : `${list.length} page${list.length === 1 ? "" : "s"}`}</span>
+        <i>{open ? "Hide" : "Show"}</i>
+      </button>
+      {open && (
+        <div className={l.srcBody}>
+          {list.map((s, i) => (
+            <a key={s.src} href={s.src} target="_blank" rel="noreferrer" title="Open full size">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={s.src} width={s.w} height={s.h} alt={`Source material page ${i + 1}`} loading={i ? "lazy" : "eager"} />
+            </a>
+          ))}
+        </div>
+      )}
+    </aside>
   );
 }
 

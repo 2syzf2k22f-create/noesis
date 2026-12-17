@@ -111,3 +111,22 @@
 .pm { font-size: 10px !important; color: var(--l-t3); margin-top: 1px; }
 @media (max-width: 640px) { .paper { padding: 12px; } .part { grid-template-columns: 28px 1fr; } .pmarks { grid-column: 2; justify-self: end; } }
 .pmissing { color: var(--text-dim); font-style: italic; font-size: .92em; }
+
+/* Source material (Figures/Extracts) beside data-response questions */
+.withSrc { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.withSrc .paper { max-height: 78vh; }
+.noSrc { display: contents; }
+.sources { border: 1px solid var(--l-line); border-radius: 12px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; max-height: 78vh; }
+.srcHead { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; background: none; border: 0; border-bottom: 1px solid var(--l-line); color: var(--l-t1); text-align: left; cursor: pointer; font: inherit; }
+.srcHead b { font-size: 13px; }
+.srcHead span { flex: 1; font-size: 12px; color: var(--l-t2, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srcHead i { font-style: normal; font-size: 12px; color: var(--l-t2, var(--text-dim)); }
+.sources[data-open="false"] .srcHead { border-bottom: 0; }
+.srcBody { overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.srcBody a { display: block; flex-shrink: 0; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.08); }
+.srcBody img { display: block; width: 100%; height: auto; }
+@media (max-width: 1000px) {
+  .withSrc { grid-template-columns: 1fr; }
+  .sources { max-height: none; }
+  .srcBody { max-height: 70vh; }
+}
