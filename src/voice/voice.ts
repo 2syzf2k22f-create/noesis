@@ -149,7 +149,12 @@ if (typeof window !== "undefined") void azureInfo();
 
 /* ---------- Kokoro: a natural neural voice that runs on this device (no account, no PC needed) ---------- */
 export const KOKORO_KEY = "noesis.kokoroVoice";
-export const KOKORO_VOICES = [["bm_george", "George (British male)"], ["bm_lewis", "Lewis (British male)"], ["bm_daniel", "Daniel (British male)"], ["bm_fable", "Fable (British male)"], ["bf_emma", "Emma (British female)"], ["am_michael", "Michael (American male)"]] as const;
+export const KOKORO_VOICES = [
+  ["bm_george", "George (British male)"], ["bm_lewis", "Lewis (British male)"], ["bm_daniel", "Daniel (British male)"], ["bm_fable", "Fable (British male)"],
+  ["bf_emma", "Emma (British female)"], ["bf_isabella", "Isabella (British female)"], ["bf_alice", "Alice (British female)"], ["bf_lily", "Lily (British female)"],
+  ["am_michael", "Michael (American male)"], ["am_fenrir", "Fenrir (American male, deep)"], ["am_puck", "Puck (American male, lively)"], ["am_onyx", "Onyx (American male, low)"],
+  ["af_heart", "Heart (American female, warm)"], ["af_bella", "Bella (American female)"],
+] as const;
 export function kokoroVoice(): string | null { try { return localStorage.getItem(KOKORO_KEY); } catch { return null; } }
 export function setKokoroVoice(v: string | null) { try { if (v) localStorage.setItem(KOKORO_KEY, v); else localStorage.removeItem(KOKORO_KEY); } catch {} }
 let kokoro: Promise<any> | null = null;

@@ -8,6 +8,12 @@ export const VOICES = [
   { id: "en-GB-AlfieNeural", name: "Alfie", note: "younger, friendly" },
   { id: "en-GB-ElliotNeural", name: "Elliot", note: "bright, upbeat" },
   { id: "en-GB-EthanNeural", name: "Ethan", note: "deeper, relaxed" },
+  { id: "en-GB-OllieMultilingualNeural", name: "Ollie", note: "newest, most natural British male" },
+  { id: "en-GB-AdaMultilingualNeural", name: "Ada", note: "newest, natural British female" },
+  { id: "en-GB-SoniaNeural", name: "Sonia", note: "clear British female" },
+  { id: "en-US-AndrewMultilingualNeural", name: "Andrew", note: "natural American male" },
+  { id: "en-US-BrianMultilingualNeural", name: "Brian", note: "relaxed American male" },
+  { id: "en-US-AvaMultilingualNeural", name: "Ava", note: "natural American female" },
 ];
 export const LANG_VOICES: Record<string, string> = { Spanish: "es-ES-AlvaroNeural", French: "fr-FR-HenriNeural", Mandarin: "zh-CN-YunxiNeural" };
 const ALLOWED = new Set([...VOICES.map((v) => v.id), ...Object.values(LANG_VOICES)]);
