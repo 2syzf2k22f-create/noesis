@@ -5,6 +5,7 @@ import { matcher } from "@/core/searchTerms";
 // Where each kind of record lives on the site, and which fields to search.
 const SOURCES: { table: string; fields: string[]; title: string; sub?: string[]; href: string }[] = [
   { table: "notes", fields: ["title", "body", "topic"], title: "title", sub: ["subject", "topic"], href: "/s/school/notes" },
+  { table: "todos", fields: ["title", "notes", "subject"], title: "title", sub: ["date", "subject"], href: "/s/todo" },
   { table: "homework", fields: ["title", "subject", "class_name"], title: "title", sub: ["subject", "due_at"], href: "/s/school/homework" },
   { table: "flashcards", fields: ["front", "back", "topic"], title: "front", sub: ["deck", "topic"], href: "/s/school/flashcards" },
   { table: "questions", fields: ["question", "topic", "subtopic"], title: "question", sub: ["subject", "topic"], href: "/s/school/questions" },

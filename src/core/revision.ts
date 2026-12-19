@@ -261,11 +261,16 @@ export async function revisionWeek(store: Store, from: string) {
   const bySubject: Record<string, { planned: number; done: number }> = {};
   for (const p of inWeek) { const k = p.subject ?? "Reviews"; bySubject[k] ??= { planned: 0, done: 0 }; bySubject[k].planned += Number(p.minutes ?? 0); if (p.status === "done") bySubject[k].done += Number(p.done_minutes ?? p.minutes ?? 0); }
   const past = inWeek.filter((p) => String(p.date) < today() || p.status !== "planned");
+  const todoRows = await store.list("todos", { limit: 2000 }).catch(() => [] as Row[]);
+  const todos = todoRows.filter((t) => !t.deleted_at && t.date && String(t.date).slice(0, 10) <= to && String(t.end_date ?? t.date).slice(0, 10) >= from)
+    .map((t) => ({ id: t.id, title: t.title, subject: t.subject ?? null, priority: Number(t.priority ?? 0), done: !!t.done, date: String(t.date).slice(0, 10), end_date: t.end_date ? String(t.end_date).slice(0, 10) : null }))
+    .sort((a, b) => a.date.localeCompare(b.date) || Number(a.done) - Number(b.done));
   return {
     from, to, settings: s,
     sessions: inWeek.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start_time ?? "").localeCompare(String(b.start_time ?? ""))),
     busy: Object.fromEntries([...busy.entries()].map(([d, v]) => [d, v.map(([a, b, why, meta]) => ({ start: hm(a), end: hm(b), why, ...(meta ?? {}) }))])),
     tests: tests.filter((t) => !t.deleted_at && String(t.date).slice(0, 10) >= from && String(t.date).slice(0, 10) <= to).map((t) => ({ id: t.id, title: t.title, date: String(t.date).slice(0, 10), start: t.start_time })),
+    todos,
     homework: hw.filter((h) => !h.deleted_at && h.due_at && h.status !== "done").map((h) => ({ id: h.id, title: h.title, subject: h.subject, due: new Date(h.due_at).toLocaleDateString("en-CA", { timeZone: "Europe/London" }) })).filter((h) => h.due >= from && h.due <= to),
     stats: { planned_min: sum(inWeek, (p) => Number(p.minutes ?? 0)), done_min: sum(inWeek.filter((p) => p.status === "done"), (p) => Number(p.done_minutes ?? p.minutes ?? 0)), completion: past.length ? Math.round((past.filter((p) => p.status === "done").length / past.length) * 100) : null, missed: inWeek.filter((p) => p.status === "missed").length, by_subject: bySubject },
   };

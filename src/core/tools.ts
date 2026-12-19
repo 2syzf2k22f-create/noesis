@@ -26,11 +26,11 @@ export const WRITABLE = [
   "timetable", "events", "notes", "recovery_logs", "palaces", "poker_hands",
   "plan_items", "past_papers", "past_paper_topics", "checkins", "opening_drills", "puzzle_attempts", "chess_puzzles",
   "chess_practice", "poker_practice",
-  "questions", "tests", "question_attempts", "screentime_apps", "habits", "habit_logs", "workout_plans", "school_tests", "mistakes", "water_logs", "goals", "body_metrics", "unis", "courses", "meal_plans", "meal_plan_items", "blurts", "upcoming_tests", "upcoming_test_topics", "chapter_maps", "test_sessions", "lessons",
+  "questions", "tests", "question_attempts", "screentime_apps", "habits", "habit_logs", "workout_plans", "school_tests", "mistakes", "water_logs", "goals", "body_metrics", "unis", "courses", "meal_plans", "meal_plan_items", "blurts", "upcoming_tests", "upcoming_test_topics", "chapter_maps", "test_sessions", "lessons", "todos",
 ] as const;
 // Apollo can read everything except your private journal and stored sign-in tokens
 const READABLE = [...WRITABLE, "daily_forms", "action_log", "trash", "page_versions", "jobs", "usage_log", "relay_status", "messages", "chat_summaries", "reviews", "note_chunks", "spec_topics", "subjects", "spec_points"] as const;
-const SOFT_DELETE = new Set(["routines", "pages", "widgets", "inbox_items", "files", "conversations", "projects", "project_notes", "workouts", "meals", "recipes", "flashcards", "homework", "books", "opportunities", "notes", "events", "questions"]);
+const SOFT_DELETE = new Set(["routines", "pages", "widgets", "inbox_items", "files", "conversations", "projects", "project_notes", "workouts", "meals", "recipes", "flashcards", "homework", "books", "opportunities", "notes", "events", "questions", "todos"]);
 /** What the user's own forms may write (the journal is private: Apollo can't write or read it). */
 export const USER_WRITABLE = new Set<string>([...WRITABLE, "journal_entries", "geo_attempts", "memory_sessions"]);
 /** Built-in pages: spaces ("school") and subpages ("school/flashcards", stored as slug "school--flashcards"). */

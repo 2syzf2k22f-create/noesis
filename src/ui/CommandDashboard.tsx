@@ -10,6 +10,7 @@ import { mergeLocal } from "./mergeLocal";
 import { useStickyScroll } from "./useStickyScroll";
 import { layoutDay, links } from "./RevisionTimetable";
 import { CONTAINER_RE, HATCH, SUBJ, isHw, look, subjCol, tint } from "./weekLook";
+import { TodoCard, TodoLane } from "./Todos";
 import c from "./command.module.css";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -92,6 +93,7 @@ export function CommandDashboard() {
         <Hero d={d} now={now} today={today} current={current} next={next} todaySess={todaySess} onDone={load} />
         <ApolloCard d={d} left={left} submit={submit} reply={reply} busy={orbState === "thinking" || !!reply?.pending} onChange={load} openChat={openChat} />
         <Week d={d} today={today} now={now} />
+        <TodoCard todos={d?.todos ?? []} counts={d?.todoCounts} today={today} className={`${c.card} ${c.s4}`} style={{ animationDelay: ".12s" }} />
         <Study d={d} />
         <Mastery d={d} />
         <Kpis d={d} />
@@ -383,6 +385,7 @@ function Week({ d, today, now }: { d: A; today: string; now: number }) {
               </div>
             );
           })}
+          {(d.week?.todos ?? []).length > 0 && <><span /><div style={{ gridColumn: "2 / -1" }}><TodoLane days={days} todos={d.week.todos} /></div></>}
           <div className={c.hours} style={{ height: H }}>
             {hours.map((h) => <span key={h} className={c.hl} style={{ top: (h - lo) * PX }}>{String(h).padStart(2, "0")}:00</span>)}
           </div>
@@ -432,7 +435,7 @@ function Study({ d }: { d: A }) {
   const avg7 = s.slice(-7).reduce((a, x) => a + x.minutes, 0) / 7;
   const hit = s.filter((x) => x.planned && x.minutes >= x.planned * 0.9).length, planned = s.filter((x) => x.planned).length;
   return (
-    <section className={`${c.card} ${c.s5}`} style={{ animationDelay: ".14s" }}>
+    <section className={`${c.card} ${c.s4}`} style={{ animationDelay: ".14s" }}>
       <div className={c.ch}><h2 className={c.h2}><Link href="/s/school" className={c.hlink}>Study time</Link></h2><span className={c.sub}>Last 30 days · ticks show what you planned</span></div>
       <div style={{ padding: "14px 16px 16px" }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 16, flexWrap: "wrap" }}>

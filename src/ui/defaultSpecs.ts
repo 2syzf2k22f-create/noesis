@@ -231,6 +231,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
       { type: "classprogress", title: "Where each class is up to", span: 12 },
     ],
   },
+  todo: {
+    title: "To do",
+    subtitle: "General to-dos, ones for a set day, and ones to get done over a period. Type \"by friday\" or \"this week\" and the dates fill in.",
+    blocks: [{ type: "todos", span: 12 }],
+  },
   "school--homework": {
     title: "Homework",
     blocks: [

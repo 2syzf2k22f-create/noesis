@@ -5,6 +5,7 @@
 // topics you're ahead on get lighter. Each session says why it's there and starts the right activity.
 import { colourOf, look, subjCol, tint, HATCH } from "./weekLook";
 import cm from "./command.module.css";
+import { TodoLane } from "./Todos";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApollo } from "@/shell/apollo";
@@ -114,6 +115,7 @@ export function RevisionTimetable() {
     fetch(`/api/revision?from=${from}`).then((r) => r.json()).then((j) => { setD(j); if (j?.rebalancing) again = setTimeout(() => setTick((t) => t + 1), 4000); }).catch(() => {});
     return () => clearTimeout(again);
   }, [from, tick, changes]);
+  useEffect(() => { const f = () => setTick((t) => t + 1); window.addEventListener("noesis:todos", f); return () => window.removeEventListener("noesis:todos", f); }, []);
   useEffect(() => { fetch("/api/chats?space=plan:").then((r) => r.json()).then((j) => { if (Array.isArray(j) && j[0]) setChatId(j[0].id); }).catch(() => {}); }, []);
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addD(from, i)), [from]);
   // ---- fast editing: undo, copy/paste, hover targets, drag-to-create, resize ----
@@ -271,6 +273,7 @@ export function RevisionTimetable() {
                 </div>
               );
             })}
+            {(d.todos ?? []).length > 0 && <><span /><div style={{ gridColumn: "2 / -1" }}><TodoLane days={days} todos={d.todos} /></div></>}
             <div className={cm.hours} style={{ height: (H1 - H0) * PX }}>{Array.from({ length: H1 - H0 - 1 }, (_, i) => <span key={i} className={cm.hl} style={{ top: (i + 1) * PX }}>{String(H0 + i + 1).padStart(2, "0")}:00</span>)}</div>
             {days.map((dd) => (
               <div key={dd} onDragOver={(e) => e.preventDefault()} onDrop={(e) => void drop(e, dd)}

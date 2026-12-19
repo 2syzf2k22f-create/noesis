@@ -16,7 +16,10 @@ export async function agenda(store: Store, days = 14): Promise<AgendaItem[]> {
     const n = topics.filter((x) => x.test_id === t.id).length;
     return { at: `${String(t.date).slice(0, 10)}T${t.start_time ?? "09:00"}:00`, title: t.title, kind: "exam", sub: `${t.subject} · ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`} · ${n} topic${n === 1 ? "" : "s"}`, href: `/s/school/tests/${t.id}`, id: t.id, table: "upcoming_tests" };
   });
+  // to-dos with a day or a period: on the day, or at the end of the period ("by Fri")
+  const todos = (await store.list("todos", { limit: 2000 }).catch(() => [] as Row[])).filter((t) => !t.deleted_at && !t.done && t.date && String(t.end_date ?? t.date).slice(0, 10) <= to.slice(0, 10) && String(t.end_date ?? t.date).slice(0, 10) >= from.slice(0, 10));
   const items: AgendaItem[] = [
+    ...todos.map((t) => ({ at: `${String(t.end_date ?? t.date).slice(0, 10)}T23:00:00`, title: t.title, kind: "to-do", sub: t.end_date ? `by end of ${new Date(`${String(t.end_date).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric" })}` : t.subject ?? undefined, href: "/s/todo", id: t.id, table: "todos" })),
     ...hw.filter((h) => h.status !== "done").map((h) => ({ at: h.due_at, title: h.title, kind: "homework", sub: h.subject, href: "/s/school/homework", id: h.id, table: "homework" })),
     ...ev.map((e) => ({ at: e.at, title: e.title, kind: e.kind ?? "event", sub: e.subject ?? e.location, href: "/s/school/timetable", id: e.id, table: "events" })),
     ...inbox.filter((i) => !i.read_at && (!i.deliver_at || Date.parse(i.deliver_at) <= now)).map((i) => ({ at: i.due_at, title: i.title, kind: "inbox", sub: i.source, href: i.link ?? "/s/inbox" })),

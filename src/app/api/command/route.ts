@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { storeOr503, relayOnline } from "@/core/api";
 import type { Row } from "@/core/store";
 import { revisionHelpers, revisionWeek } from "@/core/revision";
+import { shapeTodo, sortTodos } from "@/core/todos";
 
 const { addDays, today } = revisionHelpers;
 const ukDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -30,6 +31,8 @@ export async function GET() {
     relayOnline(s).then((r) => r.online).catch(() => false),
   ]);
   const settings = await s.get("settings", "main").catch(() => null);
+  // to-dos: open ones, most pressing first (the card shows overdue, today, periods running now, then the rest)
+  const todos = sortTodos((await safe(s.list("todos", { limit: 2000 }), [] as Row[])).filter((t) => live(t) && !t.done).map((t) => shapeTodo(t, d)));
   const term = ((settings?.data?.school_terms ?? []) as { start: string; end: string; next_back: string | null }[]).find((t) => t.end >= d) ?? null;
 
   // study minutes per day for 30 days, against what was planned
@@ -95,6 +98,7 @@ export async function GET() {
     today: d, monday, now: new Date().toISOString(),
     week, study30, thisWeek, lastWeek,
     tests: upcoming, homework: openHw.slice(0, 8),
+    todos: todos.slice(0, 30), todoCounts: { open: todos.length, overdue: todos.filter((t) => t.status === "overdue").length, today: todos.filter((t) => t.status === "today" || t.status === "active").length },
     mastery: { subject, rows: mastery },
     sleepAvg, sleep7: hours.slice(0, 7).reverse(),
     form: { total: sections.length, done: formDone, submitted: !!form?.form?.submitted_at, carried: form?.carried?.length ?? 0 },

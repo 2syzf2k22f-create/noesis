@@ -28,6 +28,7 @@ export const ICONS = {
   grid: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
   clock: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 7v5l3 2",
   file: "M6 3h8l4 4v14H6z M14 3v4h4",
+  check: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8.5 12.5l2.5 2.5l4.5-5.5",
   undo: "M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
 } as const;
 
@@ -35,6 +36,7 @@ export type IconName = keyof typeof ICONS;
 
 export const SPACES: Space[] = [
   { id: "dashboard", name: "Dashboard", icon: "grid", blurb: "Today: timetable, inbox, what's due, your numbers" },
+  { id: "todo", name: "To do", icon: "check", blurb: "General to-dos, ones for a day, and ones over a period" },
   { id: "review", name: "Review", icon: "review", blurb: "Everything due for spaced repetition: School, Mind, Languages" },
   { id: "school", name: "School", icon: "school", blurb: "Revision hub, tutor, notes, homework, timetable", subs: [
     { id: "form", name: "Daily form", blurb: "What got done today, new homework and how long, reading, gym, screen time, class progress" },

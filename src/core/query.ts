@@ -17,9 +17,9 @@ export const BINDABLE = new Set([
   "subjects", "spec_topics", "spec_points", "blurts", "upcoming_tests", "upcoming_test_topics", "chapter_maps", "test_sessions", "sr_items", "sr_reviews", "sr_sessions", "recurring_reminders", "resource_links", "sources", "geo_attempts", "chess_evals",
   "timetable", "events", "notes", "recovery_logs", "palaces", "poker_hands",
   "plan_items", "past_papers", "past_paper_topics", "checkins", "opening_drills", "puzzle_attempts", "chess_puzzles",
-  "chess_practice", "poker_practice",
+  "chess_practice", "poker_practice", "todos",
 ]);
-const SOFT = new Set(["routines", "inbox_items", "files", "pages", "projects", "project_notes", "workouts", "meals", "recipes", "conversations", "books", "journal_entries", "flashcards", "homework", "opportunities", "notes", "events"]);
+const SOFT = new Set(["routines", "inbox_items", "files", "pages", "projects", "project_notes", "workouts", "meals", "recipes", "conversations", "books", "journal_entries", "flashcards", "homework", "opportunities", "notes", "events", "todos"]);
 
 export type Series = { label: string; value: number }[];
 export type QueryResult = { rows?: Row[]; value?: number | null; series?: Series; error?: string };
