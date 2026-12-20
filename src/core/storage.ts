@@ -31,3 +31,19 @@ export async function copyObject(from: string, to: string) {
 export async function removeObjects(paths: string[]) {
   if (paths.length) await call(`/object/${BUCKET}`, { method: "DELETE", body: JSON.stringify({ prefixes: paths }) });
 }
+/** Upload bytes from the server (small files only: the clipboard's compressed images). */
+export async function putObject(path: string, bytes: Uint8Array, contentType: string) {
+  const r = await fetch(`${base()}/storage/v1/object/${BUCKET}/${enc(path)}`, { method: "POST", headers: { authorization: `Bearer ${key()}`, apikey: key(), "content-type": contentType, "x-upsert": "true", "cache-control": "max-age=31536000" }, body: bytes as unknown as BodyInit });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(`storage ${r.status}: ${j?.message ?? j?.error ?? "upload failed"}`); }
+}
+/** Signed read links for many files in one call: path -> url. */
+export async function signMany(paths: string[], seconds = 3600): Promise<Record<string, string>> {
+  if (!paths.length) return {};
+  const j = await call(`/object/sign/${BUCKET}`, { method: "POST", body: JSON.stringify({ expiresIn: seconds, paths }) });
+  const out: Record<string, string> = {};
+  for (const x of (Array.isArray(j) ? j : []) as { path?: string; signedURL?: string; signedUrl?: string; error?: string | null }[]) {
+    const u = x.signedURL ?? x.signedUrl;
+    if (x.path && u && !x.error) out[x.path] = `${base()}/storage/v1${u}`;
+  }
+  return out;
+}

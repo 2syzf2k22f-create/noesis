@@ -17,6 +17,9 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith("/share/") || /^\/api\/share\/[A-Za-z0-9_-]{16,}$/.test(pathname)) return NextResponse.next();
   const cron = process.env.CRON_SECRET;
   if (pathname.startsWith("/api/cron/") && cron && req.headers.get("authorization") === `Bearer ${cron}`) return NextResponse.next();
+  // the Windows clipboard helper: its own token, checked again (timing-safe) inside the route
+  const clip = process.env.CLIPBOARD_TOKEN;
+  if (pathname === "/api/clipboard/agent" && clip && clip.length >= 24 && req.headers.get("authorization") === `Bearer ${clip}`) return NextResponse.next();
   if (req.cookies.get(COOKIE)?.value === (await tokenFor(pw))) return NextResponse.next();
   if (pathname.startsWith("/api/")) return NextResponse.json({ error: "locked" }, { status: 401 });
   const url = req.nextUrl.clone();

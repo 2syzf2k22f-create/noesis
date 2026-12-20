@@ -236,6 +236,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     subtitle: "General to-dos, ones for a set day, and ones to get done over a period. Type \"by friday\" or \"this week\" and the dates fill in.",
     blocks: [{ type: "todos", span: 12 }],
   },
+  clipboard: {
+    title: "Clipboard",
+    subtitle: "Everything you copy on your PC, searchable, including the text inside images. Press Ctrl+V or drop an image here to add one.",
+    blocks: [{ type: "clipboard", span: 12 }],
+  },
   "school--homework": {
     title: "Homework",
     blocks: [

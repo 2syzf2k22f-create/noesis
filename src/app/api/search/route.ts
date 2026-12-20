@@ -5,6 +5,7 @@ import { matcher } from "@/core/searchTerms";
 // Where each kind of record lives on the site, and which fields to search.
 const SOURCES: { table: string; fields: string[]; title: string; sub?: string[]; href: string }[] = [
   { table: "notes", fields: ["title", "body", "topic"], title: "title", sub: ["subject", "topic"], href: "/s/school/notes" },
+  { table: "clipboard", fields: ["text","ocr_text","url","source_app"], title: "text", sub: ["kind","source_app"], href: "/s/clipboard" },
   { table: "todos", fields: ["title", "notes", "subject"], title: "title", sub: ["date", "subject"], href: "/s/todo" },
   { table: "homework", fields: ["title", "subject", "class_name"], title: "title", sub: ["subject", "due_at"], href: "/s/school/homework" },
   { table: "flashcards", fields: ["front", "back", "topic"], title: "front", sub: ["deck", "topic"], href: "/s/school/flashcards" },
@@ -34,7 +35,7 @@ export async function GET(req: Request) {
     for (const r of rows) {
       if (r.deleted_at || (r.deliver_at && Date.parse(r.deliver_at) > Date.now())) continue;
       if (!hit(src.fields.map((f) => String(r[f] ?? "")).join(" "))) continue;
-      out.push({ table: src.table, id: r.id, title: String(r[src.title] ?? "").slice(0, 90), sub: (src.sub ?? []).map((f) => r[f]).filter(Boolean).map((v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : String(v))).join(" · "), href: src.href, link: r.link ?? r.url ?? undefined });
+      out.push({ table: src.table, id: r.id, title: String(r[src.title] ?? r.ocr_text ?? (r.kind === "image" ? "Copied image" : "")).replace(/\s+/g, " ").slice(0, 90), sub: (src.sub ?? []).map((f) => r[f]).filter(Boolean).map((v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : String(v))).join(" · "), href: src.href, link: r.link ?? r.url ?? undefined });
       if (out.length > 60) break;
     }
   }));

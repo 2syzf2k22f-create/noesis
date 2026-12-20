@@ -364,6 +364,25 @@ export const TOOLS: ToolDef[] = [
     async run(ctx) { await pushUi(ctx, { type: "end_session" }); return { ended: true }; },
   },
   {
+    name: "search_clipboard",
+    description: "Search Reg's clipboard history (things he copied on his PC or pasted into the Clipboard page): text, links, and the text read out of copied images. Matches abbreviations and synonyms. Use it for 'find the thing I copied about X', 'what was that link I copied yesterday'. Empty query = the most recent items. Returns id, kind, time, app and text (images: their OCR text). Point him to /s/clipboard to copy it back.",
+    input: { query: z.string().max(200).default(""), kind: z.enum(["text", "link", "image"]).optional(), days: z.number().int().min(1).max(3650).optional().describe("Only items copied in the last N days"), limit: z.number().int().min(1).max(25).optional() },
+    async run(ctx, a) {
+      const C = await import("./clipboardServer");
+      const items = await C.searchClipsForApollo(ctx.store, a.query, a.kind, a.days, a.limit ?? 10);
+      return { count: items.length, items, page: "/s/clipboard" };
+    },
+  },
+  {
+    name: "set_clipboard_text",
+    description: "Save the text you read out of a clipboard image (after Reg presses 'Read properly' on the Clipboard page), so it becomes searchable. Replaces the quick OCR text. Card numbers or keys in it delete the item instead.",
+    input: { id: z.string(), text: z.string().max(50000) },
+    async run(ctx, a) {
+      const C = await import("./clipboardServer");
+      return C.setClipOcr(ctx.store, a.id, a.text, "done");
+    },
+  },
+  {
     name: "get_upcoming_tests",
     description: "Reg's upcoming tests (date, time, room, countdown, topics with chapters, spec codes, scope notes, exclusions, unverified codes, confidence, evidence and readiness, all computed). Pass id for one test in full. Use it whenever school, revision, planning or a test comes up.",
     input: { id: z.string().optional() },

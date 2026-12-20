@@ -1,4 +1,15 @@
 {
-  "regions": ["lhr1"],
-  "crons": [{ "path": "/api/cron/ms-sync", "schedule": "0 6 * * *" }]
+  "regions": [
+    "lhr1"
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/ms-sync",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/clipboard",
+      "schedule": "17 3 * * *"
+    }
+  ]
 }
