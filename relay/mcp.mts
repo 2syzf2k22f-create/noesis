@@ -12,6 +12,9 @@ import { SPEC_TOOLS } from "./spec.mts";
 import { DESK_TOOLS } from "./desk.mts";
 import { WEB_TOOLS } from "./web.mts";
 
+// The relay names .env.relay instead of copying the database key into a config file.
+if (process.env.NOESIS_ENV_FILE) try { process.loadEnvFile(process.env.NOESIS_ENV_FILE); } catch { /* keys already in the environment */ }
+
 const store = getStore();
 if (!store) {
   console.error("noesis-mcp: no store configured (set SUPABASE_URL + SUPABASE_SECRET_KEY)");

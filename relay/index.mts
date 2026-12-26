@@ -1,6 +1,6 @@
 // NOESIS relay: runs on the home PC. Picks Apollo jobs from the database, runs them
 // through Claude Code on the Pro plan, streams the reply back, and keeps a heartbeat.
-import { writeFileSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync, unlinkSync, readdirSync } from "node:fs";
 import { spawn, execSync } from "node:child_process";
 import { hostname } from "node:os";
 import { createRequire } from "node:module";
@@ -39,6 +39,13 @@ const SUMMARY_EVERY = 20; // messages
   writeFileSync(lock, String(process.pid));
   const free = () => { try { if (Number(readFileSync(lock, "utf8")) === process.pid) unlinkSync(lock); } catch {} };
   process.on("exit", free); process.on("SIGINT", () => { free(); process.exit(0); });
+}
+// Tool configs are deleted after each job. Clear any left by a crash, or by older versions (which put the database key in them).
+{
+  const dir = join(import.meta.dirname, ".sandbox");
+  const old = readdirSync(dir).filter((f) => /^mcp-.*\.json$/.test(f));
+  for (const f of old) try { unlinkSync(join(dir, f)); } catch {}
+  if (old.length) console.log(`removed ${old.length} old tool config file(s)`);
 }
 // Keep the PC awake while this relay is the one answering (the screen can still turn off). Off while a Pi is the main relay.
 let keepAwake: ReturnType<typeof spawn> | null = null;
@@ -120,8 +127,10 @@ function mcpConfigFor(jobId: string) {
   const tsx = join(import.meta.dirname, "..", "node_modules", "tsx", "dist", "cli.mjs");
   const bundle = mcpBundle();
   const env: Record<string, string> = { NOESIS_JOB_ID: jobId, NOESIS_PC_PROXY: IS_WIN ? "0" : "1" };
-  for (const k of ["SUPABASE_URL", "SUPABASE_SECRET_KEY", "NOESIS_DEV_STORE"]) if (process.env[k]) env[k] = process.env[k]!;
-  writeFileSync(path, JSON.stringify({ mcpServers: { noesis: { command: process.execPath, args: bundle ? [bundle] : [tsx, join(import.meta.dirname, "mcp.mts")], env } } }));
+  // No secrets in this file: the tool server reads the database key from .env.relay itself.
+  env.NOESIS_ENV_FILE = join(import.meta.dirname, "..", ".env.relay");
+  if (process.env.NOESIS_DEV_STORE) env.NOESIS_DEV_STORE = process.env.NOESIS_DEV_STORE;
+  writeFileSync(path, JSON.stringify({ mcpServers: { noesis: { command: process.execPath, args: bundle ? [bundle] : [tsx, join(import.meta.dirname, "mcp.mts")], env } } }), { mode: 0o600 });
   return path;
 }
 
@@ -266,6 +275,8 @@ async function runJob(job: Row) {
   } catch (e) {
     log("job failed:", (e as Error).message);
     await store!.update("jobs", job.id, { status: "error", error: (e as Error).message.slice(0, 1500), finished_at: nowIso() }).catch(() => {});
+  } finally {
+    try { unlinkSync(join(import.meta.dirname, ".sandbox", `mcp-${job.id}.json`)); } catch { /* this job didn't make one */ }
   }
 }
 

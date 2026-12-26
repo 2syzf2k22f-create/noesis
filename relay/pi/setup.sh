@@ -4,7 +4,9 @@
 # relay as a service that starts on boot, restarts if it crashes, and updates itself from GitHub.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-DIR="$(pwd)"
+SRC="$(pwd)"
+DIR=/opt/noesis          # the code the service runs
+HOMEDIR=/var/lib/noesis  # Claude login, npm cache
 say() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 
 say "Checking the Pi"
@@ -31,21 +33,43 @@ if [ "$MEM" -lt 4000 ] && [ -f /etc/dphys-swapfile ]; then
   sudo sed -i 's/^CONF_SWAPSIZE=.*/CONF_SWAPSIZE=2048/' /etc/dphys-swapfile && sudo systemctl restart dphys-swapfile || true
 fi
 
+say "A separate user for Apollo (no password, no sudo)"
+id noesis >/dev/null 2>&1 || sudo useradd --system --create-home --home-dir "$HOMEDIR" --shell /usr/sbin/nologin noesis
+sudo chmod 700 "$HOMEDIR"
+sudo install -d -o noesis -g noesis -m 750 "$DIR"
+as_noesis() { (cd "$DIR" && sudo -u noesis -H env PATH="$HOMEDIR/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"); }
+
+say "Code in $DIR"
+if ! as_noesis test -d .git; then
+  SLUG="$(git -C "$SRC" remote get-url origin | sed -E 's#^(https://[^/]+/|git@[^:]+:)##; s#\.git$##')"
+  if as_noesis env GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$SLUG.git" HEAD >/dev/null 2>&1; then
+    REMOTE="https://github.com/$SLUG.git"   # public repo: no login needed
+  else
+    # private repo: a read-only deploy key, so your own GitHub login never goes to the service
+    as_noesis mkdir -p -m 700 "$HOMEDIR/.ssh"
+    as_noesis test -f "$HOMEDIR/.ssh/id_ed25519" || as_noesis ssh-keygen -q -t ed25519 -N "" -f "$HOMEDIR/.ssh/id_ed25519"
+    echo "Add this at github.com/$SLUG/settings/keys (leave 'Allow write access' unticked):"
+    as_noesis cat "$HOMEDIR/.ssh/id_ed25519.pub"
+    read -rp "Press Enter once it's added: " _
+    REMOTE="git@github.com:$SLUG.git"
+    as_noesis git config --global core.sshCommand "ssh -o StrictHostKeyChecking=accept-new"
+  fi
+  as_noesis git clone -q "$REMOTE" .
+fi
+
 say "Installing the relay's packages (a few minutes the first time)"
-npm install --no-audit --no-fund
+as_noesis npm install --no-audit --no-fund
 
 say "Claude Code"
-if ! command -v claude >/dev/null && [ ! -x "$HOME/.local/bin/claude" ]; then
-  curl -fsSL https://claude.ai/install.sh | bash
+CLAUDE_BIN="$HOMEDIR/.local/bin/claude"
+if ! as_noesis test -x "$CLAUDE_BIN"; then
+  as_noesis bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
 fi
-export PATH="$HOME/.local/bin:$PATH"
-CLAUDE_BIN="$(command -v claude)"
-echo "Claude Code at $CLAUDE_BIN"
 if [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY is set: unset it, or Claude Code bills the API instead of your Pro plan."; exit 1; fi
-if ! "$CLAUDE_BIN" -p "Reply with just: ok" --model haiku >/dev/null 2>&1; then
+if ! as_noesis "$CLAUDE_BIN" -p "Reply with just: ok" --model haiku >/dev/null 2>&1; then
   echo
-  echo "Claude Code needs logging in to your Pro account (once). Run:"
-  echo "    claude"
+  echo "Claude Code needs logging in to your Claude account (once). Run:"
+  echo "    cd $DIR && sudo -u noesis -H $CLAUDE_BIN"
   echo "pick 'Claude account', open the link it shows on your phone or laptop, sign in, paste the code back, then type /exit."
   echo "Then run this script again:  bash relay/pi/setup.sh"
   exit 0
@@ -53,43 +77,71 @@ fi
 echo "Logged in: OK"
 
 say ".env.relay (keys stay on this Pi)"
-if [ ! -f .env.relay ]; then
+if ! as_noesis test -f .env.relay; then
   read -rp "Supabase URL [https://cmczzrrahwnxogueayrd.supabase.co]: " URL; URL=${URL:-https://cmczzrrahwnxogueayrd.supabase.co}
   read -rsp "Supabase secret key (Supabase > Project Settings > API Keys; not shown as you type): " KEY; echo
   read -rsp "Telegram bot token (optional, Enter to skip): " TG; echo
-  umask 077
-  { echo "SUPABASE_URL=$URL"; echo "SUPABASE_SECRET_KEY=$KEY"; if [ -n "$TG" ]; then echo "TELEGRAM_BOT_TOKEN=$TG"; fi; } > .env.relay
-  echo "Wrote .env.relay (readable only by you)."
+  { echo "SUPABASE_URL=$URL"; echo "SUPABASE_SECRET_KEY=$KEY"; if [ -n "$TG" ]; then echo "TELEGRAM_BOT_TOKEN=$TG"; fi; } | as_noesis sh -c 'umask 077; cat > .env.relay'
+  echo "Wrote $DIR/.env.relay (readable only by the noesis user)."
 else
   echo ".env.relay already exists: keeping it."
 fi
-grep -q '^NOESIS_RELAY_ROLE=' .env.relay || echo "NOESIS_RELAY_ROLE=main" >> .env.relay
-grep -q '^CLAUDE_BIN=' .env.relay || echo "CLAUDE_BIN=$CLAUDE_BIN" >> .env.relay
+as_noesis grep -q '^NOESIS_RELAY_ROLE=' .env.relay || echo "NOESIS_RELAY_ROLE=main" | as_noesis tee -a .env.relay >/dev/null
+as_noesis grep -q '^CLAUDE_BIN=' .env.relay || echo "CLAUDE_BIN=$CLAUDE_BIN" | as_noesis tee -a .env.relay >/dev/null
 
 say "Service (starts on boot, restarts on crash, updates itself)"
-sudo tee /etc/systemd/system/noesis-relay.service >/dev/null <<EOF
+# PrivateDevices hides the microphone and speaker: fine for the relay, but a voice program will need its own service.
+sudo tee /etc/systemd/system/noesis-relay.service >/dev/null <<UNIT
 [Unit]
 Description=NOESIS relay (Apollo)
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-User=$USER
+User=noesis
+Group=noesis
 WorkingDirectory=$DIR
 Environment=TZ=Europe/London
+Environment=HOME=$HOMEDIR
+Environment=SHELL=/bin/bash
 Environment=NOESIS_AUTO_UPDATE=1
-Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=NOESIS_BUILD_DIR=$HOMEDIR/build
+Environment=PATH=$HOMEDIR/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=/usr/bin/npm install --no-audit --no-fund --loglevel=error
 ExecStart=$(command -v npx) tsx --env-file=.env.relay relay/index.mts
 Restart=always
 RestartSec=10
 TimeoutStartSec=600
 
+# Hardening: it can only write to its code and home folders.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=$DIR $HOMEDIR
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+CapabilityBoundingSet=
+RemoveIPC=true
+UMask=0077
+
 [Install]
 WantedBy=multi-user.target
-EOF
+UNIT
 sudo systemctl daemon-reload
-sudo systemctl enable --now noesis-relay
+sudo systemctl enable noesis-relay
+sudo systemctl restart noesis-relay
 sleep 20
 sudo systemctl --no-pager --lines=15 status noesis-relay || true
 

@@ -11,13 +11,12 @@ The Pi runs as the **main** relay: chats, reports, voice notes, scheduled tasks,
 Needs 64-bit Raspberry Pi OS (Lite is fine), a Pi 4 or 5 (4 GB+ is comfortable), and a network connection.
 
 ```
-sudo apt-get update && sudo apt-get install -y git gh
-gh auth login            # GitHub.com > HTTPS > Login with a web browser: open the link on your phone, enter the code
-gh repo clone 2syzf2k22f-create/noesis ~/noesis
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/2syzf2k22f-create/noesis ~/noesis
 cd ~/noesis && bash relay/pi/setup.sh
 ```
 
-The script installs Node 22 and Claude Code, asks you to log Claude Code in once (`claude`, then open the link on your phone), asks for the Supabase secret key on the Pi itself (never paste it into a chat), and installs a service that starts on boot, restarts on crash and pulls new code from GitHub every 10 minutes.
+The script installs Node 22 and Claude Code, runs the relay as its own `noesis` user from `/opt/noesis`, asks you to log Claude Code in once (open the link on your phone), asks for the Supabase secret key on the Pi itself (never paste it into a chat), and installs a service that starts on boot, restarts on crash and pulls new code from GitHub every 10 minutes.
 
 Useful: `journalctl -u noesis-relay -f` (live log), `sudo systemctl restart noesis-relay`.
 
