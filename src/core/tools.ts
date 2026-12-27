@@ -105,7 +105,10 @@ export const TOOLS: ToolDef[] = [
       };
       // newest first where the table has created_at (settings and a few others don't)
       const rows = await store.list(a.table, { ...base, order: { col: "created_at", asc: false } }).catch(() => store.list(a.table, base));
-      return rows.map(trim);
+      // never let a cut-off list look complete
+      if (rows.length < base.limit) return rows.map(trim);
+      const total = await store.count(a.table, { eq: base.eq, isNull: base.isNull }).catch(() => null);
+      return total !== null && total <= rows.length ? rows.map(trim) : { rows: rows.map(trim), INCOMPLETE: `Only ${rows.length} of ${total ?? "more"} matching rows (newest first). Don't treat this as everything: raise limit (max 100) or narrow where.` };
     },
   },
   {

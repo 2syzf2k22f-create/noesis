@@ -216,6 +216,19 @@ export const TOOLS2: Def[] = [
     },
   },
   {
+    name: "get_day",
+    description: "Everything on a date, worked out for you: which timetable week it is (A or B), that day's lessons and blocks with one-off changes applied, events, revision sessions, to-dos, homework due and tests. ALWAYS use this for 'what's on my timetable today/tomorrow/on Friday' instead of listing the timetable yourself. date YYYY-MM-DD (default today); days = how many days in a row (max 7).",
+    input: { date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), days: z.number().int().min(1).max(7).optional() },
+    async run(ctx, a) {
+      const { dayView } = await import("./day");
+      const { todayUk } = await import("./schoolWeek");
+      const first = Date.parse(`${a.date ?? todayUk()}T12:00:00Z`);
+      if (Number.isNaN(first)) return { error: "that isn't a real date" };
+      const dates = Array.from({ length: a.days ?? 1 }, (_, i) => new Date(first + i * 864e5).toISOString().slice(0, 10));
+      return { days: await Promise.all(dates.map((d) => dayView(ctx.store, d))) };
+    },
+  },
+  {
     name: "get_revision_week",
     description: "Reg's revision timetable for a week (sessions with times, method, why each is there, status; busy blocks; tests; homework; planned vs done).",
     input: { from: z.string().optional().describe("any date in the week, YYYY-MM-DD; default this week") },

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { TOOLS, type ToolCtx, type ToolDef } from "./tools";
 import type { Row, Store } from "./store";
 
-const READ = new Set(["list_records", "get_record", "query_data", "get_scores", "get_week_summary", "get_spec", "search_notes", "search_past_papers", "search_clipboard", "get_upcoming_tests", "get_revision_week", "get_sr_status", "get_school_analysis"]);
+const READ = new Set(["get_day", "list_records", "get_record", "query_data", "get_scores", "get_week_summary", "get_spec", "search_notes", "search_past_papers", "search_clipboard", "get_upcoming_tests", "get_revision_week", "get_sr_status", "get_school_analysis"]);
 const WRITE = new Set(["create_record", "update_record", "delete_record", "remember_fact", "add_upcoming_test", "add_flashcards", "add_to_note", "add_inbox_item", "log_practice", "set_spec_confidence", "plan_revision"]);
 const PLAN_READ = new Set(["clash", "slots"]);
 const PLAN_WRITE = new Set(["add", "move", "status", "delete", "timetable_once"]);
