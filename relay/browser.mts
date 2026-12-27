@@ -37,7 +37,7 @@ const ACTION = z.discriminatedUnion("type", [
 export const BROWSER_TOOLS: ToolDef[] = [
   {
     name: "browser_open",
-    description: "Open a site or run a search in Reg's own browser (Apollo Browser). target = an address, or words to search for. new_tab defaults to true. Prefer this over pc_open for websites.",
+    description: "Open a site or run a search in Reg's own browser (Apollo Browser). target = an address, or words to search for. new_tab defaults to true. Prefer this over pc_open for websites. Use a direct results address when the site has one (e.g. https://www.youtube.com/results?search_query=...), so no typing is needed. Words open the browser's own search page, which browser_read can't read: if YOU need to read the results, open https://duckduckgo.com/?q=... instead.",
     input: { target: z.string().min(1).max(2000), new_tab: z.boolean().optional() },
     async run(ctx, a) { const r = await call("open", { target: a.target, newTab: a.new_tab !== false, trusted: trusted(a) }, 150_000); await log(ctx, "browser_open", { target: a.target, ok: !r.error }); return r; },
   },
