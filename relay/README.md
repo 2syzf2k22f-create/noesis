@@ -99,6 +99,13 @@ To turn either off, ask Apollo to set `settings.data.auto_report` or `settings.d
 
 `relay/backend.mts` defines a `Backend` interface. An API backend that implements `run()` can replace `claudeCode()` in `relay/index.mts` without changing anything else.
 
+## Apollo Browser
+
+Two separate connections:
+
+- **Browser to Apollo:** `BROWSER_TOKEN` (24+ random characters) in the site's environment variables, and the same value in the browser under Settings > Apollo > Noesis. It opens only `/api/apollo/browser` (ask, read that answer, approve a proposed change). In these jobs Apollo can look things up and propose changes; it has no PC, file or internet tools, and page text is cleared from the job once it's answered.
+- **Apollo to browser:** `browser_*` tools run on the PC (through the PC helper when Apollo is on the Pi) and talk to the browser on 127.0.0.1, using the port and token it writes to `~/.apollo-browser/control.json`. After Apollo reads a page this way, PC control and data changes are locked until Reg's next message.
+
 ## Local development without a database
 
 ```

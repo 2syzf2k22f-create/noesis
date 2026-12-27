@@ -36,7 +36,7 @@ fi
 say "A separate user for Apollo (no password, no sudo)"
 id noesis >/dev/null 2>&1 || sudo useradd --system --create-home --home-dir "$HOMEDIR" --shell /usr/sbin/nologin noesis
 sudo chmod 700 "$HOMEDIR"
-sudo install -d -o noesis -g noesis -m 750 "$DIR"
+sudo install -d -o noesis -g noesis -m 755 "$DIR"
 as_noesis() { (cd "$DIR" && sudo -u noesis -H env PATH="$HOMEDIR/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"); }
 
 say "Code in $DIR"

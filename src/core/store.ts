@@ -28,6 +28,8 @@ export interface Store {
   count(table: string, opts?: ListOpts): Promise<number>;
   insert(table: string, row: Partial<Row>): Promise<Row>;
   update(table: string, id: string, patch: Partial<Row>): Promise<Row | null>;
+  /** Update only if the row still has this status (atomic); null if something else got there first. */
+  updateIf(table: string, id: string, status: string, patch: Partial<Row>): Promise<Row | null>;
   remove(table: string, id: string): Promise<void>;
   /** Atomically move the oldest queued (or due rate-limited) job to running. */
   /** Claim the oldest runnable job; `kinds` limits it to those kinds, `notKinds` skips them. */
@@ -105,6 +107,9 @@ export class FileStore implements Store {
     db[table] = list;
     this.write(db);
     return list[i];
+  }
+  async updateIf(table: string, id: string, status: string, patch: Partial<Row>) {
+    return this.read()[table]?.find((r) => r.id === id)?.status === status ? this.update(table, id, patch) : null;
   }
   async remove(table: string, id: string) {
     const db = this.read();

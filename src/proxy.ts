@@ -20,6 +20,9 @@ export async function proxy(req: NextRequest) {
   // the Windows clipboard helper: its own token, checked again (timing-safe) inside the route
   const clip = process.env.CLIPBOARD_TOKEN;
   if (pathname === "/api/clipboard/agent" && clip && clip.length >= 24 && req.headers.get("authorization") === `Bearer ${clip}`) return NextResponse.next();
+  // Apollo Browser: its own token, checked again (timing-safe) inside each route
+  const br = process.env.BROWSER_TOKEN;
+  if (/^\/api\/apollo\/browser(\/ping|\/confirm)?$/.test(pathname) && br && br.length >= 24 && req.headers.get("authorization") === `Bearer ${br}`) return NextResponse.next();
   if (req.cookies.get(COOKIE)?.value === (await tokenFor(pw))) return NextResponse.next();
   if (pathname.startsWith("/api/")) return NextResponse.json({ error: "locked" }, { status: 401 });
   const url = req.nextUrl.clone();

@@ -57,6 +57,9 @@ export class SupabaseStore implements Store {
   async update(table: string, id: string, patch: Partial<Row>) {
     return this.ok(await this.db.from(table).update(patch).eq("id", id).select("*").maybeSingle()) as Row | null;
   }
+  async updateIf(table: string, id: string, status: string, patch: Partial<Row>) {
+    return this.ok(await this.db.from(table).update(patch).eq("id", id).eq("status", status).select("*").maybeSingle()) as Row | null;
+  }
   async remove(table: string, id: string) {
     this.ok(await this.db.from(table).delete().eq("id", id));
   }

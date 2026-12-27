@@ -73,7 +73,7 @@ if (!store) {
 type Role = "main" | "pc" | "all";
 const FIXED_ROLE = (["main", "pc", "all"].includes(String(process.env.NOESIS_RELAY_ROLE)) ? process.env.NOESIS_RELAY_ROLE : "") as Role | "";
 const IS_WIN = process.platform === "win32";
-const PC_ONLY = ["pc", "pc_call"]; // plus BG_KINDS (screen watches, long PC commands, focus tracking). Speech-to-text runs on either.
+const PC_ONLY = ["pc"]; // approved commands, and tool calls from the main relay (input.pc_call) // plus BG_KINDS (screen watches, long PC commands, focus tracking). Speech-to-text runs on either.
 let role: Role = FIXED_ROLE || (IS_WIN ? "all" : "main");
 const isMain = () => role !== "pc";
 const canPc = () => IS_WIN; // this machine is the PC (PC actions, speech, builds, his files)
@@ -120,13 +120,14 @@ function mcpBundle() {
   } catch (e) { console.log("tool server prebuild failed, using tsx:", (e as Error).message.slice(0, 200)); }
   return bundled;
 }
-function mcpConfigFor(jobId: string) {
+function mcpConfigFor(jobId: string, extra: Record<string, string> = {}) {
   const dir = join(import.meta.dirname, ".sandbox");
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `mcp-${jobId}.json`);
   const tsx = join(import.meta.dirname, "..", "node_modules", "tsx", "dist", "cli.mjs");
   const bundle = mcpBundle();
   const env: Record<string, string> = { NOESIS_JOB_ID: jobId, NOESIS_PC_PROXY: IS_WIN ? "0" : "1" };
+  Object.assign(env, extra);
   // No secrets in this file: the tool server reads the database key from .env.relay itself.
   env.NOESIS_ENV_FILE = join(import.meta.dirname, "..", ".env.relay");
   if (process.env.NOESIS_DEV_STORE) env.NOESIS_DEV_STORE = process.env.NOESIS_DEV_STORE;
@@ -234,6 +235,38 @@ async function runApollo(s: Store, job: Row) {
   void maybeSummarise(s, convId);
 }
 
+/** A message from Apollo Browser: same Apollo, but only look-ups and proposals (no PC, files or internet), because a web page is in front of it. */
+async function runBrowserApollo(s: Store, job: Row) {
+  const { browserSystem, browserUserPrompt, chatUsedMemory } = await import("../src/core/browserPrompt");
+  const i = job.input ?? {}, convId = String(i.conversation_id);
+  // the page, pictures and manual are only needed while answering: never kept
+  const kept = { ...i, page: null, images: [], manual: null, state: null };
+  try {
+    if (Date.now() - Date.parse(job.created_at) > 6 * 60_000) { await s.update("jobs", job.id, { status: "cancelled", finished_at: nowIso(), input: kept }); return; } // the browser gave up long ago
+    const before = await chatUsedMemory(s, convId, job.id);
+    const stream = throttle((t) => void s.update("jobs", job.id, { output: { text: t, model: i.model_pref, streaming: true } }), 400);
+    const r = await backend.run({
+      model: i.model_pref, system: browserSystem(i.manual), prompt: await browserUserPrompt(s, i), images: i.images ?? [], web: false,
+      mcpConfig: mcpConfigFor(job.id, { NOESIS_SURFACE: "browser", NOESIS_CONV_ID: convId, NOESIS_PC: "0", NOESIS_SCHOOL_WEB: "0" }), onText: stream.push, timeoutMs: 4.5 * 60_000,
+    });
+    stream.done();
+    if (r.plan) plan = r.plan;
+    if (r.rateLimited) {
+      const at = new Date((r.rateLimited.resetsAt ?? Date.now() / 1000 + 900) * 1000).toISOString();
+      await s.update("jobs", job.id, { status: "error", finished_at: nowIso(), error: "Plan usage limit reached", output: { rate_limited: true, retry_at: at }, input: kept }); // not retried hours later
+      return;
+    }
+    if (r.isError) throw new Error(r.text || "Claude returned an error");
+    const used = before || Object.keys(r.tools ?? {}).some((t) => t !== "ToolSearch");
+    await s.insert("messages", { conversation_id: convId, role: "assistant", content: r.text, model: r.model, tokens_in: r.tokensIn, tokens_out: r.tokensOut });
+    await s.update("conversations", convId, { updated_at: nowIso() });
+    await logUsage(s, { conversation_id: convId, prompt_preview: redact(i.text), reply_preview: redact(r.text), page: null, duration_ms: job.started_at ? Date.now() - Date.parse(job.started_at) : null, job_id: job.id, feature: "browser", model: r.model, tokens_in: r.tokensIn, tokens_out: r.tokensOut }, r);
+    await s.update("jobs", job.id, { status: "done", finished_at: nowIso(), model: r.model, input: kept, output: { text: r.text, model: i.model_pref, used_memory: used, usage: { input_tokens: r.tokensIn, output_tokens: r.tokensOut } } });
+    log(`job ${job.id.slice(0, 8)} done · browser · ${i.model_pref} · ${r.tokensIn + r.tokensOut} tok${used ? " · used his data" : ""}`);
+    void maybeSummarise(s, convId);
+  } catch (e) { await s.update("jobs", job.id, { input: kept }).catch(() => null); throw e; }
+}
+
 async function maybeSummarise(s: Store, convId: string) {
   try {
     const all = await s.list("messages", { eq: { conversation_id: convId }, order: { col: "created_at", asc: true } });
@@ -261,12 +294,13 @@ let buildBusy = false;
 async function runJob(job: Row) {
   log(`job ${job.id.slice(0, 8)} ${job.kind}`);
   try {
-    if (job.kind === "apollo" || job.kind === "apollo_bg") await runApollo(store!, job);
+    if (job.kind === "apollo" && job.input?.source === "browser") await runBrowserApollo(store!, job);
+    else if (job.kind === "apollo" || job.kind === "apollo_bg") await runApollo(store!, job);
     else if (job.kind === "report") await runReport(store!, job);
     else if (job.kind === "research") await runResearch(store!, job);
     else if (job.kind === "stt") await runStt(store!, job);
+    else if (job.kind === "pc" && job.input?.pc_call) await runPcCall(store!, job);
     else if (job.kind === "pc") await runPcJob(store!, job);
-    else if (job.kind === "pc_call") await runPcCall(store!, job);
     else if (BG_KINDS.includes(job.kind)) await runBgJob(store!, job);
     else if (job.kind === "build") await runBuild(store!, backend, job, log);
     else if (job.kind === "ship") await runShip(store!, job, log);
@@ -282,8 +316,8 @@ async function runJob(job: Row) {
 
 /** A PC tool call passed over from the main relay (Apollo on the Pi asked for something on the PC). */
 async function runPcCall(s: Store, job: Row) {
-  const [{ PC_TOOLS }, { DESK_TOOLS }, { FILE_TOOLS }] = await Promise.all([import("./pc.mts"), import("./desk.mts"), import("./files.mts")]);
-  const t = [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS].find((x) => x.name === job.input?.tool);
+  const [{ PC_TOOLS }, { DESK_TOOLS }, { FILE_TOOLS }, { BROWSER_TOOLS }] = await Promise.all([import("./pc.mts"), import("./desk.mts"), import("./files.mts"), import("./browser.mts")]);
+  const t = [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS, ...BROWSER_TOOLS].find((x) => x.name === job.input?.tool);
   if (!t) { await s.update("jobs", job.id, { status: "error", error: `no PC tool ${job.input?.tool}`, finished_at: nowIso() }); return; }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out = await t.run({ store: s, jobId: job.input?.job_id ?? null, actor: job.input?.actor ?? "apollo" } as any, (job.input?.args ?? {}) as any);
