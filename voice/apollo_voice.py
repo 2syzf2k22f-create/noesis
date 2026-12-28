@@ -52,9 +52,15 @@ EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D
 ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|e\.g|i\.e)\.|\b[A-Z]\.)$")
 
 
+# Tone tags Apollo may start a sentence with -> how Azure should say it (strength: 1 = normal, 2 = double)
+TONES = {"friendly": ("friendly", None), "cheerful": ("cheerful", 0.8), "excited": ("excited", None), "hopeful": ("hopeful", None),
+         "gentle": ("sad", 0.4), "whispering": ("whispering", None), "normal": (None, None)}
+TAG = re.compile(rf"\[({'|'.join(TONES)})\]\s*", re.I)
+
+
 def clean(t):
     """Whatever slips through as Markdown shouldn't be read out as symbols."""
-    t = re.sub(r"```.*?(```|$)", " ", t, flags=re.S)
+    t = re.sub(r"```.*?(```|$)", " ", TAG.sub("", t), flags=re.S)
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
     t = re.sub(r"https?://\S+", "a link", t)
@@ -97,14 +103,14 @@ class Phrases:
         self.dir, self.longest, self.most = folder or f"{HOME}/phrases", longest, most
         os.makedirs(self.dir, exist_ok=True)
 
-    def path(self, voice, text):
-        return f"{self.dir}/{hashlib.sha256(f'{voice}|{text}'.encode()).hexdigest()[:32]}.raw"
+    def path(self, voice, text, tone):
+        return f"{self.dir}/{hashlib.sha256(f'{voice}|{tone}|{text}'.encode()).hexdigest()[:32]}.raw"
 
-    def get(self, voice, text):
+    def get(self, voice, text, tone=None):
         if len(text) > self.longest:
             return None
         try:
-            p = self.path(voice, text)
+            p = self.path(voice, text, tone)
             with open(p, "rb") as f:
                 b = f.read()
             os.utime(p)
@@ -112,10 +118,10 @@ class Phrases:
         except OSError:
             return None
 
-    def keep(self, voice, text, pcm):
+    def keep(self, voice, text, pcm, tone=None):
         if len(text) > self.longest or not pcm:
             return
-        p = self.path(voice, text)
+        p = self.path(voice, text, tone)
         with open(p + ".tmp", "wb") as f:
             f.write(pcm)
         os.replace(p + ".tmp", p)
@@ -130,6 +136,7 @@ class Azure:
         self.recent = collections.deque()  # request times: the free tier allows 20 a minute, one at a time
         self.lock = threading.Lock()
         self.off_until = 0
+        self.ask_styles_after = 0
 
     def busy(self):
         """How many of the 20 requests a minute are gone."""
@@ -139,7 +146,36 @@ class Azure:
     def lang(self, voice):
         return "-".join(voice.split("-")[:2])
 
-    def stream(self, text, stopped, voice=None):
+    def url(self, path):
+        return (os.environ.get("AZ_BASE") or f"https://{self.st.get('region')}.tts.speech.microsoft.com/cognitiveservices") + path
+
+    def styles(self, voice):
+        """The speaking styles this voice really has (asked once, then remembered)."""
+        known = self.st.get("styles", {})
+        if voice not in known:
+            if time.time() < self.ask_styles_after:
+                return []
+            self.ask_styles_after = time.time() + 600
+            try:
+                req = urllib.request.Request(self.url("/voices/list"), headers={"Ocp-Apim-Subscription-Key": self.st.get("key"), "User-Agent": "apollo-voice"})
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    found = next((v.get("StyleList") or [] for v in json.load(r) if v["ShortName"] == voice), [])
+                known = {**known, voice: found}
+                self.st.set(styles=known)
+            except (OSError, ValueError, KeyError) as e:
+                log("couldn't read the voice's styles:", e)
+                return []
+        return known[voice]
+
+    def markup(self, text, voice, tone):
+        """What goes inside <voice>. Everything in here counts towards the allowance, tags included."""
+        style, degree = TONES.get(tone or "normal", (None, None))
+        t = escape(text)
+        if not style or style not in self.styles(voice):
+            return t
+        return f"<mstts:express-as style='{style}'{f' styledegree={chr(39)}{degree}{chr(39)}' if degree else ''}>{t}</mstts:express-as>"
+
+    def stream(self, inside, stopped, voice=None):
         """Yields raw 48 kHz 16-bit mono sound as it arrives."""
         voice = voice or self.st.get("voice", "en-US-JaneNeural")
         if time.time() < self.off_until:
@@ -155,9 +191,8 @@ class Azure:
                     return
                 time.sleep(0.2)
             self.recent.append(time.time())
-            base = os.environ.get("AZ_BASE") or f"https://{self.st.get('region')}.tts.speech.microsoft.com/cognitiveservices"
-            ssml = f"<speak version='1.0' xml:lang='{self.lang(voice)}'><voice name='{escape(voice)}'>{escape(text)}</voice></speak>"
-            req = urllib.request.Request(f"{base}/v1", ssml.encode(), {
+            ssml = f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='{self.lang(voice)}'><voice name='{escape(voice)}'>{inside}</voice></speak>"
+            req = urllib.request.Request(self.url("/v1"), ssml.encode(), {
                 "Ocp-Apim-Subscription-Key": self.st.get("key"), "Content-Type": "application/ssml+xml",
                 "X-Microsoft-OutputFormat": "raw-48khz-16bit-mono-pcm", "User-Agent": "apollo-voice"})
             for attempt in (0, 1):
@@ -216,9 +251,9 @@ class Usage:
         self.wake = threading.Event()
         threading.Thread(target=self.loop, daemon=True).start()
 
-    def add(self, engine, voice, text, seconds):
+    def add(self, engine, voice, text, seconds, chars=None):
         item = {"id": str(uuid.uuid4()), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "engine": engine,
-                "voice": voice, "chars": len(text), "seconds": round(seconds, 1), "preview": text[:120]}
+                "voice": voice, "chars": len(text) if chars is None else chars, "seconds": round(seconds, 1), "preview": text[:120]}
         with self.lock:
             self.unsent.append(item)
             with open(self.path, "a") as f:
@@ -395,10 +430,10 @@ class Voice:
 
         def make():
             try:
-                for text in batches(pieces, lambda: sound.qsize() < 20, lambda: 160 if self.azure.busy() < 10 else 400):
+                for tone, text in batches(pieces, lambda: sound.qsize() < 20, lambda: 160 if self.azure.busy() < 10 else 400):
                     if stopped():
                         break
-                    self.render(text, put, stopped)
+                    self.render(text, tone, put, stopped)
             except Exception as e:
                 log("making speech failed:", repr(e))
             finally:
@@ -430,19 +465,19 @@ class Voice:
                     self.speaker.cut()
                 self.speaker.finish()
 
-    def render(self, text, put, stopped):
+    def render(self, text, tone, put, stopped):
         voice, got, odd = self.st.get("voice", "en-US-JaneNeural"), 0, b""
         engine = "hd" if "Dragon" in voice else "neural"
-        known = self.phrases.get(voice, text)
+        known = self.phrases.get(voice, text, tone)
         if known:
             for i in range(0, len(known), 9600):
                 if not put(known[i:i + 9600]):
                     return
             return
-        whole = []
-        if not self.usage.over(len(text)):
+        whole, inside = [], self.azure.markup(text, voice, tone)
+        if not self.usage.over(len(inside)):
             try:
-                for b in self.azure.stream(text, stopped):
+                for b in self.azure.stream(inside, stopped):
                     b, odd = odd + b, b""
                     if len(b) % 2:
                         b, odd = b[:-1], b[-1:]
@@ -452,15 +487,15 @@ class Voice:
                         break
                 if got:
                     if not stopped():
-                        self.phrases.keep(voice, text, b"".join(whole))
-                    self.usage.add(engine, voice, text, got / RATE / 2)
+                        self.phrases.keep(voice, text, b"".join(whole), tone)
+                    self.usage.add(engine, voice, text, got / RATE / 2, len(inside))
                     return
                 if stopped():
                     return
             except Exception as e:
                 log("Azure voice unavailable:", e)
                 if got:  # part of it was already said: don't say it twice
-                    self.usage.add(engine, voice, text, got / RATE / 2)
+                    self.usage.add(engine, voice, text, got / RATE / 2, len(inside))
                     return
         if stopped():
             return
@@ -475,28 +510,33 @@ FLUSH = object()  # "nothing more is coming for the moment"
 
 
 def batches(pieces, hungry=lambda: True, enough=lambda: 160):
-    """Speak the first sentence at once; after that join sentences up while there's still sound to play, so a long
-    reply sounds smoother and doesn't use up the 20 requests a minute."""
-    first, hold = True, ""
+    """Gives (tone, text). Speaks the first sentence at once; after that joins sentences up while there's still sound
+    to play, so a long reply sounds smoother and doesn't use up the 20 requests a minute. A tone lasts until the next tag."""
+    first, hold, tone = True, "", None
     for p in pieces:
         if p is None or p is FLUSH:
-            if hold and (p is FLUSH or hungry()):
-                yield hold
-                hold = ""
+            # a lone "Right…" or "Oh, nice." waits for the sentence after it, unless nothing else is coming yet
+            if hold and (p is FLUSH or (hungry() and not first)):
+                yield tone, hold
+                first, hold = False, ""
             continue
+        tag = TAG.match(p.lstrip())
+        if tag:
+            new = tag[1].lower()
+            new = None if new == "normal" else new
+            if hold and new != tone:
+                yield tone, hold
+                first, hold = False, ""
+            tone = new
         p = clean(p)
         if not p:
             continue
-        if first:
-            first = False
-            yield p
-            continue
         hold = f"{hold} {p}".strip()
-        if len(hold) >= enough():
-            yield hold
-            hold = ""
+        if len(hold) >= (12 if first else enough()):
+            yield tone, hold
+            first, hold = False, ""
     if hold:
-        yield hold
+        yield tone, hold
 
 
 # ---------------------------------------------------------------- things answered on the Pi itself, instantly
@@ -696,6 +736,7 @@ class Brain:
             pieces.put("I can't get through to my brain right now. Give it a minute and try again.")
         finally:
             pieces.put(StopIteration)
+        final["text"] = TAG.sub("", final["text"])
         return final
 
 
@@ -815,6 +856,13 @@ def command(args):
             if not line:
                 return
             command(["ask", line])
+    if verb == "tones":
+        have = "Same line, different tones. Listen out for which ones sound natural."
+        command(["say", have])
+        for t in TONES:
+            print(f"[{t}]")
+            command(["say", f"[{t}] Right, that's sorted. You've got nothing on tonight, so… fancy an early finish?"])
+        return
     body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}}.get(verb)
     if verb == "volume":
         body = {"change" if rest[:1] in "+-" else "set": float(rest)} if rest else None

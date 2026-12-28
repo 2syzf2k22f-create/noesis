@@ -14,10 +14,13 @@ const token = () => (process.env.VOICE_TOKEN ?? "").trim();
 const SAME_CHAT_MS = 10 * 60_000;
 
 /** Live text for voice jobs: straight from Claude to the speaker, without waiting for the database. */
-type Listener = { text(t: string): void; thinking(): void };
+type Listener = { text(t: string): void; thinking(): void; final?: string };
 const live = new Map<string, Listener>();
 export const voiceText = (jobId: string, t: string) => live.get(jobId)?.text(t);
 export const voiceThinking = (jobId: string) => live.get(jobId)?.thinking();
+
+/** The finished reply with its tone tags still in (the saved one has them taken out). */
+export const voiceFinal = (jobId: string, t: string) => { const l = live.get(jobId); if (l) l.final = t; };
 
 async function voiceChat(s: Store, text: string) {
   // carry on the last spoken chat if it was recent, otherwise start a new one
@@ -71,10 +74,11 @@ async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res
   await s.update("conversations", conv.id, { updated_at: nowIso() });
   // already "running": it goes straight to Claude instead of joining the queue behind other jobs
   const job = await s.insert("jobs", { kind: "apollo", status: "running", started_at: nowIso(), conversation_id: conv.id, ui_actions: [], output: null, input: { source: "voice", conversation_id: conv.id, message_id: msg.id, text, model_pref: "auto", mode: "chat" } });
-  live.set(job.id, { text: (t) => send({ text: t }), thinking: () => send({ thinking: true }) });
+  const mine: Listener = { text: (t) => send({ text: t }), thinking: () => send({ thinking: true }) };
+  live.set(job.id, mine);
   try { await run(job); } finally { live.delete(job.id); }
   const end = await s.get("jobs", job.id);
-  if (end?.status === "done") send({ done: true, text: end.output?.text ?? "" });
+  if (end?.status === "done") send({ done: true, text: mine.final ?? end.output?.text ?? "" });
   else { log("voice question failed:", end?.error); send({ error: end?.output?.rate_limited ? "limit" : "failed", retry_at: end?.output?.retry_at ?? null }); }
   res.end();
 }
@@ -86,7 +90,7 @@ async function speaker(path: string, body?: object) {
 }
 export const voiceTools = () => token().length < 24 ? [] : [{
   name: "voice_control",
-  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); stop = stop talking; timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies). This isn't his PC's volume.",
+  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); stop = stop talking; timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
   input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer"]), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
   async run(_: unknown, a: { action: string; value?: number; text?: string; seconds?: number }) {
     if (a.action === "status") return speaker("/status");
