@@ -1,0 +1,838 @@
+#!/usr/bin/env python3
+"""Apollo's voice on the Raspberry Pi: turns Apollo's replies into speech on the speaker in Reg's room.
+
+Runs as its own service (see setup.sh). It takes orders on 127.0.0.1 only, with a token:
+  POST /ask {text}   ask Apollo and speak the answer as it arrives   POST /say {text}   speak a line
+  POST /stop {}      stop talking                                    POST /volume {set|change}
+  GET  /status
+Azure makes the voice; if it can't (offline, limit reached) the backup voice on the Pi takes over.
+"""
+import collections, hashlib, hmac, json, os, queue, re, signal, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape
+import numpy as np
+
+HOME = os.environ.get("APOLLO_VOICE_HOME", "/var/lib/apollo-voice")
+RATE = 48000
+SOFT_LIMIT = 490_000
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+# ---------------------------------------------------------------- settings
+class Settings:
+    """config.json: keys and choices made at setup. state.json: volume and timers, changed while running."""
+    def __init__(self):
+        self.lock = threading.RLock()
+        with open(f"{HOME}/config.json") as f:
+            self.cfg = json.load(f)
+        try:
+            with open(f"{HOME}/state.json") as f:
+                self.state = json.load(f)
+        except (OSError, ValueError):
+            self.state = {}
+
+    def get(self, k, default=None):
+        with self.lock:
+            return self.state.get(k, self.cfg.get(k, default))
+
+    def set(self, **kw):
+        with self.lock:
+            self.state.update(kw)
+            tmp = f"{HOME}/state.json.tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.state, f)
+            os.replace(tmp, f"{HOME}/state.json")
+
+
+# ---------------------------------------------------------------- text -> things worth saying
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
+ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|e\.g|i\.e)\.|\b[A-Z]\.)$")
+
+
+def clean(t):
+    """Whatever slips through as Markdown shouldn't be read out as symbols."""
+    t = re.sub(r"```.*?(```|$)", " ", t, flags=re.S)
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"https?://\S+", "a link", t)
+    t = re.sub(r"^\s*(?:[-*•]|\d+\.)\s+", "", t, flags=re.M)
+    t = re.sub(r"^\s*#+\s*", "", t, flags=re.M)
+    t = re.sub(r"[*_`|$\\]+", "", t)
+    t = EMOJI.sub("", t)
+    return re.sub(r"\s+([.,!?;:])", r"\1", re.sub(r"\s+", " ", t)).strip()
+
+
+def split_ready(buf, final=False):
+    """Complete sentences from the start of buf, and what's left over."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?…]+[\"')\]]*(?=\s)|\n+", buf):
+        piece = buf[start:m.end()]
+        if "```" in piece and piece.count("```") % 2:
+            continue
+        if ABBR.search(piece.strip()) or re.match(r"\s*[a-z]", buf[m.end():]):  # "Dr. Smith", "6 p.m. in the hall"
+            continue
+        # "1. First thing": the number belongs to the next words
+        if re.fullmatch(r"\s*\d+\.", piece):
+            continue
+        out.append(piece)
+        start = m.end()
+    rest = buf[start:]
+    if final and rest.strip():
+        out.append(rest)
+        rest = ""
+    return [p for p in out if clean(p)], rest
+
+
+# ---------------------------------------------------------------- making speech
+class LimitReached(Exception):
+    pass
+
+
+class Phrases:
+    """Short lines it says a lot ("Volume 40.", "Let me check."): kept on the Pi, so they're instant and cost nothing again."""
+    def __init__(self, folder=None, longest=48, most=300):
+        self.dir, self.longest, self.most = folder or f"{HOME}/phrases", longest, most
+        os.makedirs(self.dir, exist_ok=True)
+
+    def path(self, voice, text):
+        return f"{self.dir}/{hashlib.sha256(f'{voice}|{text}'.encode()).hexdigest()[:32]}.raw"
+
+    def get(self, voice, text):
+        if len(text) > self.longest:
+            return None
+        try:
+            p = self.path(voice, text)
+            with open(p, "rb") as f:
+                b = f.read()
+            os.utime(p)
+            return b
+        except OSError:
+            return None
+
+    def keep(self, voice, text, pcm):
+        if len(text) > self.longest or not pcm:
+            return
+        p = self.path(voice, text)
+        with open(p + ".tmp", "wb") as f:
+            f.write(pcm)
+        os.replace(p + ".tmp", p)
+        files = sorted((os.path.join(self.dir, x) for x in os.listdir(self.dir) if x.endswith(".raw")), key=os.path.getmtime)
+        for old in files[:-self.most]:
+            os.remove(old)
+
+
+class Azure:
+    def __init__(self, st):
+        self.st = st
+        self.recent = collections.deque()  # request times: the free tier allows 20 a minute, one at a time
+        self.lock = threading.Lock()
+        self.off_until = 0
+
+    def busy(self):
+        """How many of the 20 requests a minute are gone."""
+        now = time.time()
+        return sum(1 for t in list(self.recent) if now - t < 61)
+
+    def lang(self, voice):
+        return "-".join(voice.split("-")[:2])
+
+    def stream(self, text, stopped, voice=None):
+        """Yields raw 48 kHz 16-bit mono sound as it arrives."""
+        voice = voice or self.st.get("voice", "en-US-JaneNeural")
+        if time.time() < self.off_until:
+            raise LimitReached("resting")
+        with self.lock:
+            while True:
+                now = time.time()
+                while self.recent and now - self.recent[0] > 61:
+                    self.recent.popleft()
+                if len(self.recent) < 19:
+                    break
+                if stopped():
+                    return
+                time.sleep(0.2)
+            self.recent.append(time.time())
+            base = os.environ.get("AZ_BASE") or f"https://{self.st.get('region')}.tts.speech.microsoft.com/cognitiveservices"
+            ssml = f"<speak version='1.0' xml:lang='{self.lang(voice)}'><voice name='{escape(voice)}'>{escape(text)}</voice></speak>"
+            req = urllib.request.Request(f"{base}/v1", ssml.encode(), {
+                "Ocp-Apim-Subscription-Key": self.st.get("key"), "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "raw-48khz-16bit-mono-pcm", "User-Agent": "apollo-voice"})
+            for attempt in (0, 1):
+                try:
+                    r = urllib.request.urlopen(req, timeout=10)
+                    break
+                except urllib.error.HTTPError as e:
+                    body = e.read(300).decode(errors="replace")
+                    if e.code == 429 and attempt == 0 and "quota" not in body.lower():
+                        time.sleep(2)
+                        continue
+                    if e.code in (401, 403, 429):  # wrong key or out of allowance: don't try again on every sentence
+                        self.off_until = time.time() + 600
+                        raise LimitReached(f"{e.code} {body}") from None
+                    raise
+            with r:
+                while not stopped():
+                    b = r.read(9600)
+                    if not b:
+                        return
+                    yield b
+
+
+class Backup:
+    """Kokoro, running on the Pi itself. Loaded the first time it's needed."""
+    def __init__(self, st):
+        self.st, self.k, self.lock = st, None, threading.Lock()
+
+    def make(self, text):
+        with self.lock:
+            if self.k is None:
+                import onnxruntime
+                onnxruntime.disable_telemetry_events()
+                from kokoro_onnx import Kokoro
+                d = f"{HOME}/models"
+                self.k = Kokoro(f"{d}/kokoro-v1.0.int8.onnx", f"{d}/voices-v1.0.bin")
+            voice = self.st.get("backup_voice", "bf_emma")
+            a, sr = self.k.create(text, voice=voice, speed=1.0, lang="en-gb" if voice[0] == "b" else "en-us")
+        n = int(len(a) * RATE / sr)
+        up = np.interp(np.arange(n) * sr / RATE, np.arange(len(a)), a)
+        return (np.clip(up, -1, 1) * 32767).astype("<i2").tobytes()
+
+
+class Usage:
+    """Counts what was said: tells Noesis, keeps it on disk while offline, and knows when the cutoff is reached."""
+    def __init__(self, st, relay):
+        self.st, self.relay, self.lock = st, relay, threading.RLock()
+        self.path = f"{HOME}/usage.jsonl"
+        self.base, self.limit, self.month = 0, SOFT_LIMIT, time.strftime("%Y-%m")
+        self.unsent = []
+        try:
+            with open(self.path) as f:
+                self.unsent = [json.loads(x) for x in f if x.strip()]
+        except (OSError, ValueError):
+            pass
+        self.wake = threading.Event()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def add(self, engine, voice, text, seconds):
+        item = {"id": str(uuid.uuid4()), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "engine": engine,
+                "voice": voice, "chars": len(text), "seconds": round(seconds, 1), "preview": text[:120]}
+        with self.lock:
+            self.unsent.append(item)
+            with open(self.path, "a") as f:
+                f.write(json.dumps(item) + "\n")
+        self.wake.set()
+
+    def over(self, extra=0):
+        with self.lock:
+            base = self.base if self.month == time.strftime("%Y-%m") else 0
+            return base + sum(i["chars"] for i in self.unsent if i["engine"] != "backup") + extra > self.limit
+
+    def loop(self):
+        while True:
+            try:
+                with self.lock:
+                    batch = self.unsent[:200]
+                if batch:
+                    self.relay.post("/usage", {"items": batch})
+                b = self.relay.get("/budget")
+                with self.lock:
+                    self.unsent = self.unsent[len(batch):]
+                    self.base, self.limit, self.month = b["used"], b["limit"], b["month"]
+                    with open(self.path + ".tmp", "w") as f:
+                        f.writelines(json.dumps(i) + "\n" for i in self.unsent)
+                    os.replace(self.path + ".tmp", self.path)
+            except Exception:  # offline: try again later, nothing is lost
+                pass
+            self.wake.wait(300 if not self.unsent else 30)
+            self.wake.clear()
+            time.sleep(1)
+
+
+class Relay:
+    """The private line to Apollo (relay/voice.mts)."""
+    def __init__(self, st):
+        self.base = os.environ.get("RELAY_BASE", "http://127.0.0.1:4517")
+        self.head = {"Authorization": f"Bearer {st.get('token')}", "Content-Type": "application/json"}
+
+    def _open(self, path, body=None, timeout=20):
+        data = None if body is None else json.dumps(body).encode()
+        return urllib.request.urlopen(urllib.request.Request(self.base + path, data, self.head), timeout=timeout)
+
+    def get(self, path):
+        with self._open(path) as r:
+            return json.load(r)
+
+    def post(self, path, body):
+        with self._open(path, body) as r:
+            return json.load(r)
+
+    def ask(self, text):
+        with self._open("/ask", {"text": text}, timeout=200) as r:
+            for line in r:
+                yield json.loads(line)
+
+
+# ---------------------------------------------------------------- the speaker
+class Speaker:
+    def __init__(self, st):
+        self.st = st
+        self.addr = st.get("speaker")
+        self.proc = None
+        self.problem = None
+
+    def cmd(self):
+        out = os.environ.get("APOLLO_PLAYER")
+        if out:
+            return out.split()
+        return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-D", f"bluealsa:DEV={self.addr},PROFILE=a2dp"]
+
+    def connect(self):
+        if os.environ.get("APOLLO_PLAYER"):
+            return
+        try:
+            subprocess.run(["bluetoothctl", "--timeout", "12", "connect", self.addr], capture_output=True, timeout=15)
+            time.sleep(1.5)  # the sound channel opens a moment after the connection
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    def open(self):
+        for attempt in range(3):
+            p = subprocess.Popen(self.cmd(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                p.stdin.write(bytes(RATE // 5 * 2))  # 0.2s of silence: Bluetooth swallows the very start
+                p.stdin.flush()
+            except OSError:
+                pass
+            time.sleep(0.25)
+            if p.poll() is None:
+                self.proc, self.problem = p, None
+                return True
+            if attempt < 2:
+                self.connect()
+        self.problem = "The speaker isn't connected. Is it switched on?"
+        log(self.problem)
+        return False
+
+    def gain(self):
+        v = max(0, min(100, self.st.get("volume", 60))) / 100
+        return v ** 1.7  # ears aren't linear: this makes each step feel the same size
+
+    def play(self, pcm):
+        s = np.frombuffer(pcm, dtype="<i2").astype(np.float32) * self.gain()
+        self.proc.stdin.write(s.astype("<i2").tobytes())
+        self.proc.stdin.flush()
+
+    def finish(self):
+        """Let what's queued play out."""
+        p, self.proc = self.proc, None
+        if p:
+            try:
+                p.stdin.close()
+                p.wait(timeout=20)
+            except (OSError, subprocess.TimeoutExpired):
+                p.kill()
+
+    def cut(self):
+        p = self.proc
+        if p and p.poll() is None:
+            p.kill()
+
+
+class Voice:
+    """One talker: replies queue up, and stop() silences the current one and drops the rest."""
+    def __init__(self, st, relay):
+        self.st, self.relay = st, relay
+        self.azure, self.backup, self.usage, self.speaker = Azure(st), Backup(st), Usage(st, relay), Speaker(st)
+        self.phrases = Phrases()
+        self.jobs = queue.Queue()
+        self.gen = 0  # goes up on every stop: anything started before it is out of date
+        self.talking = False
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def stop(self):
+        self.gen += 1
+        while True:
+            try:
+                self.jobs.get_nowait()[2].set()
+            except queue.Empty:
+                break
+        self.speaker.cut()
+
+    def speak(self, pieces, wait=False):
+        """pieces: any iterable of text; each is spoken as soon as it's there."""
+        done = threading.Event()
+        self.jobs.put((self.gen, pieces, done))
+        if wait:
+            done.wait()
+
+    def loop(self):
+        while True:
+            gen, pieces, done = self.jobs.get()
+            try:
+                if gen == self.gen:
+                    self.talk(gen, pieces)
+            except Exception as e:
+                log("talking failed:", repr(e))
+            finally:
+                self.talking = False
+                done.set()
+
+    def talk(self, gen, pieces):
+        stopped = lambda: gen != self.gen
+        sound = queue.Queue(maxsize=80)  # about 8 seconds ready ahead
+
+        def put(x):
+            while not stopped():
+                try:
+                    sound.put(x, timeout=0.2)
+                    return True
+                except queue.Full:
+                    pass
+            return False
+
+        def make():
+            try:
+                for text in batches(pieces, lambda: sound.qsize() < 20, lambda: 160 if self.azure.busy() < 10 else 400):
+                    if stopped():
+                        break
+                    self.render(text, put, stopped)
+            except Exception as e:
+                log("making speech failed:", repr(e))
+            finally:
+                put(None)
+
+        threading.Thread(target=make, daemon=True).start()
+        opened = False
+        try:
+            while not stopped():
+                try:
+                    b = sound.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if b is None:
+                    break
+                if not opened:
+                    if not self.speaker.open():
+                        self.gen += 1  # nobody can hear it: don't use up the allowance
+                        return
+                    opened = self.talking = True
+                self.speaker.play(b)
+        except OSError as e:
+            if not stopped():
+                log("the speaker dropped out:", e)
+                self.gen += 1
+        finally:
+            if opened:
+                if stopped():
+                    self.speaker.cut()
+                self.speaker.finish()
+
+    def render(self, text, put, stopped):
+        voice, got, odd = self.st.get("voice", "en-US-JaneNeural"), 0, b""
+        engine = "hd" if "Dragon" in voice else "neural"
+        known = self.phrases.get(voice, text)
+        if known:
+            for i in range(0, len(known), 9600):
+                if not put(known[i:i + 9600]):
+                    return
+            return
+        whole = []
+        if not self.usage.over(len(text)):
+            try:
+                for b in self.azure.stream(text, stopped):
+                    b, odd = odd + b, b""
+                    if len(b) % 2:
+                        b, odd = b[:-1], b[-1:]
+                    got += len(b)
+                    whole.append(b)
+                    if not put(b):
+                        break
+                if got:
+                    if not stopped():
+                        self.phrases.keep(voice, text, b"".join(whole))
+                    self.usage.add(engine, voice, text, got / RATE / 2)
+                    return
+                if stopped():
+                    return
+            except Exception as e:
+                log("Azure voice unavailable:", e)
+                if got:  # part of it was already said: don't say it twice
+                    self.usage.add(engine, voice, text, got / RATE / 2)
+                    return
+        if stopped():
+            return
+        b = self.backup.make(text)
+        self.usage.add("backup", self.st.get("backup_voice", "bf_emma"), text, len(b) / RATE / 2)
+        for i in range(0, len(b), 9600):
+            if not put(b[i:i + 9600]):
+                return
+
+
+FLUSH = object()  # "nothing more is coming for the moment"
+
+
+def batches(pieces, hungry=lambda: True, enough=lambda: 160):
+    """Speak the first sentence at once; after that join sentences up while there's still sound to play, so a long
+    reply sounds smoother and doesn't use up the 20 requests a minute."""
+    first, hold = True, ""
+    for p in pieces:
+        if p is None or p is FLUSH:
+            if hold and (p is FLUSH or hungry()):
+                yield hold
+                hold = ""
+            continue
+        p = clean(p)
+        if not p:
+            continue
+        if first:
+            first = False
+            yield p
+            continue
+        hold = f"{hold} {p}".strip()
+        if len(hold) >= enough():
+            yield hold
+            hold = ""
+    if hold:
+        yield hold
+
+
+# ---------------------------------------------------------------- things answered on the Pi itself, instantly
+NUM = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+NUM.update({w: (i + 2) * 10 for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}, a=1, an=1, hundred=100)
+NW = "|".join(sorted(NUM, key=len, reverse=True))
+N = rf"(\d+|(?:{NW})(?:[ -](?:{NW}))?)"
+
+
+def number(t):
+    if t.isdigit():
+        return int(t)
+    parts = re.split(r"[ -]", t)
+    return 100 if "hundred" in parts else sum(NUM.get(p, 0) for p in parts)
+
+
+def duration(t):
+    """'1 hour and 20 minutes', 'ten minutes', 'half an hour' -> seconds, or None."""
+    t = re.sub(r"\bhalf an hour\b", "30 minutes", t)
+    t = re.sub(r"\ba minute and a half\b", "90 seconds", t)
+    t = re.sub(r"\ban hour and a half\b", "90 minutes", t)
+    total = sum(number(n) * {"s": 1, "m": 60, "h": 3600}[u[0]] for n, u in re.findall(rf"\b{N} (second|minute|min|hour)s?\b", t))
+    return total or None
+
+
+def say_duration(s):
+    s = int(round(s))
+    bits = [(s // 3600, "hour"), (s % 3600 // 60, "minute"), (s % 60 if s < 600 else 0, "second")]
+    bits = [f"{n} {w}{'' if n == 1 else 's'}" for n, w in bits if n]
+    return " and ".join([", ".join(bits[:-1]), bits[-1]] if len(bits) > 1 else bits) or "no time"
+
+
+class Timers:
+    def __init__(self, st, voice):
+        self.st, self.voice, self.lock = st, voice, threading.RLock()
+        self.list = st.get("timers", [])
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def save(self):
+        self.st.set(timers=self.list)
+
+    def add(self, seconds):
+        with self.lock:
+            self.list.append({"at": time.time() + seconds, "len": seconds})
+            self.save()
+
+    def loop(self):
+        while True:
+            time.sleep(0.25)
+            with self.lock:
+                now = time.time()
+                due = [t for t in self.list if t["at"] <= now]
+                if due:
+                    self.list = [t for t in self.list if t["at"] > now]
+                    self.save()
+            for t in due:
+                name = re.sub(r"(\d+ (?:hour|minute|second))s", r"\1", say_duration(t["len"]))
+                late = now - t["at"] > 60
+                line = f"Your {name} timer finished {say_duration((now - t['at']) // 60 * 60)} ago, while I was off." if late else f"Your {name} timer is done."
+                self.voice.speak([line] if late else [line, f"That's your {name} timer."])
+
+
+POLITE = re.compile(r"\b(?:hey |ok |okay )?apollo\b|\b(?:please|can you|could you|will you|would you|just|for me|thanks|thank you)\b")
+
+
+class Brain:
+    """Clear, common commands are done here at once. Anything else goes to Apollo to work out."""
+    def __init__(self, st, voice, relay):
+        self.st, self.voice, self.relay = st, voice, relay
+        self.timers = Timers(st, voice)
+
+    def volume(self, value):
+        v = int(max(0, min(100, value)))
+        self.st.set(volume=v)
+        return v
+
+    def quick(self, text):
+        """The reply to an instant command ('' for a silent one), or None if it isn't one."""
+        if re.search(r"\d[.:]\d", text):  # "1.5 hours", "until 5:40": let Apollo work it out
+            return None
+        t = re.sub(r"[^\w\s%-]", " ", text.lower())
+        t = re.sub(r"\s+", " ", POLITE.sub(" ", t)).strip()
+        v = self.st.get("volume", 60)
+        if re.fullmatch(r"(?:stop|shut up|be quiet|quiet|enough|stop talking|that s enough|cancel|never ?mind)(?: it| now)?", t):
+            return ""
+        m = re.fullmatch(rf"(?:(?:set|put|turn|change)(?: (?:the|your))? )?volume(?: (?:to|at|up to|down to))? {N}(?: ?%| percent)?", t) \
+            or re.fullmatch(rf"(?:turn|set|put) (?:it|yourself)(?: (?:up|down))? to {N}(?: ?%| percent)?", t)
+        if m:
+            return f"Volume {self.volume(number(m[1]))}."
+        if re.fullmatch(r"(?:turn (?:it|yourself|the volume|your volume) down|turn down(?: the volume)?|volume down|quieter|(?:be )?(?:a bit |a little )?quieter)(?: a bit| a little)?", t):
+            n = self.volume(v - (10 if v > 20 else 5))
+            return f"Down to {n}." if n != v else "I'm as quiet as I go."
+        if re.fullmatch(r"(?:turn (?:it|yourself|the volume|your volume) up|turn up(?: the volume)?|volume up|(?:be )?(?:a bit |a little )?louder|speak up)(?: a bit| a little)?", t):
+            n = self.volume(v + 10)
+            return f"Up to {n}." if n != v else "That's as loud as I go."
+        if re.fullmatch(r"what(?: s| is)? (?:the|your) volume(?: at)?|how loud are you", t):
+            return f"I'm at {v}."
+        if re.fullmatch(r"what(?: s| is)?(?: the)? time(?: is it)?(?: now)?", t):
+            h, mi = time.localtime()[3:5]
+            return f"It's {h % 12 or 12}{f':{mi:02d}' if mi else ' o’clock'}{' in the morning' if h < 5 else ''}."
+        if re.fullmatch(r"(?:set |start )?(?:a |an )?(?:timer (?:for|of) .+|.+ timer)", t) and not re.search(r"\b(?:cancel|stop|how|left|remind|called|and then)\b", t):
+            s = duration(t)
+            left = re.sub(rf"\b(?:set|start|timer|for|of|and|a|an|half|seconds?|minutes?|mins?|hours?|{N[1:-1]})\b|[\s-]", "", t)
+            if s and not left and s <= 86400:
+                self.timers.add(s)
+                return f"{say_duration(s).capitalize()}, starting now."
+        if re.fullmatch(r"(?:cancel|stop)(?: the| my| that)? timers?|cancel all(?: the| my)? timers", t):
+            with self.timers.lock:
+                n = len(self.timers.list)
+                if n > 1 and not t.endswith("timers"):
+                    return f"You've got {n} timers going. Say cancel all timers, or tell me which."
+                self.timers.list = []
+                self.timers.save()
+            return "Cancelled." if n else "There's no timer running."
+        if re.fullmatch(r"how (?:long|much time)(?: is| s)?(?: left)?(?: on)?(?: the| my)?(?: timer)?(?: left)?", t):
+            with self.timers.lock:
+                left = sorted(x["at"] - time.time() for x in self.timers.list)
+            return f"{say_duration(left[0]).capitalize()} left." if left else "There's no timer running."
+        return None
+
+    def events(self, text, pause=0.35):
+        """Apollo's reply as it comes in, with None whenever nothing has arrived for a moment."""
+        q = queue.Queue()
+
+        def read():
+            try:
+                for ev in self.relay.ask(text):
+                    q.put(ev)
+                q.put(StopIteration)
+            except Exception as e:
+                q.put(e)
+
+        threading.Thread(target=read, daemon=True).start()
+        quiet = False
+        while True:
+            try:
+                ev = q.get(timeout=None if quiet else pause)
+            except queue.Empty:
+                quiet = True
+                yield None
+                continue
+            if ev is StopIteration:
+                return
+            if isinstance(ev, Exception):
+                raise ev
+            quiet = False
+            yield ev
+
+    def ask(self, text, on_text=None):
+        """Speak Apollo's answer as it's written. Returns the full reply."""
+        self.voice.stop()  # a new question cuts off whatever it was saying
+        q = self.quick(text)
+        if q is not None:
+            if q:
+                self.voice.speak([q])
+            return {"text": q, "instant": True}
+        pieces, final = queue.Queue(), {"text": ""}
+        self.voice.speak(iter(pieces.get, StopIteration))
+        gen = self.voice.gen
+        seen, sent, said_any = "", 0, False
+
+        def push(whole, last=False):
+            nonlocal seen, sent, said_any
+            if not whole.startswith(seen[:sent]) or (sent and len(whole) < sent):  # a fresh start after a look-up ("Let me check." then the answer)
+                sent = 0
+            seen = whole
+            done, rest = split_ready(whole[sent:], last)
+            for d in done:
+                pieces.put(d)
+                said_any = True
+            sent = len(whole) - len(rest)
+            if done:
+                pieces.put(None)
+
+        try:
+            for ev in self.events(text):
+                if ev is None:  # it's gone quiet, probably looking something up: say any finished sentence now
+                    if re.search(r"[.!?]\W*$", seen) and self.voice.gen == gen:
+                        push(seen, True)
+                    pieces.put(FLUSH)
+                    continue
+                if self.voice.gen != gen and not ev.get("done"):
+                    continue  # told to stop: let Apollo finish quietly, so the chat is still saved
+                if ev.get("thinking") and not said_any:
+                    pieces.put("Let me think about that.")
+                elif ev.get("error"):
+                    push("I've hit my Claude limit for now, so I can't answer that yet." if ev["error"] == "limit" else "Sorry, something went wrong there. Try me again.", True)
+                    final["error"] = ev["error"]
+                elif "text" in ev:
+                    push(ev["text"], bool(ev.get("done")))
+                    final["text"] = ev["text"]
+                    if on_text:
+                        on_text(ev["text"])
+        except (OSError, ValueError) as e:
+            log("couldn't reach Apollo:", e)
+            final["error"] = "unreachable"
+            pieces.put("I can't get through to my brain right now. Give it a minute and try again.")
+        finally:
+            pieces.put(StopIteration)
+        return final
+
+
+# ---------------------------------------------------------------- orders from this Pi
+def serve(st, voice, brain):
+    token = st.get("token").encode()
+
+    class H(BaseHTTPRequestHandler):
+        timeout = 30
+
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, body):
+            b = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def allowed(self):
+            got = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip().encode()
+            if hmac.compare_digest(got, token) and not self.headers.get("Origin"):
+                return True
+            self.reply(401, {"error": "unauthorised"})
+            return False
+
+        def status(self):
+            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "timers": len(brain.timers.list),
+                    "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
+
+        def do_GET(self):
+            if self.allowed():
+                self.reply(200, self.status()) if self.path == "/status" else self.reply(404, {"error": "not found"})
+
+        def do_POST(self):
+            if not self.allowed():
+                return
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                b = json.loads(self.rfile.read(min(n, 100_000)) or b"{}")
+                if self.path == "/stop":
+                    voice.stop()
+                    return self.reply(200, {"stopped": True})
+                if self.path == "/volume":
+                    v = brain.volume(float(b["set"]) if "set" in b else st.get("volume", 60) + float(b.get("change", 0)))
+                    return self.reply(200, {"volume": v})
+                if self.path == "/timer":
+                    s = float(b.get("seconds", 0))
+                    if not 1 <= s <= 86400:
+                        return self.reply(400, {"error": "a timer can be 1 second to 24 hours"})
+                    brain.timers.add(s)
+                    return self.reply(200, {"timer": say_duration(s)})
+                text = str(b.get("text", "")).strip()[:4000]
+                if self.path in ("/say", "/ask") and not text:
+                    return self.reply(400, {"error": "nothing to say"})
+                if self.path == "/say":
+                    voice.speak([p for p in split_ready(text, True)[0]], wait=bool(b.get("wait")))
+                    return self.reply(200, {"ok": not voice.speaker.problem, **self.status()})
+                if self.path == "/ask":
+                    return self.reply(200, brain.ask(text))
+                self.reply(404, {"error": "not found"})
+            except (ValueError, KeyError, TypeError) as e:
+                self.reply(400, {"error": str(e)})
+            except BrokenPipeError:
+                pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("VOICE_SPEAKER_PORT", 4518))), H)
+    srv.daemon_threads = True
+    return srv
+
+
+def self_update(voice):
+    """Every 10 minutes, when quiet: if GitHub has a newer version of this folder, restart onto it."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    git = lambda *a: subprocess.run(["git", "-C", here, *a], capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+    while True:
+        time.sleep(600)
+        try:
+            git("fetch", "-q", "origin", "main")
+            if voice.talking or git("diff", "--name-only", "HEAD", "origin/main", "--", ".") == "":
+                continue
+            git("merge", "--ff-only", "-q", "origin/main")
+            log("updated: restarting")
+            os.kill(os.getpid(), signal.SIGTERM)
+        except (OSError, subprocess.SubprocessError) as e:
+            log("self-update failed:", str(e)[:120])
+
+
+def main():
+    st = Settings()
+    if len(st.get("token") or "") < 24 or not st.get("key"):
+        sys.exit("config.json is missing its token or Azure key: run voice/setup.sh again")
+    relay = Relay(st)
+    voice = Voice(st, relay)
+    brain = Brain(st, voice, relay)
+    srv = serve(st, voice, brain)
+    if os.environ.get("APOLLO_AUTO_UPDATE") == "1":
+        threading.Thread(target=self_update, args=(voice,), daemon=True).start()
+    signal.signal(signal.SIGTERM, lambda *_: (voice.speaker.cut(), os._exit(0)))
+    log(f"Apollo's voice is ready: {st.get('voice')}, volume {st.get('volume', 60)}")
+    srv.serve_forever()
+
+
+def command(args):
+    """apollo ask "..." | say "..." | stop | volume 40 | status   (used by the `apollo` command)"""
+    st = Settings()
+    verb, rest = (args[0] if args else "help"), " ".join(args[1:])
+    if verb == "chat":
+        print("Type to Apollo and it answers out loud. Press Enter on an empty line to leave.")
+        while True:
+            try:
+                line = input("\nyou> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                line = ""
+            if not line:
+                return
+            command(["ask", line])
+    body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}}.get(verb)
+    if verb == "volume":
+        body = {"change" if rest[:1] in "+-" else "set": float(rest)} if rest else None
+    if verb not in ("ask", "say", "stop", "volume", "status") or (verb in ("ask", "say") and not rest):
+        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo status')
+    url = f"http://127.0.0.1:{os.environ.get('VOICE_SPEAKER_PORT', 4518)}/{'status' if body is None else verb}"
+    req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {st.get('token')}", "Content-Type": "application/json"})
+    t = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=240) as r:
+            out = json.load(r)
+    except urllib.error.URLError as e:
+        return print("Apollo's voice service isn't answering:", e.reason, "\nCheck it with: sudo systemctl status apollo-voice")
+    if verb == "ask":
+        print(f"apollo> {out.get('text') or out.get('error') or '(done)'}   [{'instant' if out.get('instant') else f'{time.time() - t:.1f}s'}]")
+    else:
+        print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    command(sys.argv[2:]) if sys.argv[1:2] == ["cmd"] else main()

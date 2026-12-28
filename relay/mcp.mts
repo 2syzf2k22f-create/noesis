@@ -12,6 +12,7 @@ import { SPEC_TOOLS } from "./spec.mts";
 import { DESK_TOOLS } from "./desk.mts";
 import { WEB_TOOLS } from "./web.mts";
 import { BROWSER_TOOLS, READS_PAGES } from "./browser.mts";
+import { voiceTools } from "./voice.mts";
 import { browserTools, isReadOnly } from "../src/core/browserTools";
 
 // The relay names .env.relay instead of copying the database key into a config file.
@@ -65,6 +66,9 @@ async function viaPc(tool: string, args: unknown) {
   await store!.update("jobs", job.id, { status: "error", error: "timed out", finished_at: new Date().toISOString() }).catch(() => null);
   return { error: "The PC didn't finish this within 10 minutes." };
 }
+
+// the speaker on the Pi (only there: it needs VOICE_TOKEN in .env.relay)
+if (!IN_BROWSER) for (const t of voiceTools()) server.registerTool(t.name, { description: t.description, inputSchema: t.input }, async (args: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(await t.run(ctx, args as never)) }] }));
 
 // PC control (on Reg's PC, or through it from the Pi): risky commands become approval cards
 if (!IN_BROWSER && process.env.NOESIS_PC !== "0") for (const t of [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS, ...SPEC_TOOLS, ...BROWSER_TOOLS]) {
