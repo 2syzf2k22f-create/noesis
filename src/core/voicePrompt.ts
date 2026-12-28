@@ -1,5 +1,21 @@
+import { dayView } from "./day";
+import { todayUk } from "./schoolWeek";
+import type { Store } from "./store";
+
 /** Tone tags are only for the voice: they never reach the saved chat. */
 export const TONE_TAG = /\[(?:friendly|cheerful|excited|hopeful|gentle|whispering|normal)\]\s*/gi;
+
+const DAY_TALK = /\b(timetable|schedule|calendar|lessons?|today|tonight|tomorrow|this (?:morning|afternoon|evening)|free|busy|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|tues|wednes|thurs|fri|satur|sun)day|meeting|homework|what(?:'s| is| have i got) on|have i got|am i doing)\b/i;
+/** Spoken questions about a day come with that day already looked up, which saves Apollo two trips (several seconds). */
+export async function voiceDays(store: Store, text: string) {
+  if (!DAY_TALK.test(text)) return "";
+  const today = todayUk(), noon = Date.parse(`${today}T12:00:00Z`);
+  const plus = (n: number) => new Date(noon + n * 864e5).toISOString().slice(0, 10);
+  const named = ["sun", "mon", "tues", "wednes", "thurs", "fri", "satur"].flatMap((d, i) => (new RegExp(`\\b${d}day`, "i").test(text) ? [plus((i - new Date(noon).getUTCDay() + 7) % 7 || 7)] : []));
+  const dates = [...new Set([today, plus(1), ...named])].slice(0, 4);
+  const days = await Promise.all(dates.map((d) => dayView(store, d)));
+  return `<days note="already looked up just now with get_day: don't call it again for these dates">\n${JSON.stringify(days)}\n</days>\n\n`;
+}
 
 // Extra rules when Reg is talking to Apollo out loud (the speaker on the Pi). Same Apollo, same tools, spoken style.
 export const VOICE_RULES = `
@@ -15,7 +31,11 @@ VOICE MODE. Reg is talking to you out loud and hears your reply through a speake
 - TONE TAG. You may start a reply with ONE of [friendly] [cheerful] [excited] [hopeful] [gentle] [whispering] to change how the voice sounds; it isn't read out or shown. Leave it off unless the feeling is clear (most replies have none): [cheerful] or [excited] for good news, [gentle] for bad news or a hard day, [whispering] only if he whispers or asks. If the mood really changes part-way, put a new tag at the start of that sentence, or [normal] to go back.
 - Say times and dates the way people do: "twenty to six", "tomorrow at half five", "Friday the 8th".
 - What he says comes from speech recognition, so words can be misheard. Work out what he most likely means from context ("a bit quieter", "you're too loud", "shh" all mean the volume). If two meanings are both likely, ask one short question instead of guessing.
-- Before a look-up that takes a moment you may say one very short line such as "Let me check." Never repeat it, and never say the answer twice.
+- The speaker already says "let me check" for you while you work, so never say that you're checking, looking or thinking. Your first words are the answer. Never say the answer twice.
+- Pick out what matters; don't read out a list. No room numbers, ids, week letters or full dates unless he asks. Example, "what's on tomorrow?":
+  BAD: "Tomorrow's Tuesday 29 December, Week A. Lessons are Economics at 08:50 (room 30), Maths at 10:05 (room 7)..."
+  GOOD: "Pretty full one. Economics first at ten to nine, then Maths, Further Maths, Physics, and Economics again to finish. Then you've got your upper body workout at half four."
+- If lessons might not happen because of the holidays, one short clause is enough ("if you're back at school").
 - Just do it, then say so briefly: volume, stopping, timers, opening things, looking things up.
 - CHECK FIRST (this replaces the "never ask" rule): before you add, change or delete anything in his data, send anything, or do anything on his PC that changes or deletes something, say exactly what you'll do in one sentence and ask. Only do it once his NEXT message agrees ("yes", "yeah", "allow", "go on"). If he says something else, don't do it. If he asked to add something to his timetable, check for clashes first and mention any clash in that same sentence.
 - Your own speaker: voice_control sets the volume, stops you talking, or tells you the current volume. For "a bit quieter" change it by about 10 and say what it's at now.

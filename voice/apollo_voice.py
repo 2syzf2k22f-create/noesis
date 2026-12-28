@@ -49,7 +49,7 @@ class Settings:
 
 # ---------------------------------------------------------------- text -> things worth saying
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
-ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|e\.g|i\.e)\.|\b[A-Z]\.)$")
+ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|e\.g|i\.e)\.|(?<![Ww]eek )(?<![Gg]rade )(?<![Ll]evel )(?<![Oo]ption )(?<![Pp]art )(?<![Pp]lan )(?<![Ss]ection )\b[A-Z]\.)$")
 
 
 # Tone tags Apollo may start a sentence with -> how Azure should say it (strength: 1 = normal, 2 = double)
@@ -317,12 +317,14 @@ class Speaker:
         self.addr = st.get("speaker")
         self.proc = None
         self.problem = None
+        self.until = 0  # when the sound sent so far will have finished playing
+        self.gaps = 0  # times the sound ran dry since starting: our fault if it's above 0, the Bluetooth link's if it isn't
 
     def cmd(self):
         out = os.environ.get("APOLLO_PLAYER")
         if out:
             return out.split()
-        return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-D", f"bluealsa:DEV={self.addr},PROFILE=a2dp"]
+        return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-B", "1000000", "-R", "300000", "-D", f"bluealsa:DEV={self.addr},PROFILE=a2dp"]
 
     def connect(self):
         if os.environ.get("APOLLO_PLAYER"):
@@ -335,7 +337,8 @@ class Speaker:
 
     def open(self):
         for attempt in range(3):
-            p = subprocess.Popen(self.cmd(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = subprocess.Popen(self.cmd(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            threading.Thread(target=self.watch, args=(p,), daemon=True).start()
             try:
                 p.stdin.write(bytes(RATE // 5 * 2))  # 0.2s of silence: Bluetooth swallows the very start
                 p.stdin.flush()
@@ -344,12 +347,19 @@ class Speaker:
             time.sleep(0.25)
             if p.poll() is None:
                 self.proc, self.problem = p, None
+                self.until = time.time()
                 return True
             if attempt < 2:
                 self.connect()
         self.problem = "The speaker isn't connected. Is it switched on?"
         log(self.problem)
         return False
+
+    def watch(self, p):
+        for line in p.stderr:
+            if b"underrun" in line:
+                self.gaps += 1
+                log("sound ran dry:", line.decode(errors="replace").strip())
 
     def gain(self):
         v = max(0, min(100, self.st.get("volume", 60))) / 100
@@ -359,6 +369,12 @@ class Speaker:
         s = np.frombuffer(pcm, dtype="<i2").astype(np.float32) * self.gain()
         self.proc.stdin.write(s.astype("<i2").tobytes())
         self.proc.stdin.flush()
+        self.until = max(self.until, time.time()) + len(pcm) / RATE / 2
+
+    def idle(self):
+        """A pause in the talking: keep the link fed with silence, so it never runs dry and clicks."""
+        if self.until - time.time() < 0.5:
+            self.play(bytes(RATE // 5 * 2))
 
     def finish(self):
         """Let what's queued play out."""
@@ -385,6 +401,7 @@ class Voice:
         self.jobs = queue.Queue()
         self.gen = 0  # goes up on every stop: anything started before it is out of date
         self.talking = False
+        self.began = 0  # when the current or last reply started to be heard
         threading.Thread(target=self.loop, daemon=True).start()
 
     def stop(self):
@@ -440,21 +457,34 @@ class Voice:
                 put(None)
 
         threading.Thread(target=make, daemon=True).start()
-        opened = False
+        opened, early = False, []
         try:
             while not stopped():
                 try:
-                    b = sound.get(timeout=0.2)
+                    b = sound.get(timeout=0.1)
                 except queue.Empty:
+                    if opened:
+                        self.speaker.idle()
+                    if opened or not early:
+                        continue
+                    b = b""  # only a short line so far: say it
+                if not opened and b and len(early) < 4:
+                    early.append(b)  # start with about half a second in hand, so a slow moment isn't heard
                     continue
-                if b is None:
+                if b is None and not (opened or early):
                     break
                 if not opened:
                     if not self.speaker.open():
                         self.gen += 1  # nobody can hear it: don't use up the allowance
                         return
                     opened = self.talking = True
-                self.speaker.play(b)
+                    self.began = time.time()
+                    self.speaker.play(b"".join(early))
+                    early = []
+                if b is None:
+                    break
+                if b:
+                    self.speaker.play(b)
         except OSError as e:
             if not stopped():
                 log("the speaker dropped out:", e)
@@ -602,11 +632,62 @@ class Timers:
 POLITE = re.compile(r"\b(?:hey |ok |okay )?apollo\b|\b(?:please|can you|could you|will you|would you|just|for me|thanks|thank you)\b")
 
 
+class Filler:
+    """Fills the silence while Apollo works something out. Said by the Pi itself, so it always happens."""
+    LINES = {
+        "look": ["Let me check that for you.", "Let me have a look.", "One sec, I'll check.", "Hang on, let me see."],
+        "do": ["Okay, one sec.", "Sure, give me a second.", "Right, one moment."],
+        "chat": ["Give me a second.", "Hmm, one sec."],
+        "still": ["Still looking, bear with me.", "Nearly there.", "This one's taking a moment."],
+    }
+    WAIT = {"look": 0.6, "do": 1.0, "chat": 3.0}
+    LOOK = re.compile(r"\?\s*$|^\W*(?:hey |ok |okay )?(?:apollo\W+)?(?:please |can you |could you |would you )?(?:(?:what|when|where|who|how)(?:'?s|'?re)?|which|why|is|are|am|do|does|did|have|has|can i|could i|should i|will|check|find|look|search|tell me|show me|read)\b", re.I)
+    DO = re.compile(r"^\W*(?:hey |ok |okay )?(?:apollo\W+)?(?:please |can you |could you |would you )?(?:add|put|set|open|close|move|change|delete|remove|cancel|make|create|book|remind|send|write|play|start|save|log|mark|turn)\b|^\W*(?:yes|yeah|yep|yup|allow|go on|go ahead|do it|sure)\b", re.I)
+    OWN = re.compile(r"^(?:ok(?:ay)?,? |right,? |sure,? )?(?:let me|let's (?:see|have a look)|one (?:sec|second|moment)|just a (?:sec|second|moment)|hang on|give me a|checking|looking|i'll (?:check|have a look|look))\b", re.I)
+
+    def __init__(self):
+        self.last = {}
+
+    def kind(self, text):
+        return "do" if self.DO.search(text) else "look" if self.LOOK.search(text) else "chat"
+
+    def line(self, kind):
+        i = self.last[kind] = (self.last.get(kind, int(time.time())) + 1) % len(self.LINES[kind])
+        return self.LINES[kind][i]
+
+    def repeats(self, sentence):
+        """Apollo saying "let me check" too, after the Pi already has."""
+        return len(sentence) < 60 and bool(self.OWN.search(clean(sentence)))
+
+
 class Brain:
     """Clear, common commands are done here at once. Anything else goes to Apollo to work out."""
     def __init__(self, st, voice, relay):
         self.st, self.voice, self.relay = st, voice, relay
         self.timers = Timers(st, voice)
+        self.filler = Filler()
+        threading.Thread(target=self.warm, daemon=True).start()
+
+    def warm(self):
+        """Have the fillers ready on the Pi (about 400 characters, once per voice), so they start instantly."""
+        time.sleep(5)
+        if not self.st.get("warm", True):
+            return
+        v = self.voice
+        name = self.st.get("voice", "en-US-JaneNeural")
+        for text in [x for lines in Filler.LINES.values() for x in lines]:
+            while v.talking:
+                time.sleep(1)
+            if v.phrases.get(name, text) or v.usage.over(len(text)):
+                continue
+            try:
+                pcm = b"".join(v.azure.stream(escape(text), lambda: False))
+                v.phrases.keep(name, text, pcm)
+                v.usage.add("hd" if "Dragon" in name else "neural", name, text, len(pcm) / RATE / 2)
+            except Exception as e:
+                log("couldn't prepare the short phrases:", e)
+                return
+            time.sleep(4)  # leaves most of the 20 requests a minute free
 
     def volume(self, value):
         v = int(max(0, min(100, value)))
@@ -658,7 +739,7 @@ class Brain:
         return None
 
     def events(self, text, pause=0.35):
-        """Apollo's reply as it comes in, with None whenever nothing has arrived for a moment."""
+        """Apollo's reply as it comes in, with None whenever nothing has arrived for a moment (and every moment until it does)."""
         q = queue.Queue()
 
         def read():
@@ -670,19 +751,16 @@ class Brain:
                 q.put(e)
 
         threading.Thread(target=read, daemon=True).start()
-        quiet = False
         while True:
             try:
-                ev = q.get(timeout=None if quiet else pause)
+                ev = q.get(timeout=pause)
             except queue.Empty:
-                quiet = True
                 yield None
                 continue
             if ev is StopIteration:
                 return
             if isinstance(ev, Exception):
                 raise ev
-            quiet = False
             yield ev
 
     def ask(self, text, on_text=None):
@@ -696,7 +774,10 @@ class Brain:
         pieces, final = queue.Queue(), {"text": ""}
         self.voice.speak(iter(pieces.get, StopIteration))
         gen = self.voice.gen
-        seen, sent, said_any = "", 0, False
+        seen, sent, said_any, flushed = "", 0, False, False
+        t0 = time.time()
+        kind = self.filler.kind(text)
+        fill_at, fills = t0 + Filler.WAIT[kind], 0
 
         def push(whole, last=False):
             nonlocal seen, sent, said_any
@@ -705,6 +786,8 @@ class Brain:
             seen = whole
             done, rest = split_ready(whole[sent:], last)
             for d in done:
+                if fills and not said_any and self.filler.repeats(d):
+                    continue
                 pieces.put(d)
                 said_any = True
             sent = len(whole) - len(rest)
@@ -714,14 +797,27 @@ class Brain:
         try:
             for ev in self.events(text):
                 if ev is None:  # it's gone quiet, probably looking something up: say any finished sentence now
-                    if re.search(r"[.!?]\W*$", seen) and self.voice.gen == gen:
-                        push(seen, True)
-                    pieces.put(FLUSH)
+                    if self.voice.gen != gen:
+                        continue
+                    if not flushed:
+                        if re.search(r"[.!?]\W*$", seen):
+                            push(seen, True)
+                        pieces.put(FLUSH)
+                        flushed = True
+                    if not said_any and time.time() >= fill_at and fills < 3:
+                        pieces.put(self.filler.line("still" if fills else kind))
+                        pieces.put(FLUSH)
+                        fills += 1
+                        fill_at = time.time() + 8
                     continue
+                flushed = False
                 if self.voice.gen != gen and not ev.get("done"):
                     continue  # told to stop: let Apollo finish quietly, so the chat is still saved
-                if ev.get("thinking") and not said_any:
-                    pieces.put("Let me think about that.")
+                if ev.get("thinking"):
+                    if not said_any and not fills:
+                        pieces.put("Let me think about that.")
+                        pieces.put(FLUSH)
+                        fills, fill_at = 1, time.time() + 8
                 elif ev.get("error"):
                     push("I've hit my Claude limit for now, so I can't answer that yet." if ev["error"] == "limit" else "Sorry, something went wrong there. Try me again.", True)
                     final["error"] = ev["error"]
@@ -737,6 +833,8 @@ class Brain:
         finally:
             pieces.put(StopIteration)
         final["text"] = TAG.sub("", final["text"])
+        if self.voice.began > t0:
+            final["first_sound"] = round(self.voice.began - t0, 1)
         return final
 
 
@@ -766,7 +864,7 @@ def serve(st, voice, brain):
             return False
 
         def status(self):
-            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "timers": len(brain.timers.list),
+            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps,
                     "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
 
         def do_GET(self):
@@ -877,7 +975,7 @@ def command(args):
     except urllib.error.URLError as e:
         return print("Apollo's voice service isn't answering:", e.reason, "\nCheck it with: sudo systemctl status apollo-voice")
     if verb == "ask":
-        print(f"apollo> {out.get('text') or out.get('error') or '(done)'}   [{'instant' if out.get('instant') else f'{time.time() - t:.1f}s'}]")
+        print(f"apollo> {out.get('text') or out.get('error') or '(done)'}   [{'instant' if out.get('instant') else (f"started talking after {out['first_sound']}s, " if 'first_sound' in out else '') + f'answer finished at {time.time() - t:.1f}s'}]")
     else:
         print(json.dumps(out, indent=2))
 

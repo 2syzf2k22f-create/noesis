@@ -22,7 +22,7 @@ import { runPcJob } from "./pc.mts";
 import { BG_KINDS, runBgJob, runSchedules, syncFolderWatches } from "./desk.mts";
 import { indexFiles } from "./files.mts";
 import { pushDue } from "../src/core/push";
-import { TONE_TAG, VOICE_RULES } from "../src/core/voicePrompt";
+import { TONE_TAG, VOICE_RULES, voiceDays } from "../src/core/voicePrompt";
 import { startVoiceLine, voiceFinal, voiceText, voiceThinking } from "./voice.mts";
 
 const VERSION = "0.7.0";
@@ -180,6 +180,7 @@ async function runApollo(s: Store, job: Row) {
   const conv = await s.get("conversations", convId);
   const needsTitle = !voice && !!conv && !conv.space && conv.title_set_by !== "user" && (await s.count("messages", { eq: { conversation_id: convId } })) <= 3;
   let prompt = (await buildUserPrompt(s, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode)) + (needsTitle ? "\n\n<needs_title/>" : "");
+  if (voice) prompt = (await voiceDays(s, text).catch(() => "")) + prompt;
   const mcp = mcpConfigFor(job.id);
   const stripTitle = (t: string) => t.replace(/\n*\s*TITLE:[^\n]*\s*$/i, "").replace(/\n+TITLE:?\s*$/i, "").trimEnd();
 
