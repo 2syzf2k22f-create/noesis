@@ -11,6 +11,8 @@ apollo say "..."       speak a line
 apollo tones           hear each tone (about 1,300 characters of allowance)
 apollo stop            stop talking
 apollo volume 40       or +10 / -10
+apollo output          where the sound goes: "controller" (or another USB sound device), "bluetooth"
+apollo mic             record 6 seconds from the plugged-in mic and play it back
 apollo status
 ```
 

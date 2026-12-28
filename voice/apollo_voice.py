@@ -68,7 +68,7 @@ def clean(t):
     t = re.sub(r"^\s*(?:[-*•]|\d+\.)\s+", "", t, flags=re.M)
     t = re.sub(r"^\s*#+\s*", "", t, flags=re.M)
     t = re.sub(r"[*_`|$\\]+", "", t)
-    t = EMOJI.sub("", t)
+    t = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", EMOJI.sub("", t))
     return re.sub(r"\s+([.,!?;:])", r"\1", re.sub(r"\s+", " ", t)).strip()
 
 
@@ -356,9 +356,44 @@ class Relay:
 
 
 # ---------------------------------------------------------------- the speaker
+def sound_cards():
+    """USB sound devices plugged into the Pi (a PS5 controller, a headset adapter): id, name, channels out, has a mic."""
+    root, out = os.environ.get("APOLLO_ASOUND", "/proc/asound"), []
+    try:
+        lines = open(f"{root}/cards").read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        m = re.match(r"\s*(\d+) \[(\S+)\s*\]: (\S+) - (.+)", line)
+        if not m or m[3] != "USB-Audio":
+            continue
+        try:
+            text = open(f"{root}/card{m[1]}/stream0").read()
+        except OSError:
+            continue
+        play, _, rec = text.partition("Capture:")
+        ch = [int(x) for x in re.findall(r"Channels: (\d+)", play.partition("Playback:")[2])]
+        out.append({"id": m[2], "name": m[4].strip(), "out": max(ch, default=0), "mic": bool(re.search(r"Channels: \d", rec))})
+    return out
+
+
+def set_levels(card, percent, capture=False):
+    """Turn a USB device's own volume (or its mic) up from wherever it was left."""
+    try:
+        names = re.findall(r"Simple mixer control '([^']+)',(\d+)", subprocess.run(["amixer", "-c", card, "scontrols"], capture_output=True, text=True, timeout=5).stdout)
+        for name, i in names:
+            what = subprocess.run(["amixer", "-c", card, "sget", f"{name},{i}"], capture_output=True, text=True, timeout=5).stdout
+            if ("cvolume" in what or "cswitch" in what) if capture else ("pvolume" in what or "pswitch" in what):
+                subprocess.run(["amixer", "-q", "-c", card, "sset", f"{name},{i}", f"{percent}%"], capture_output=True, timeout=5)
+                subprocess.run(["amixer", "-q", "-c", card, "sset", f"{name},{i}", "cap" if capture else "unmute"], capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("couldn't set the level:", e)
+
+
 class Speaker:
     def __init__(self, st):
         self.st = st
+        self.wide = 1  # channels of the output in use
         self.addr = st.get("speaker")
         self.proc = None
         self.problem = None
@@ -369,6 +404,11 @@ class Speaker:
         out = os.environ.get("APOLLO_PLAYER")
         if out:
             return out.split()
+        wire = self.st.get("output", "bluetooth")
+        card = next((c for c in sound_cards() if c["id"] == wire and c["out"]), None) if wire != "bluetooth" else None
+        self.wide = card["out"] if card else 1
+        if card:
+            return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", str(self.wide), "-B", "500000", "-R", "200000", "-D", f"plughw:CARD={wire},DEV=0"]
         return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-B", "1000000", "-R", "300000", "-D", f"bluealsa:DEV={self.addr},PROFILE=a2dp"]
 
     def connect(self):
@@ -385,7 +425,7 @@ class Speaker:
             p = subprocess.Popen(self.cmd(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             threading.Thread(target=self.watch, args=(p,), daemon=True).start()
             try:
-                p.stdin.write(bytes(RATE // 5 * 2))  # 0.2s of silence: Bluetooth swallows the very start
+                p.stdin.write(bytes(RATE // 5 * 2 * self.wide))  # 0.2s of silence: Bluetooth swallows the very start
                 p.stdin.flush()
             except OSError:
                 pass
@@ -394,7 +434,7 @@ class Speaker:
                 self.proc, self.problem = p, None
                 self.until = time.time()
                 return True
-            if attempt < 2:
+            if attempt < 2 and self.wide == 1:
                 self.connect()
         self.problem = "The speaker isn't connected. Is it switched on?"
         log(self.problem)
@@ -412,7 +452,12 @@ class Speaker:
 
     def play(self, pcm):
         s = np.frombuffer(pcm, dtype="<i2").astype(np.float32) * self.gain()
-        self.proc.stdin.write(s.astype("<i2").tobytes())
+        s = s.astype("<i2")
+        if self.wide > 1:  # left and right only: on a PS5 controller, channels 3 and 4 are its vibration motors
+            both = np.zeros((len(s), self.wide), dtype="<i2")
+            both[:, 0] = both[:, 1] = s
+            s = both
+        self.proc.stdin.write(s.tobytes())
         self.proc.stdin.flush()
         self.until = max(self.until, time.time()) + len(pcm) / RATE / 2
 
@@ -437,6 +482,28 @@ class Speaker:
             p.kill()
 
 
+def mic_test(voice, seconds=6):
+    """Record from the plugged-in mic, say how loud it was, and play it back."""
+    card = next((c for c in sound_cards() if c["mic"]), None)
+    if not card:
+        return {"error": "No USB mic found. Plug the controller in with a cable that carries data, not a charge-only one."}
+    set_levels(card["id"], 90, capture=True)
+    r = subprocess.run(["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-d", str(seconds), "-D", f"plughw:CARD={card['id']},DEV=0"], capture_output=True, timeout=seconds + 10)
+    a = np.frombuffer(r.stdout[:len(r.stdout) // 2 * 2], dtype="<i2").astype(np.float32)[RATE // 4:]  # skips the click at the start
+    if len(a) < RATE:
+        return {"error": "The mic didn't record.", "details": r.stderr.decode(errors="replace")[-300:]}
+    parts = np.array([np.sqrt(np.mean((x - x.mean()) ** 2)) for x in np.array_split(a, max(1, len(a) // 2400))]) + 1
+    db = lambda x: round(float(20 * np.log10(x / 32768)), 1)
+    speech, room = np.percentile(parts, 90), np.percentile(parts, 10)
+    clear = db(speech) - db(room)
+    verdict = "silent: is the mute button lit?" if db(speech) < -65 else "clear" if clear >= 20 else "usable" if clear >= 12 else "too faint against the background noise"
+    boost = min(12000 / max(1.0, float(np.percentile(np.abs(a), 99.5))), 40)
+    voice.recording = (np.clip(a * boost, -32000, 32000)).astype("<i2").tobytes()
+    voice.speak([RECORDING], wait=True)
+    return {"mic": card["name"], "speech_db": db(speech), "room_db": db(room), "difference_db": round(clear, 1), "verdict": verdict}
+
+
+RECORDING = "(recording)"  # stands for the last mic test in the talking queue
 WHOLE = object()  # marks the end of one piece of speech
 
 
@@ -449,6 +516,7 @@ class Voice:
         self.jobs = queue.Queue()
         self.gen = 0  # goes up on every stop: anything started before it is out of date
         self.talking = False
+        self.recording = None
         self.coming = False  # speech is being fetched right now
         self.slow = 0  # times the internet fell behind while talking
         self.cut_short = 0  # times Azure's sound stopped early and had to be fetched again
@@ -502,6 +570,11 @@ class Voice:
                         break
                     self.coming = True
                     try:
+                        if text is RECORDING and self.recording:
+                            b, self.recording = self.recording, None
+                            for i in range(0, len(b), 9600):
+                                put(b[i:i + 9600])
+                            continue
                         self.render(text, tone, put, stopped)
                     finally:
                         self.coming = False
@@ -639,6 +712,9 @@ def batches(pieces, hungry=lambda: True, enough=lambda: 160):
             if hold and (p is FLUSH or (hungry() and not first)):
                 yield tone, hold
                 first, hold = False, ""
+            continue
+        if p is RECORDING:
+            yield None, p
             continue
         tag = TAG.match(p.lstrip())
         if tag:
@@ -986,7 +1062,7 @@ def serve(st, voice, brain):
             return False
 
         def status(self):
-            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps, "internet_waits": voice.slow, "cut_short": voice.cut_short,
+            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "output": st.get("output", "bluetooth"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps, "internet_waits": voice.slow, "cut_short": voice.cut_short,
                     "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
 
         def do_GET(self):
@@ -1005,6 +1081,20 @@ def serve(st, voice, brain):
                 if self.path == "/volume":
                     v = brain.volume(float(b["set"]) if "set" in b else st.get("volume", 60) + float(b.get("change", 0)))
                     return self.reply(200, {"volume": v})
+                if self.path == "/output":
+                    cards = [x for x in sound_cards() if x["out"]]
+                    want = str(b.get("to", "")).strip().lower()
+                    if want == "bluetooth":
+                        st.set(output="bluetooth")
+                    elif want:
+                        hit = next((x for x in cards if want in ("wire", "wired", "usb") or want in f"{x['id']} {x['name']}".lower()), None)
+                        if not hit:
+                            return self.reply(200, {"error": f"Nothing called '{want}' is plugged in.", "plugged_in": [x["name"] for x in cards]})
+                        set_levels(hit["id"], 60)
+                        st.set(output=hit["id"])
+                    return self.reply(200, {"output": st.get("output", "bluetooth"), "plugged_in": [f"{x['id']}: {x['name']}{' (has a mic)' if x['mic'] else ''}" for x in cards]})
+                if self.path == "/mic":
+                    return self.reply(200, mic_test(voice))
                 if self.path == "/timer":
                     s = float(b.get("seconds", 0))
                     if not 1 <= s <= 86400:
@@ -1095,14 +1185,16 @@ def command(args):
             print(f"[{t}]")
             command(["say", f"[{t}] Right, that's sorted. You've got nothing on tonight, so… fancy an early finish?"])
         return
-    body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}}.get(verb)
+    body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}, "output": {"to": rest}, "mic": {}}.get(verb)
     if verb == "volume":
         body = {"change" if rest[:1] in "+-" else "set": float(rest)} if rest else None
-    if verb not in ("ask", "say", "stop", "volume", "status") or (verb in ("ask", "say") and not rest):
-        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo status')
+    if verb not in ("ask", "say", "stop", "volume", "status", "output", "mic") or (verb in ("ask", "say") and not rest):
+        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo output          where the sound goes (apollo output controller / bluetooth)\napollo mic             test the plugged-in mic\napollo status')
     url = f"http://127.0.0.1:{os.environ.get('VOICE_SPEAKER_PORT', 4518)}/{'status' if body is None else verb}"
     req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {st.get('token')}", "Content-Type": "application/json"})
     t = time.time()
+    if verb == "mic":
+        print("Recording for 6 seconds: talk now. Then it plays back.")
     try:
         with urllib.request.urlopen(req, timeout=240) as r:
             out = json.load(r)
