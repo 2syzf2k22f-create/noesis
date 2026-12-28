@@ -1,6 +1,6 @@
 // AI backends. Today: Claude Code headless on the Pro plan. Swap in an API backend later
 // by implementing the same interface.
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -35,9 +35,17 @@ export type RunOpts = {
   permissionMode?: "acceptEdits";
   /** Pictures sent with the question (data URLs): passed to Claude as image content. */
   images?: string[];
+  /** How much Claude thinks first. Low for spoken replies: Haiku can't turn thinking off, only down. */
+  effort?: "low" | "medium" | "high";
+  /** A Claude started earlier with warm() and the same model, system prompt and tools: it answers without the start-up wait. */
+  ready?: Ready | null;
 };
+export type Ready = { child: ChildProcessWithoutNullStreams; key: string; at: number };
+const keyOf = (o: RunOpts) => JSON.stringify([o.model, o.system, o.mcpConfig, o.web, o.effort]);
 export interface Backend {
   name: string;
+  /** Start Claude now and leave it waiting for its question. */
+  warm(o: Omit<RunOpts, "prompt">): Ready;
   run(o: RunOpts): Promise<RunResult>;
 }
 
@@ -75,9 +83,8 @@ export function resolveClaude() {
 
 /** Defer MCP tool definitions (Claude Code tool search). NOESIS_TOOL_SEARCH=0 turns it off. */
 const TOOL_SEARCH = process.env.NOESIS_TOOL_SEARCH !== "0";
-export const claudeCode = (bin = resolveClaude()): Backend => ({
-  name: "claude-code",
-  run(o) {
+export const claudeCode = (bin = resolveClaude()): Backend => {
+  const start = (o: RunOpts, structured: boolean) => {
     mkdirSync(SANDBOX, { recursive: true });
     const args = [
       "-p", "--model", o.model,
@@ -90,19 +97,34 @@ export const claudeCode = (bin = resolveClaude()): Backend => ({
       "--tools", [...new Set([...(o.builtins ?? []), ...(o.web ? ["WebSearch", "WebFetch"] : []), ...(o.mcpConfig && TOOL_SEARCH ? ["ToolSearch"] : [])].map((b) => b.replace(/\(.*$/, "")))].join(","),
       "--strict-mcp-config",
     ];
-    // with images, the question goes in as a structured message (text + pictures) on stdin
-    const imgs = (o.images ?? []).map((d) => /^data:(image\/[a-z]+);base64,(.+)$/.exec(d)).filter((m): m is RegExpExecArray => !!m);
-    if (imgs.length) args.push("--input-format", "stream-json");
+    // with images (or when it starts before the question exists), the question goes in as a structured message on stdin
+    if (structured) args.push("--input-format", "stream-json");
+    if (o.effort) args.push("--effort", o.effort);
     const allowed = [...(o.mcpConfig ? ["mcp__noesis", ...(TOOL_SEARCH ? ["ToolSearch"] : [])] : []), ...(o.builtins ?? []), ...(o.web ? ["WebSearch", "WebFetch"] : [])];
     if (o.mcpConfig) args.push("--mcp-config", o.mcpConfig);
     if (allowed.length) args.push("--allowedTools", ...allowed);
     if (o.permissionMode) args.push("--permission-mode", o.permissionMode);
     // belt and braces: Apollo jobs never get Claude Code's own file, shell or agent tools
     if (!o.builtins?.length) args.push("--disallowedTools", "Bash", "Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", ...(o.web ? [] : ["WebFetch", "WebSearch"]), "Task", "TodoWrite");
+    // never through a shell (see resolveClaude)
+    return spawn(bin, args, { cwd: o.cwd ?? SANDBOX, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true, env: { ...process.env, ...(TOOL_SEARCH ? { ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? "auto:5" } : {}) } }) as ChildProcessWithoutNullStreams;
+  };
+  return {
+  name: "claude-code",
+  warm(o) {
+    const child = start({ ...o, prompt: "" }, true);
+    child.on("error", () => {}); // it's checked again before it's used
+    child.stdin.on("error", () => {});
+    return { child, key: keyOf({ ...o, prompt: "" }), at: Date.now() };
+  },
+  run(o) {
+    const imgs = (o.images ?? []).map((d) => /^data:(image\/[a-z]+);base64,(.+)$/.exec(d)).filter((m): m is RegExpExecArray => !!m);
+    const ready = o.ready && o.ready.key === keyOf(o) && o.ready.child.exitCode === null && !o.ready.child.killed && o.ready.child.stdin.writable ? o.ready.child : null;
+    if (o.ready && !ready) o.ready.child.kill();
+    const structured = !!ready || imgs.length > 0;
 
     return new Promise((resolve, reject) => {
-      // never through a shell (see resolveClaude)
-      const child = spawn(bin, args, { cwd: o.cwd ?? SANDBOX, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true, env: { ...process.env, ...(TOOL_SEARCH ? { ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? "auto:5" } : {}) } });
+      const child = ready ?? start(o, structured);
       const res: RunResult = { text: "", model: o.model, tokensIn: 0, tokensOut: 0, isError: false, rateLimited: null, plan: null };
       let limitSeen: { resetsAt: number | null } | null = null;
       let buf = "", errBuf = "", turnText = "";
@@ -158,10 +180,11 @@ export const claudeCode = (bin = resolveClaude()): Backend => ({
         if (!res.rateLimited && /usage limit|rate limit|limit reached/i.test(res.text) && res.isError) res.rateLimited = { resetsAt: null };
         resolve(res);
       });
-      if (imgs.length) {
+      if (structured) {
         const content = [...imgs.map((m) => ({ type: "image", source: { type: "base64", media_type: m[1], data: m[2] } })), { type: "text", text: o.prompt }];
         child.stdin.end(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
       } else child.stdin.end(o.prompt);
     });
   },
-});
+  };
+};

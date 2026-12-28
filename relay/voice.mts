@@ -3,7 +3,7 @@
 //   GET  /budget               -> {used, limit}: characters of the free Azure allowance used this month
 //   POST /usage  {items:[...]} -> records what was spoken (Stats > Apollo voice)
 import { createServer, type ServerResponse } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { nowIso, type Row, type Store } from "../src/core/store";
 import { getVoiceStats, logVoice, type Engine } from "../src/core/voiceUsage";
@@ -24,13 +24,13 @@ export const voiceFinal = (jobId: string, t: string) => { const l = live.get(job
 
 async function voiceChat(s: Store, text: string) {
   // carry on the last spoken chat if it was recent, otherwise start a new one
-  const last = (await s.list("jobs", { eq: { kind: "apollo" }, order: { col: "created_at", asc: false }, limit: 30 })).find((j) => j.input?.source === "voice");
+  const last = (await s.list("jobs", { eq: { kind: "apollo" }, order: { col: "created_at", asc: false }, limit: 15, select: ["input", "created_at"] })).find((j) => j.input?.source === "voice");
   const conv = last ? await s.get("conversations", String(last.input.conversation_id)) : null;
   if (conv && !conv.deleted_at && Date.now() - Date.parse(conv.updated_at ?? conv.created_at) < SAME_CHAT_MS) return conv;
   return s.insert("conversations", { title: `🔊 ${text.length > 44 ? `${text.slice(0, 43)}…` : text}`, pinned: false, deleted_at: null, updated_at: nowIso() });
 }
 
-export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, log: (...a: unknown[]) => void) {
+export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, log: (...a: unknown[]) => void, nextId: () => string | undefined = () => undefined) {
   if (token().length < 24) return null;
   const want = Buffer.from(token());
   let asking: Promise<void> = Promise.resolve();
@@ -51,7 +51,7 @@ export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, l
       if (req.method === "POST" && req.url === "/ask") {
         const text = String(b.text ?? "").trim().slice(0, 4000);
         if (!text) return json(400, { error: "empty" });
-        const mine = asking.then(() => ask(store, run, text, res, log)); // one question at a time
+        const mine = asking.then(() => ask(store, run, text, res, log, nextId())); // one question at a time
         asking = mine.catch(() => {});
         return void (await mine);
       }
@@ -66,14 +66,17 @@ export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, l
   return server;
 }
 
-async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void) {
+async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID()) {
   const send = (o: unknown) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(o)}\n`); };
   res.writeHead(200, { "content-type": "application/x-ndjson" });
   const conv = await voiceChat(s, text);
-  const msg = await s.insert("messages", { conversation_id: conv.id, role: "user", content: text });
-  await s.update("conversations", conv.id, { updated_at: nowIso() });
+  const msgId = randomUUID(), input = { source: "voice", conversation_id: conv.id, message_id: msgId, text, model_pref: "auto", mode: "chat" };
   // already "running": it goes straight to Claude instead of joining the queue behind other jobs
-  const job = await s.insert("jobs", { kind: "apollo", status: "running", started_at: nowIso(), conversation_id: conv.id, ui_actions: [], output: null, input: { source: "voice", conversation_id: conv.id, message_id: msg.id, text, model_pref: "auto", mode: "chat" } });
+  const [job] = await Promise.all([
+    s.insert("jobs", { id: jobId, kind: "apollo", status: "running", started_at: nowIso(), conversation_id: conv.id, ui_actions: [], output: null, input }),
+    s.insert("messages", { id: msgId, conversation_id: conv.id, role: "user", content: text }),
+    s.update("conversations", conv.id, { updated_at: nowIso() }),
+  ]);
   const mine: Listener = { text: (t) => send({ text: t }), thinking: () => send({ thinking: true }) };
   live.set(job.id, mine);
   try { await run(job); } finally { live.delete(job.id); }
@@ -82,6 +85,40 @@ async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res
   else { log("voice question failed:", end?.error); send({ error: end?.output?.rate_limited ? "limit" : "failed", retry_at: end?.output?.retry_at ?? null }); }
   res.end();
 }
+
+const LONGEST = 700; // characters: past this the rest is easier to read than to listen to
+/** What to say of a reply that was written for a screen. Only ever grows as the reply grows, so nothing is said twice. */
+export function sayable(t: string, done = false) {
+  const plain = t.replace(/```[\s\S]*?(```|$)/g, "\n").replace(/^\s*\|.*$/gm, "").replace(/\$\$[\s\S]*?(\$\$|$)/g, " ");
+  if (plain.length <= LONGEST) return { text: plain, done };
+  const cut = plain.slice(0, LONGEST), end = Math.max(...[". ", "! ", "? ", ".\n", "\n"].map((x) => cut.lastIndexOf(x)));
+  return { text: `${plain.slice(0, end > 200 ? end + 1 : LONGEST).trimEnd()}\nThe rest is on your screen.`, done: true };
+}
+
+/** Reads a typed reply (Noesis or Apollo Browser) out on the Pi's speaker as it's written, when Reg has switched that on. */
+export function aloud(s: Store) {
+  if (token().length < 24) return null;
+  const id = randomUUID(), began = Date.now();
+  let next: { text: string; done: boolean } | null = null, sending = false, finished = false;
+  const pump = async () => {
+    if (sending) return;
+    sending = true;
+    while (next) { const n = next; next = null; await speaker("/feed", { id, ...n }).catch(() => null); }
+    sending = false;
+  };
+  // the Stop button in Noesis: checked while it's talking
+  const watch = setInterval(async () => {
+    const row = await s.get("settings", "speaker").catch(() => null);
+    if (Date.parse(row?.data?.stop_at ?? "") > began) { finished = true; next = null; clearInterval(watch); await speaker("/stop", {}); return; }
+    if (Date.now() - began > 6 * 60_000) return clearInterval(watch);
+    if (finished && !sending && Date.now() - last > 4000 && !(await speaker("/status").catch(() => null))?.talking) clearInterval(watch);
+  }, 1000);
+  let last = Date.now();
+  const give = (t: string, done: boolean) => { if (finished) return; const x = sayable(t, done); finished = x.done; last = Date.now(); next = x; void pump(); };
+  return { text: (t: string) => give(t, false), end: (t: string) => give(t, true) };
+}
+/** Is reading browser replies out switched on? (Set in Noesis, so the browser itself needs no change.) */
+export const browserAloud = async (s: Store) => (await s.get("settings", "speaker").catch(() => null))?.data?.browser === true;
 
 /** Apollo's control over its own speaker. Only offered on the machine that has one. */
 async function speaker(path: string, body?: object) {

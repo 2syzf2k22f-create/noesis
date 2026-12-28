@@ -18,7 +18,10 @@ const until = (sec: number) => new Date(sec * 1000).toLocaleString("en-GB", { we
 
 /** Relay status, plan usage, and the action log with Undo/rollback. */
 export function ApolloPanel() {
-  const { status, refreshStatus, changes, undoApollo, voice, setSpeak } = useApollo();
+  const { status, refreshStatus, changes, undoApollo, voice, setSpeak, piSpeaker, setPiSpeaker } = useApollo();
+  const [pi, setPi] = useState<{ available: boolean; browser: boolean } | null>(null);
+  useEffect(() => { fetch("/api/speaker").then((r) => (r.ok ? r.json() : null)).then(setPi).catch(() => {}); }, []);
+  const setBrowserSpeaker = async (browser: boolean) => { const r = await fetch("/api/speaker", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ browser }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null); if (r) setPi((p) => p && { ...p, browser: r.browser }); };
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [voiceName, setVoiceName] = useState("");
   const [az, setAz] = useState<{ configured: boolean; voices: { id: string; name: string; note: string }[] } | null>(null);
@@ -84,6 +87,9 @@ export function ApolloPanel() {
             <option value="always">always</option><option value="voice">only when I talk</option><option value="never">never</option>
           </select>
         </div>
+        <label className={s.kv}><span>Speak on the Pi (messages from this device)</span><input type="checkbox" checked={piSpeaker} onChange={(e) => setPiSpeaker(e.target.checked)} /></label>
+        <label className={s.kv}><span>Speak on the Pi (Apollo Browser)</span><input type="checkbox" disabled={!pi} checked={!!pi?.browser} onChange={(e) => void setBrowserSpeaker(e.target.checked)} /></label>
+        {pi && !pi.available && <p className={s.note}>The Pi&apos;s speaker isn&apos;t answering right now.</p>}
         {az?.configured ? (
           <div className={s.kv}>
             <select value={azV} onChange={(e) => { setAzV(e.target.value); setAzureVoice(e.target.value); }}>

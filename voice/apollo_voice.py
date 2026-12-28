@@ -4,6 +4,7 @@
 Runs as its own service (see setup.sh). It takes orders on 127.0.0.1 only, with a token:
   POST /ask {text}   ask Apollo and speak the answer as it arrives   POST /say {text}   speak a line
   POST /stop {}      stop talking                                    POST /volume {set|change}
+  POST /feed {id, text, done}   read out a reply typed elsewhere, as it grows (Noesis, Apollo Browser)
   GET  /status
 Azure makes the voice; if it can't (offline, limit reached) the backup voice on the Pi takes over.
 """
@@ -666,6 +667,8 @@ class Brain:
         self.st, self.voice, self.relay = st, voice, relay
         self.timers = Timers(st, voice)
         self.filler = Filler()
+        self.feed_lock, self.feed_ready = threading.Lock(), threading.Event()
+        self.feed_id, self.feed_q, self.feed_old = None, None, collections.deque(maxlen=50)
         threading.Thread(target=self.warm, daemon=True).start()
 
     def warm(self):
@@ -738,13 +741,13 @@ class Brain:
             return f"{say_duration(left[0]).capitalize()} left." if left else "There's no timer running."
         return None
 
-    def events(self, text, pause=0.35):
+    def events(self, source, pause=0.35):
         """Apollo's reply as it comes in, with None whenever nothing has arrived for a moment (and every moment until it does)."""
         q = queue.Queue()
 
         def read():
             try:
-                for ev in self.relay.ask(text):
+                for ev in source:
                     q.put(ev)
                 q.put(StopIteration)
             except Exception as e:
@@ -771,13 +774,40 @@ class Brain:
             if q:
                 self.voice.speak([q])
             return {"text": q, "instant": True}
+        return self.answer(self.relay.ask(text), self.filler.kind(text), on_text)
+
+    def feed(self, key, text, done):
+        """A reply being typed on a screen somewhere: say it as it grows. A new one replaces whatever was being said."""
+        with self.feed_lock:
+            if key != self.feed_id:
+                if key in self.feed_old:
+                    return
+                self.voice.stop()
+                self.feed_old.append(key)
+                self.feed_id, self.feed_q = key, queue.Queue()
+                source = iter(lambda q=self.feed_q: q.get(timeout=180), None)
+                threading.Thread(target=self.follow, args=(source,), daemon=True).start()
+                self.feed_ready.wait(2)
+                self.feed_ready.clear()
+            self.feed_q.put({"text": text, "done": done})
+            if done:
+                self.feed_q.put(None)
+
+    def follow(self, source):
+        try:
+            self.answer(source, None)
+        except queue.Empty:  # it never finished: whatever was said was said
+            pass
+
+    def answer(self, source, kind, on_text=None):
+        """Speak a reply that's still being written. kind picks what to say while waiting (None = say nothing)."""
         pieces, final = queue.Queue(), {"text": ""}
         self.voice.speak(iter(pieces.get, StopIteration))
         gen = self.voice.gen
+        self.feed_ready.set()
         seen, sent, said_any, flushed = "", 0, False, False
         t0 = time.time()
-        kind = self.filler.kind(text)
-        fill_at, fills = t0 + Filler.WAIT[kind], 0
+        fill_at, fills = t0 + Filler.WAIT.get(kind, 1e9), 0
 
         def push(whole, last=False):
             nonlocal seen, sent, said_any
@@ -795,7 +825,7 @@ class Brain:
                 pieces.put(None)
 
         try:
-            for ev in self.events(text):
+            for ev in self.events(source):
                 if ev is None:  # it's gone quiet, probably looking something up: say any finished sentence now
                     if self.voice.gen != gen:
                         continue
@@ -826,6 +856,8 @@ class Brain:
                     final["text"] = ev["text"]
                     if on_text:
                         on_text(ev["text"])
+        except queue.Empty:
+            pass
         except (OSError, ValueError) as e:
             log("couldn't reach Apollo:", e)
             final["error"] = "unreachable"
@@ -889,6 +921,9 @@ def serve(st, voice, brain):
                         return self.reply(400, {"error": "a timer can be 1 second to 24 hours"})
                     brain.timers.add(s)
                     return self.reply(200, {"timer": say_duration(s)})
+                if self.path == "/feed":
+                    brain.feed(str(b["id"]), str(b.get("text", ""))[:4000], bool(b.get("done")))
+                    return self.reply(200, {"ok": True})
                 text = str(b.get("text", "")).strip()[:4000]
                 if self.path in ("/say", "/ask") and not text:
                     return self.reply(400, {"error": "nothing to say"})

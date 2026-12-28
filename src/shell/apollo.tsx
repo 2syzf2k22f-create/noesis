@@ -68,6 +68,10 @@ type Ctx = {
   draft: string;
   voice: { speak: SpeakPref; wake: boolean; stt: boolean };
   setSpeak: (p: SpeakPref) => void;
+  /** Replies come out of the Pi's speaker instead of this device (kept per device, off by default). */
+  piSpeaker: boolean; setPiSpeaker: (on: boolean) => void;
+  /** The Pi is probably still talking, so offer Stop. */
+  piTalking: boolean;
   setWake: (on: boolean) => void;
   paletteOpen: boolean;
   setPaletteOpen: (o: boolean) => void;
@@ -94,6 +98,7 @@ export type SpeakPref = "voice" | "always" | "never";
 const ApolloCtx = createContext<Ctx | null>(null);
 const SPEAK_KEY = "noesis.speak";
 const WAKE_KEY = "noesis.wake";
+const PI_KEY = "noesis.pispeaker";
 
 const VERBS = /^(please\s+)?(open|go to|goto|show|switch to|use|pull up|set (the )?(theme|style) to|theme|style)\s+(the\s+|my\s+)?/;
 const CHAT_KEY = "noesis.chat";
@@ -125,6 +130,9 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
   const runId = useRef(0);
   const [draft, setDraft] = useState("");
   const [speakPref, setSpeakPref] = useState<SpeakPref>("always");
+  const [piSpeaker, setPiState] = useState(false);
+  const [piTalking, setPiTalking] = useState(false);
+  const piTimer = useRef(0);
   const [wake, setWakeState] = useState(false);
   const [stt, setStt] = useState(false);
   const listener = useRef<Listener | null>(null);
@@ -136,8 +144,9 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const sp = ls.get(SPEAK_KEY) as SpeakPref | null;
-    const wk = ls.get(WAKE_KEY) === "1";
+    const wk = ls.get(WAKE_KEY) === "1", pi = ls.get(PI_KEY) === "1";
     queueMicrotask(() => {
+      setPiState(pi);
       setStt(sttSupported());
       if (sp === "voice" || sp === "always" || sp === "never") setSpeakPref(sp);
       setWakeState(wk);
@@ -145,6 +154,9 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     if (ttsSupported()) { pickVoice(); speechSynthesis.onvoiceschanged = () => pickVoice(); }
   }, []);
   const setSpeak = useCallback((p: SpeakPref) => { setSpeakPref(p); ls.set(SPEAK_KEY, p); }, []);
+  const setPiSpeaker = useCallback((on: boolean) => { setPiState(on); ls.set(PI_KEY, on ? "1" : "0"); }, []);
+  /** Rough guess at how long the Pi will be talking (it can't tell this page itself). */
+  const piTalk = useCallback((text: string) => { setPiTalking(true); window.clearTimeout(piTimer.current); piTimer.current = window.setTimeout(() => setPiTalking(false), 5000 + Math.min(700, text.length) * 75); }, []);
   const setWake = useCallback((on: boolean) => { setWakeState(on); ls.set(WAKE_KEY, on ? "1" : "0"); }, []);
 
   useEffect(() => { stateRef.current = orbState; }, [orbState]);
@@ -205,8 +217,9 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     speaker.current = null;
     walkSpeaker.current?.cancel();
     if (ttsSupported()) speechSynthesis.cancel();
+    if (piTalking) { setPiTalking(false); window.clearTimeout(piTimer.current); void fetch("/api/speaker", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stop: true }) }).catch(() => {}); }
     setState((st) => (st === "speaking" ? "idle" : st));
-  }, []);
+  }, [piTalking]);
   // walkthrough steps are read aloud (unless voice is off)
   const walkSpeaker = useRef<ReturnType<typeof createSpeaker> | null>(null);
   useEffect(() => {
@@ -220,10 +233,10 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
   }, [speakPref]);
   // Esc stops talking
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && stateRef.current === "speaking") stopSpeaking(); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && (stateRef.current === "speaking" || piTalking)) stopSpeaking(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [stopSpeaking]);
+  }, [stopSpeaking, piTalking]);
 
   const startListening = useCallback((untilStopped = false) => {
     if (listener.current) return;
@@ -359,6 +372,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
       keywords: [`speak ${p}`, p === "never" ? "mute" : p === "always" ? "unmute" : "voice replies"],
       done: p === "never" ? "I won't read replies aloud." : p === "always" ? "I'll read every reply aloud." : "I'll speak when you talk to me.", run: () => setSpeak(p),
     })),
+    ...[true, false].map((on) => ({ id: `pi:${on}`, group: "Voice", label: `Speak on the Pi: ${on ? "on" : "off"}`, icon: "orb" as IconName, keywords: [`pi speaker ${on ? "on" : "off"}`, `speak on the pi ${on ? "on" : "off"}`], done: on ? "Replies from this device will come out of the Pi's speaker." : "The Pi will stay quiet for messages from this device.", run: () => setPiSpeaker(on) })),
     { id: "wake:on", group: "Voice", label: "Wake word on (\"Apollo\")", icon: "orb", keywords: ["wake word on", "hey apollo"], done: "Say \"Apollo\" any time this page is open.", run: () => setWake(true) },
     { id: "wake:off", group: "Voice", label: "Wake word off", icon: "orb", keywords: ["wake word off"], done: "Wake word off.", run: () => setWake(false) },
     { id: "chat:new", group: "Apollo", label: "New chat", icon: "chats", keywords: ["new chat", "new conversation", "clear chat"], done: "New chat.", run: () => { openChat(null); router.push("/"); } },
@@ -381,7 +395,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
       id: `orb:${st}`, group: "Preview orb", label: `Orb: ${st}`, icon: "orb",
       keywords: [`orb ${st}`], done: "", run: () => { setOrbState(st); },
     })),
-  ], [openChat, presets, router, setModel, setOrbState, setSpeak, setTheme, setWake]);
+  ], [openChat, presets, router, setModel, setOrbState, setPiSpeaker, setSpeak, setTheme, setWake]);
 
   const settle = useCallback((r: Reply, ms = 9000) => {
     const rr = { ...r, origin: r.origin !== undefined ? r.origin : originRef.current };
@@ -421,7 +435,8 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     if (micOn) stopMic();
     speaker.current?.cancel();
     const langMatch = mode === "conversation" ? /^Language: (\w+)\./.exec(text)?.[1] : undefined;
-    speaker.current = speak && (ttsSupported() || typeof Audio !== "undefined")
+    const onPi = piSpeaker && !langMatch; // her voice is English, so language practice stays on this device
+    speaker.current = speak && !onPi && (ttsSupported() || typeof Audio !== "undefined")
       ? createSpeaker({
           lang: langMatch,
           onStart: () => setState("speaking"),
@@ -438,6 +453,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
       if (quick?.answer && my === runId.current) {
         setState("speaking");
         speaker.current?.feed(quick.answer, true);
+        if (onPi) { piTalk(quick.answer); void fetch("/api/speaker", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ say: quick.answer }) }).catch(() => {}); }
         if (!speaker.current) later(1500, () => setState("idle"));
         return settle({ text: quick.answer, model: "instant", ask: text }, 30_000);
       }
@@ -446,7 +462,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     if (!images.length && wantsScreenshot(text)) { const shot = await screenshot(); if (shot) images = [shot]; }
     const res = await fetch("/api/ask", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, model: m, mode, thread, conversationId: room?.space ? room.conversationId ?? null : thread ? null : ls.get(CHAT_KEY), space: room?.space, context: room?.context, autoThread: room?.space ? false : undefined, screen: screenContext.snapshot(), images, files }),
+      body: JSON.stringify({ text, model: m, mode, thread, conversationId: room?.space ? room.conversationId ?? null : thread ? null : ls.get(CHAT_KEY), space: room?.space, context: room?.context, autoThread: room?.space ? false : undefined, screen: screenContext.snapshot(), images, files, speaker: onPi }),
     }).then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => ({})) })).catch(() => null);
 
     if (!res || !res.ok) {
@@ -468,8 +484,8 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     for (let i = 0; i < 2400 && my === runId.current; i++) {
       await sleep(i < 20 ? 400 : 900);
       const j = await fetch(`/api/jobs/${res.body.jobId}`).then((r) => r.json()).catch(() => null);
-      if (!j || my !== runId.current) continue;
-      (j.ui as UiAction[]).forEach((u, k) => {
+      if (!j?.status || my !== runId.current) continue; // a failed check: try again, don't give up on the reply
+      ((j.ui ?? []) as UiAction[]).forEach((u, k) => {
         const key = `${k}`;
         if (seen.has(key)) return;
         seen.add(key);
@@ -483,6 +499,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
         setState("speaking");
         setReply({ text: t, pending: true, ask: text, model: family(j.output?.model) });
         speaker.current?.feed(t);
+        if (onPi) piTalk(t);
       }
       if (j.status === "rate_limited") {
         const at = j.retryAt ? new Date(j.retryAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "soon";
@@ -494,6 +511,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
         if (j.output?.actions) setChanges((c) => c + 1);
         setState("speaking");
         const words = (j.output?.text ?? "").split(/\s+/).length;
+        if (onPi) piTalk(j.output?.text ?? "");
         if (speaker.current) speaker.current.feed(j.output?.text ?? "", true);
         else later(Math.min(9000, 1200 + words * 260), () => setState("idle"));
         refreshStatus();
@@ -504,7 +522,7 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
         return settle({ text: j.error ?? "Something went wrong.", tone: "error", ask: text });
       }
     }
-  }, [applyUi, clearTimers, micOn, openChat, refreshStatus, settle, stopMic]);
+  }, [applyUi, clearTimers, micOn, openChat, piSpeaker, piTalk, refreshStatus, settle, stopMic]);
 
   const submit = useCallback((text: string, opts?: SubmitOpts) => {
     const q = text.toLowerCase().trim().replace(/[.!?]+$/, "");
@@ -536,9 +554,9 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     () => ({
       orbState, setOrbState, getLevel, reply, micError, actions, runAction, submit, toggleMic, paletteOpen, setPaletteOpen,
       model, setModel, chatId, openChat, activeConv, notice, setVoiceTarget, stopSpeaking, status, refreshStatus, changes, undoApollo,
-      startListening, stopListening, draft, voice: { speak: speakPref, wake, stt }, setSpeak, setWake,
+      startListening, stopListening, draft, voice: { speak: speakPref, wake, stt }, setSpeak, setWake, piSpeaker, setPiSpeaker, piTalking,
     }),
-    [orbState, setOrbState, getLevel, reply, micError, actions, runAction, submit, toggleMic, paletteOpen, model, setModel, chatId, openChat, activeConv, notice, setVoiceTarget, stopSpeaking, status, refreshStatus, changes, undoApollo, startListening, stopListening, draft, speakPref, wake, stt, setSpeak, setWake],
+    [orbState, setOrbState, getLevel, reply, micError, actions, runAction, submit, toggleMic, paletteOpen, model, setModel, chatId, openChat, activeConv, notice, setVoiceTarget, stopSpeaking, status, refreshStatus, changes, undoApollo, startListening, stopListening, draft, speakPref, wake, stt, setSpeak, setWake, piSpeaker, setPiSpeaker, piTalking],
   );
   return <ApolloCtx.Provider value={value}>{children}</ApolloCtx.Provider>;
 }

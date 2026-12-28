@@ -1,6 +1,6 @@
 import { dayView } from "./day";
 import { todayUk } from "./schoolWeek";
-import type { Store } from "./store";
+import type { ListOpts, Row, Store } from "./store";
 
 /** Tone tags are only for the voice: they never reach the saved chat. */
 export const TONE_TAG = /\[(?:friendly|cheerful|excited|hopeful|gentle|whispering|normal)\]\s*/gi;
@@ -13,7 +13,10 @@ export async function voiceDays(store: Store, text: string) {
   const plus = (n: number) => new Date(noon + n * 864e5).toISOString().slice(0, 10);
   const named = ["sun", "mon", "tues", "wednes", "thurs", "fri", "satur"].flatMap((d, i) => (new RegExp(`\\b${d}day`, "i").test(text) ? [plus((i - new Date(noon).getUTCDay() + 7) % 7 || 7)] : []));
   const dates = [...new Set([today, plus(1), ...named])].slice(0, 4);
-  const days = await Promise.all(dates.map((d) => dayView(store, d)));
+  // the same lists serve every date: load each one once
+  const once = new Map<string, Promise<Row[]>>();
+  const memo = Object.assign(Object.create(store) as Store, { list: (t: string, o?: ListOpts) => { const k = t + JSON.stringify(o ?? {}); if (!once.has(k)) once.set(k, store.list(t, o)); return once.get(k)!; } });
+  const days = await Promise.all(dates.map((d) => dayView(memo, d)));
   return `<days note="already looked up just now with get_day: don't call it again for these dates">\n${JSON.stringify(days)}\n</days>\n\n`;
 }
 
