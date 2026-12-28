@@ -374,8 +374,8 @@ class Speaker:
 
     def idle(self):
         """A pause in the talking: keep the link fed with silence, so it never runs dry and clicks."""
-        if self.until - time.time() < 0.5:
-            self.play(bytes(RATE // 5 * 2))
+        if self.until - time.time() < 0.3:
+            self.play(bytes(RATE // 10 * 2))
 
     def finish(self):
         """Let what's queued play out."""
@@ -393,6 +393,9 @@ class Speaker:
             p.kill()
 
 
+WHOLE = object()  # marks the end of one piece of speech
+
+
 class Voice:
     """One talker: replies queue up, and stop() silences the current one and drops the rest."""
     def __init__(self, st, relay):
@@ -402,6 +405,9 @@ class Voice:
         self.jobs = queue.Queue()
         self.gen = 0  # goes up on every stop: anything started before it is out of date
         self.talking = False
+        self.coming = False  # speech is being fetched right now
+        self.slow = 0  # times the internet fell behind while talking
+        self.cut_short = 0  # times Azure's sound stopped early and had to be fetched again
         self.began = 0  # when the current or last reply started to be heard
         threading.Thread(target=self.loop, daemon=True).start()
 
@@ -435,56 +441,71 @@ class Voice:
 
     def talk(self, gen, pieces):
         stopped = lambda: gen != self.gen
-        sound = queue.Queue(maxsize=80)  # about 8 seconds ready ahead
+        sound = queue.Queue()  # no limit: sound is fetched as fast as it comes, never at playing speed
 
         def put(x):
-            while not stopped():
-                try:
-                    sound.put(x, timeout=0.2)
-                    return True
-                except queue.Full:
-                    pass
-            return False
+            if stopped():
+                return False
+            sound.put(x)
+            return True
 
         def make():
             try:
                 for tone, text in batches(pieces, lambda: sound.qsize() < 20, lambda: 160 if self.azure.busy() < 10 else 400):
+                    while sound.qsize() > 150 and not stopped():  # 15 seconds in hand is plenty
+                        time.sleep(0.2)
                     if stopped():
                         break
-                    self.render(text, tone, put, stopped)
+                    self.coming = True
+                    try:
+                        self.render(text, tone, put, stopped)
+                    finally:
+                        self.coming = False
+                        put(WHOLE)
             except Exception as e:
                 log("making speech failed:", repr(e))
             finally:
-                put(None)
+                sound.put(None)
 
         threading.Thread(target=make, daemon=True).start()
-        opened, early = False, []
-        try:
-            while not stopped():
-                try:
-                    b = sound.get(timeout=0.1)
-                except queue.Empty:
-                    if opened:
-                        self.speaker.idle()
-                    if opened or not early:
-                        continue
-                    b = b""  # only a short line so far: say it
-                if not opened and b and len(early) < 4:
-                    early.append(b)  # start with about half a second in hand, so a slow moment isn't heard
-                    continue
-                if b is None and not (opened or early):
-                    break
+        opened, held, filling = False, [], True
+
+        def release():
+            nonlocal opened, held, filling
+            if held:
                 if not opened:
                     if not self.speaker.open():
                         self.gen += 1  # nobody can hear it: don't use up the allowance
                         return
                     opened = self.talking = True
                     self.began = time.time()
-                    self.speaker.play(b"".join(early))
-                    early = []
+                for h in held:
+                    self.speaker.play(h)
+                held = []
+            filling = False
+
+        try:
+            while not stopped():
+                try:
+                    b = sound.get(timeout=0.05)
+                except queue.Empty:
+                    if opened and self.speaker.until - time.time() < 0.3:
+                        if self.coming and not filling:
+                            self.slow += 1  # the internet fell behind mid-sentence
+                            log("waiting for the internet mid-sentence")
+                        filling = True  # collect a proper cushion before going on: one short pause, not a stutter
+                        self.speaker.idle()
+                    continue
                 if b is None:
+                    release()
                     break
-                if b:
+                if b is WHOLE:
+                    release()
+                elif filling:
+                    held.append(b)
+                    if len(held) >= 10:  # a second in hand
+                        release()
+                else:
                     self.speaker.play(b)
         except OSError as e:
             if not stopped():
@@ -508,16 +529,38 @@ class Voice:
         whole, inside = [], self.azure.markup(text, voice, tone)
         if not self.usage.over(len(inside)):
             try:
-                for b in self.azure.stream(inside, stopped):
-                    b, odd = odd + b, b""
-                    if len(b) % 2:
-                        b, odd = b[:-1], b[-1:]
-                    got += len(b)
-                    whole.append(b)
-                    if not put(b):
+                for again in (False, True):
+                    skip = got  # fetching it a second time: carry on from where it stopped
+                    odd, failed = b"", None
+                    try:
+                        for b in self.azure.stream(inside, stopped):
+                            b, odd = odd + b, b""
+                            if len(b) % 2:
+                                b, odd = b[:-1], b[-1:]
+                            if skip:
+                                n = min(skip, len(b))
+                                skip, b = skip - n, b[n:]
+                                if not b:
+                                    continue
+                            got += len(b)
+                            whole.append(b)
+                            if not put(b):
+                                break
+                    except LimitReached:
+                        raise
+                    except Exception as e:
+                        failed = e
+                    # nobody speaks 20 characters a second: if it seems that fast, the end is missing
+                    if stopped() or (not failed and not (len(text) > 60 and got and len(text) / (got / RATE / 2) > 20)):
                         break
+                    if again:
+                        if not got:
+                            raise failed
+                        break
+                    self.cut_short += 1
+                    log(f"the sound stopped early ({got / RATE / 2:.1f}s of {len(text)} characters), fetching the rest:", failed)
                 if got:
-                    if not stopped():
+                    if not stopped() and not failed:
                         self.phrases.keep(voice, text, b"".join(whole), tone)
                     self.usage.add(engine, voice, text, got / RATE / 2, len(inside))
                     return
@@ -896,7 +939,7 @@ def serve(st, voice, brain):
             return False
 
         def status(self):
-            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps,
+            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps, "internet_waits": voice.slow, "cut_short": voice.cut_short,
                     "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
 
         def do_GET(self):

@@ -6,8 +6,16 @@ import type { ListOpts, Row, Store } from "./store";
 export const TONE_TAG = /\[(?:friendly|cheerful|excited|hopeful|gentle|whispering|normal)\]\s*/gi;
 
 const DAY_TALK = /\b(timetable|schedule|calendar|lessons?|today|tonight|tomorrow|this (?:morning|afternoon|evening)|free|busy|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|tues|wednes|thurs|fri|satur|sun)day|meeting|homework|what(?:'s| is| have i got) on|have i got|am i doing)\b/i;
+async function openHomework(store: Store) {
+  const today = todayUk(), day = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const rows = (await store.list("homework", { eq: { status: "to do" }, limit: 500 })).filter((h) => !h.deleted_at)
+    .map((h) => ({ id: h.id, title: h.title, subject: h.subject ?? null, due: h.due_at ? day(h.due_at) : null, minutes: h.my_minutes ?? null })).sort((a, b) => String(a.due ?? "9").localeCompare(String(b.due ?? "9")));
+  const overdue = rows.filter((h) => h.due && h.due < today), next = rows.filter((h) => !h.due || h.due >= today);
+  return `<homework today="${today}" note="every homework still marked to do, looked up just now: don't look it up again">\n${JSON.stringify({ coming_up: next.slice(0, 15), overdue_count: overdue.length, overdue: overdue.slice(-8) })}\n</homework>\n\n`;
+}
 /** Spoken questions about a day come with that day already looked up, which saves Apollo two trips (several seconds). */
 export async function voiceDays(store: Store, text: string) {
+  if (/\b(homeworks?|due|overdue|deadlines?|assignments?)\b/i.test(text)) return openHomework(store);
   if (!DAY_TALK.test(text)) return "";
   const today = todayUk(), noon = Date.parse(`${today}T12:00:00Z`);
   const plus = (n: number) => new Date(noon + n * 864e5).toISOString().slice(0, 10);

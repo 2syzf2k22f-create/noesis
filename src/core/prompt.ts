@@ -67,7 +67,7 @@ export const ESCALATE_RULE = `\n\nIf answering well needs careful reasoning, lon
 
 const HISTORY = 10;
 
-export async function buildUserPrompt(store: Store, conversationId: string, text: string, excludeMessageId?: string, screen?: string, pageContext?: string, mode?: string) {
+export async function buildUserPrompt(store: Store, conversationId: string, text: string, excludeMessageId?: string, screen?: string, pageContext?: string, mode?: string, quick = false) {
   const [facts, summary, recent] = await Promise.all([
     store.list("profile_facts", { order: { col: "key", asc: true }, limit: 40 }),
     store.get("chat_summaries", conversationId),
@@ -83,7 +83,7 @@ export async function buildUserPrompt(store: Store, conversationId: string, text
   parts.push("<dates_rule>Relative dates in older messages, facts or summaries (\"tomorrow\", \"after the tests\", \"next week\") are relative to the date shown on THAT line, not today. Work out the real date and compare it with <now>: if it has passed, say so (e.g. \"those tests were on 13 Nov, so I can start now\"). When you save a fact, reminder or plan, always write absolute dates, never \"tomorrow\".</dates_rule>");
   if (pageContext) parts.push(`<page_context>\n${pageContext}\n</page_context>`);
   // school questions are grounded in his teachers' OneNote pages and his own notes automatically
-  try { const g = await schoolGrounding(store, text, pageContext, mode); if (g) { parts.push(g); const st = await goneStale(store); if (st) parts.push(st); } } catch { /* optional */ }
+  if (!quick) try { const g = await schoolGrounding(store, text, pageContext, mode); if (g) { parts.push(g); const st = await goneStale(store); if (st) parts.push(st); } } catch { /* optional */ }
   if (screen && !pageContext) parts.push(`<screen>\n${screen.slice(0, 9500)}\n</screen>`);
   // tests in the next 7 days and reminders that have just arrived (mention them briefly in the first reply)
   try {

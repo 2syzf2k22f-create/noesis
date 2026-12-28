@@ -192,7 +192,7 @@ async function runApollo(s: Store, job: Row) {
   // name direct chats from their first messages (same reply, so almost no extra tokens); your own renames stick
   const conv = voice ? null : await s.get("conversations", convId);
   const needsTitle = !voice && !!conv && !conv.space && conv.title_set_by !== "user" && (await s.count("messages", { eq: { conversation_id: convId } })) <= 3;
-  const [base, days] = await Promise.all([buildUserPrompt(s, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode), voice ? voiceDays(s, text).catch(() => "") : ""]);
+  const [base, days] = await Promise.all([buildUserPrompt(s, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode, voice), voice ? voiceDays(s, text).catch(() => "") : ""]);
   let prompt = days + base + (needsTitle ? "\n\n<needs_title/>" : "");
   // spoken: use the Claude that's been waiting (its tools already know this job's id)
   let ready = voice && spare?.jobId === job.id ? spare : null;
