@@ -127,13 +127,14 @@ async function speaker(path: string, body?: object) {
 }
 export const voiceTools = () => token().length < 24 ? [] : [{
   name: "voice_control",
-  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); stop = stop talking; timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
-  input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer"]), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
-  async run(_: unknown, a: { action: string; value?: number; text?: string; seconds?: number }) {
+  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); pronounce = remember how a word or name is said, when he corrects you (`word`, and `sounds_like` as a plain respelling an English reader would say right, e.g. Siobhan / Shiv-awn; empty sounds_like undoes it); stop = stop talking; timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
+  input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer", "pronounce"]), word: z.string().max(40).optional(), sounds_like: z.string().max(60).optional(), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
+  async run(_: unknown, a: { action: string; value?: number; text?: string; seconds?: number; word?: string; sounds_like?: string }) {
     if (a.action === "status") return speaker("/status");
     if (a.action === "stop") return speaker("/stop", {});
     if (a.action === "say") return a.text ? speaker("/say", { text: a.text }) : { error: "nothing to say" };
     if (a.action === "timer") return a.seconds ? speaker("/timer", { seconds: a.seconds }) : { error: "seconds missing" };
+    if (a.action === "pronounce") return a.word ? speaker("/sounds", { word: a.word, like: a.sounds_like ?? "" }) : { error: "word missing" };
     if (a.value == null) return { error: "value missing" };
     return speaker("/volume", a.action === "set_volume" ? { set: a.value } : { change: a.value });
   },

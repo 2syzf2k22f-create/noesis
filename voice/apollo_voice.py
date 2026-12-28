@@ -72,6 +72,36 @@ def clean(t):
     return re.sub(r"\s+([.,!?;:])", r"\1", re.sub(r"\s+", " ", t)).strip()
 
 
+DAYS = {"mon": "Monday", "tue": "Tuesday", "tues": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "thur": "Thursday", "thurs": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
+MONTHS = {"jan": "January", "feb": "February", "mar": "March", "apr": "April", "may": "May", "jun": "June", "jul": "July", "aug": "August", "sep": "September", "sept": "September", "oct": "October", "nov": "November", "dec": "December"}
+MON = "|".join(sorted({*MONTHS, *(m.lower() for m in MONTHS.values())}, key=len, reverse=True))
+WORDS = [(re.compile(a, re.I), b) for a, b in [
+    (r"\be\.g\.,?", "for example,"), (r"\bi\.e\.,?", "that is,"), (r"\betc\b(?:\.(?=\s+(?-i:[a-z\d])))?", "et cetera"),
+    (r"\bvs\b(?:\.(?=\s+(?-i:[a-z\d])))?", "versus"), (r"\bapprox\b(?:\.(?=\s+(?-i:[a-z\d])))?", "approximately"), (r"\bw/(?=\s)", "with"), (r"\bbtw\b", "by the way"), (r"\btbh\b", "to be honest"),
+    (r"\b(?:tmrw|tmr|tomoz)\b", "tomorrow"), (r"\bhw\b", "homework"), (r"\s&\s", " and "), (r"\s*(?:→|->)\s*", " to "),
+    (r"\bch(?:ap)?\.? ?(?=\d)", "chapter "), (r"\bpp?\.? ?(?=\d+\b)(?!p\d+ ?m)", "page "), (r"\bqs? ?(?=\d)", "question "),
+    (r"(?<=\d)\s*(?:mins?)\b(?:\.(?=\s+(?-i:[a-z\d])))?", " minutes"), (r"(?<=\d)\s*secs?\b(?:\.(?=\s+(?-i:[a-z\d])))?", " seconds"), (r"(?<=\d)\s*hrs?\b(?:\.(?=\s+(?-i:[a-z\d])))?", " hours"),
+    (r"\b1 (minute|second|hour)s\b", r"1 \1"), (r"\b0(\d:\d\d)\b", r"\1"), (r"\bok\b", "okay"),  # last: it changes a capital the others look at
+]]
+# word -> (how to respell it, its exact sounds). Azure gets the sounds; voices that can't take them get the respelling.
+SOUNDS = {"reg": ("Redge", "ɹɛdʒ"), "sec": ("seck", "sɛk"), "noesis": ("no-ee-sis", "noʊˈisɪs")}
+
+
+def nth(n):
+    n = int(n)
+    return f"{n}{'th' if 10 < n % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def in_words(t):
+    """Shorthand written out the way it's said: "Wed 6 Jan" -> "Wednesday the 6th of January", "Ch 15" -> "chapter 15"."""
+    month = lambda m: MONTHS.get(m.lower(), m.capitalize())
+    t = re.sub(rf"\b({'|'.join(sorted(DAYS, key=len, reverse=True))})\b\.?(?=,? (?:the )?(?:\d|(?:{MON})\b|at \d|morning|afternoon|evening|night))", lambda m: DAYS[m[1].lower()], t, flags=re.I)
+    t = re.sub(rf"(\bthe )?\b(\d{{1,2}})(?:st|nd|rd|th)?(?: of)? ({MON})\b(?:\.(?=\s+(?-i:[a-z\d])))?(?! \d{{1,2}}\b)", lambda m: f"the {nth(m[2])} of {month(m[3])}" if m[3][0].isupper() else m[0], t, flags=re.I)
+    for a, b in WORDS:
+        t = a.sub(b, t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def split_ready(buf, final=False):
     """Complete sentences from the start of buf, and what's left over."""
     out, start = [], 0
@@ -100,7 +130,7 @@ class LimitReached(Exception):
 
 class Phrases:
     """Short lines it says a lot ("Volume 40.", "Let me check."): kept on the Pi, so they're instant and cost nothing again."""
-    def __init__(self, folder=None, longest=48, most=300):
+    def __init__(self, folder=None, longest=260, most=300):
         self.dir, self.longest, self.most = folder or f"{HOME}/phrases", longest, most
         os.makedirs(self.dir, exist_ok=True)
 
@@ -168,10 +198,24 @@ class Azure:
                 return []
         return known[voice]
 
+    def sounded(self, text, exact=True):
+        """Names and words it would get wrong. exact: give Azure the sounds themselves, not a respelling."""
+        mine = {k: (v, None) for k, v in self.st.get("sounds", {}).items()}
+        known = {**SOUNDS, **mine}
+        find = re.compile(rf"(?<![\w'-])({'|'.join(re.escape(k) for k in sorted(known, key=len, reverse=True))})(?![\w-])", re.I)
+        out, at = [], 0
+        for m in find.finditer(text):
+            respelt, sounds = known[m[1].lower()]
+            out.append(escape(text[at:m.start()]) if exact else text[at:m.start()])
+            out.append(f"<phoneme alphabet='ipa' ph='{sounds}'>{escape(m[1])}</phoneme>" if exact and sounds else escape(respelt) if exact else respelt)
+            at = m.end()
+        out.append(escape(text[at:]) if exact else text[at:])
+        return "".join(out)
+
     def markup(self, text, voice, tone):
         """What goes inside <voice>. Everything in here counts towards the allowance, tags included."""
         style, degree = TONES.get(tone or "normal", (None, None))
-        t = escape(text)
+        t = self.sounded(text) if "Dragon" not in voice else escape(self.sounded(text, False))
         if not style or style not in self.styles(voice):
             return t
         return f"<mstts:express-as style='{style}'{f' styledegree={chr(39)}{degree}{chr(39)}' if degree else ''}>{t}</mstts:express-as>"
@@ -520,13 +564,15 @@ class Voice:
     def render(self, text, tone, put, stopped):
         voice, got, odd = self.st.get("voice", "en-US-JaneNeural"), 0, b""
         engine = "hd" if "Dragon" in voice else "neural"
-        known = self.phrases.get(voice, text, tone)
+        text = in_words(text)
+        inside = self.azure.markup(text, voice, tone)
+        known = self.phrases.get(voice, inside, tone) if len(text) <= 48 else None
         if known:
             for i in range(0, len(known), 9600):
                 if not put(known[i:i + 9600]):
                     return
             return
-        whole, inside = [], self.azure.markup(text, voice, tone)
+        whole = []
         if not self.usage.over(len(inside)):
             try:
                 for again in (False, True):
@@ -560,8 +606,8 @@ class Voice:
                     self.cut_short += 1
                     log(f"the sound stopped early ({got / RATE / 2:.1f}s of {len(text)} characters), fetching the rest:", failed)
                 if got:
-                    if not stopped() and not failed:
-                        self.phrases.keep(voice, text, b"".join(whole), tone)
+                    if not stopped() and not failed and len(text) <= 48:
+                        self.phrases.keep(voice, inside, b"".join(whole), tone)
                     self.usage.add(engine, voice, text, got / RATE / 2, len(inside))
                     return
                 if stopped():
@@ -573,7 +619,7 @@ class Voice:
                     return
         if stopped():
             return
-        b = self.backup.make(text)
+        b = self.backup.make(self.azure.sounded(text, False))
         self.usage.add("backup", self.st.get("backup_voice", "bf_emma"), text, len(b) / RATE / 2)
         for i in range(0, len(b), 9600):
             if not put(b[i:i + 9600]):
@@ -724,12 +770,13 @@ class Brain:
         for text in [x for lines in Filler.LINES.values() for x in lines]:
             while v.talking:
                 time.sleep(1)
-            if v.phrases.get(name, text) or v.usage.over(len(text)):
+            inside = v.azure.markup(in_words(text), name, None)
+            if v.phrases.get(name, inside) or v.usage.over(len(inside)):
                 continue
             try:
-                pcm = b"".join(v.azure.stream(escape(text), lambda: False))
-                v.phrases.keep(name, text, pcm)
-                v.usage.add("hd" if "Dragon" in name else "neural", name, text, len(pcm) / RATE / 2)
+                pcm = b"".join(v.azure.stream(inside, lambda: False))
+                v.phrases.keep(name, inside, pcm)
+                v.usage.add("hd" if "Dragon" in name else "neural", name, text, len(pcm) / RATE / 2, len(inside))
             except Exception as e:
                 log("couldn't prepare the short phrases:", e)
                 return
@@ -964,6 +1011,15 @@ def serve(st, voice, brain):
                         return self.reply(400, {"error": "a timer can be 1 second to 24 hours"})
                     brain.timers.add(s)
                     return self.reply(200, {"timer": say_duration(s)})
+                if self.path == "/sounds":  # "it's pronounced Redge"
+                    word, like = str(b.get("word", "")).strip().lower()[:40], str(b.get("like", "")).strip()[:60]
+                    if not re.fullmatch(r"[^\W\d_][\w' -]*", word):
+                        return self.reply(400, {"error": "which word?"})
+                    mine = {k: v for k, v in st.get("sounds", {}).items() if k != word}
+                    if like:
+                        mine[word] = like
+                    st.set(sounds=mine)
+                    return self.reply(200, {"word": word, "now_said_like": like or "the usual way"})
                 if self.path == "/feed":
                     brain.feed(str(b["id"]), str(b.get("text", ""))[:4000], bool(b.get("done")))
                     return self.reply(200, {"ok": True})
