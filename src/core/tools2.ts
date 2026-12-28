@@ -229,6 +229,16 @@ export const TOOLS2: Def[] = [
     },
   },
   {
+    name: "get_voice_usage",
+    description: "How much of Apollo's free monthly voice allowance is used: characters and hours used and left, above or below target, forecast, and the date it would run out. Use for 'how much voice have I got left', 'am I over on voice'. Page: /s/stats/voice.",
+    input: {},
+    async run(ctx) {
+      const { getVoiceStats } = await import("./voiceUsage");
+      const v = await getVoiceStats(ctx.store, 1);
+      return { month: v.month, used_chars: v.used, cutoff_chars: v.limit, left_chars: v.left, percent_used: v.pct, hours_of_talking_left: Math.round(v.hoursLeft * 10) / 10, target_by_end_of_today: v.target, versus_target: v.diff > 0 ? `${v.diff} above` : `${-v.diff} below`, forecast_for_month: v.forecast ?? "too early to say", reaches_cutoff_on: v.hitsLimitOn, at_cutoff: "Apollo switches to its backup voice until next month" };
+    },
+  },
+  {
     name: "get_revision_week",
     description: "Reg's revision timetable for a week (sessions with times, method, why each is there, status; busy blocks; tests; homework; planned vs done).",
     input: { from: z.string().optional().describe("any date in the week, YYYY-MM-DD; default this week") },

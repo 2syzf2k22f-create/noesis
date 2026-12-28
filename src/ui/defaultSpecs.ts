@@ -862,6 +862,11 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
       { type: "usagejobs", title: "Recent jobs (click one for details)", span: 12, bind: { table: "usage_log", days: 60, limit: 500 } },
     ],
   },
+  "stats--voice": {
+    title: "Apollo voice",
+    subtitle: "How much of the free voice allowance Apollo has used this month.",
+    blocks: [{ type: "voiceusage", span: 12 }],
+  },
 
   /* ======================= inbox ======================= */
   review: {

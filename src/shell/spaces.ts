@@ -114,6 +114,7 @@ export const SPACES: Space[] = [
     { id: "scores", name: "Scores", blurb: "Weekly scores and history" },
     { id: "deep", name: "Deep dives", blurb: "In-depth stats for every area" },
     { id: "usage", name: "Apollo usage", blurb: "Tokens and plan usage" },
+    { id: "voice", name: "Apollo voice", blurb: "Characters spoken this month against the free allowance, and whether you're above or below target" },
   ] },
   { id: "inbox", name: "Inbox", icon: "inbox", blurb: "Teams, OneNote, deadlines, reports" },
   { id: "chats", name: "Chats", icon: "chats", blurb: "Saved conversations with Apollo" },

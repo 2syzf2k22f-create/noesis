@@ -1,4 +1,6 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
+import { getStore } from "@/core/getStore";
+import { logVoice } from "@/core/voiceUsage";
 
 // Azure neural text-to-speech. Key and region live in Vercel env vars (AZURE_SPEECH_KEY, AZURE_SPEECH_REGION).
 // Free tier (F0): 500,000 characters a month of neural voices.
@@ -39,5 +41,7 @@ export async function POST(req: Request) {
     body: ssml,
   });
   if (!r.ok) return Response.json({ error: `Azure answered ${r.status}` }, { status: 502 });
+  // counts towards the same monthly allowance (Stats > Apollo voice)
+  after(async () => { const s = getStore(); if (s) await logVoice(s, { engine: "neural", voice, chars: text.length, source: "site", preview: text }).catch(() => {}); });
   return new Response(r.body, { headers: { "content-type": "audio/mpeg", "cache-control": "private, max-age=86400" } });
 }

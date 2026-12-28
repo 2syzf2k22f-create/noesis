@@ -80,6 +80,7 @@ const LanguageConversation = dynamic(() => import("./LanguageBlocks").then((m) =
 const ChessStats = dynamic(() => import("@/chess/ChessStats").then((m) => m.ChessStats), { loading: BlockLoading });
 const BookRecs = dynamic(() => import("./MealBlocks").then((m) => m.BookRecs), { loading: BlockLoading });
 const MealPlanner = dynamic(() => import("./MealBlocks").then((m) => m.MealPlanner), { loading: BlockLoading });
+const VoiceUsage = dynamic(() => import("./VoiceUsage").then((m) => m.VoiceUsage), { loading: BlockLoading });
 const ClipboardBoard = dynamic(() => import("./Clipboard").then((m) => m.ClipboardBoard), { loading: BlockLoading });
 const TodoBoard = dynamic(() => import("./Todos").then((m) => m.TodoBoard), { loading: BlockLoading });
 const MealPlanView = dynamic(() => import("./MealBlocks").then((m) => m.MealPlanView), { loading: BlockLoading });
@@ -684,6 +685,7 @@ function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "mealplanview": return <MealPlanView ctx={ctx} />;
     case "todos": return <TodoBoard />;
     case "clipboard": return <ClipboardBoard />;
+    case "voiceusage": return <VoiceUsage />;
     case "recipebook": return <RecipeBook ctx={ctx} />;
     case "bookrecs": return <BookRecs ctx={ctx} />;
     case "planshare": return <PlanShare ctx={ctx} />;
