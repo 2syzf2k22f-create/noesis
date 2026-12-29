@@ -18,12 +18,15 @@ MODELS = {
 }
 # "Hey Apollo" as the spotter spells it, plus how it's often misheard
 SPELT = ["▁HE Y ▁A PO LL O", "▁HE Y ▁A ▁PO LL O", "▁HE Y ▁A PO LO", "▁HI ▁A PO LL O"]
+NAMED = ["▁A PO LL O", "▁A PO LO", "▁A ▁PO LL O"]  # just "Apollo": only counts while it's talking or an alarm is going
 
 HEY = r"(?:hey|hi|hay|ok|okay|here|hair|hear|yo|oi|say|had|hello)"
 NAME = r"(?!apolog)(?:[ae]\W?poll?[oa]\w*|apoll?\w*|(?:a |the )?(?:poll?[oa]\w*|paul[ao]?|poll?er|poll?ar|pull\w*|pollen|follow))"
 WAKE = re.compile(rf"^.*?\b{HEY}\b\W*{NAME}\b\W*|^\W*(?:\w+\W+){{0,3}}?[ae]\W?poll?o\b\W*", re.I | re.S)
 SURE = re.compile(rf"^\W*(?:\w+\W+){{0,2}}?(?:hey|hi|hay|ok|okay)\W+[ae]\W?poll?o\b\W*|^\W*[ae]poll?o[,.!?]\W*", re.I)  # clear enough to count on its own
-OVER = re.compile(r"\b(?:hey|hi|hay|ok|okay)\W+[ae]\W?poll?o\b", re.I)  # the same, said over the top of Apollo talking
+OVER = re.compile(r"\b[ae]\W?poll?o\b", re.I)  # its name, said over the top of Apollo talking: no "hey" needed
+NEARLY = re.compile(r"\b(?:[ae]\W?pol\w*|pollo\w*|paul\w*|pollen)\b", re.I)  # good enough once the spotter has heard the name too
+HUSH = re.compile(r"\b(?:stop|snooze|shut up|enough|i'?m (?:up|awake))\b", re.I)  # said over an alarm
 BYE = re.compile(r"^(?:(?:ok|okay|alright|all right|right|well|cool|great|nice|thanks|thank you|cheers|no)\W+)*(?:(?:good ?bye|bye(?:\W*bye)?|see (?:you|ya)(?: later)?|good ?night|that s (?:all|it|everything)|that ll be all|nothing else)(?:\W+(?:for now|then|now|thanks|thank you|cheers|apollo|a? ?polo|apolo))*|(?:by|buy|bye|goodbye) (?:apollo|apolo|a polo|a pollo|pollo|paula))$"
                  r"|^(?!what|did|can|could|should|where|why|how)(?:\w+ ){0,4}(?:by|bye|buy|goodbye) (?:apollo|apolo|a pollen|a polo|a pollo|your pollen)$|\bi said (?:by|bye|buy|goodbye)\b")
 MIC_OFF = re.compile(r"^(?:please |can you )?(?:stop listening|(?:turn|switch) (?:off )?(?:your|the) (?:mic|microphone|ears)(?: off)?|mute (?:yourself|your mic|the mic))(?: please| now)?$")
@@ -96,7 +99,7 @@ class Models:
         self.tell("getting ready")
         d = self.dir
         with open(f"{d}/hey.txt", "w") as f:
-            f.write("\n".join(f"{p} :2.5 #0.06" for p in SPELT))
+            f.write("\n".join([f"{p} :2.5 #0.06 @HEY" for p in SPELT] + [f"{p} :3.0 #0.05 @NAME" for p in NAMED]))
         e = "-epoch-12-avg-2-chunk-16-left-64"
         self.spotter = so.KeywordSpotter(tokens=f"{d}/spotter/tokens.txt", encoder=f"{d}/spotter/encoder{e}.int8.onnx", decoder=f"{d}/spotter/decoder{e}.onnx",
                                          joiner=f"{d}/spotter/joiner{e}.int8.onnx", keywords_file=f"{d}/hey.txt", num_threads=1, num_trailing_blanks=1)
@@ -110,12 +113,13 @@ class Models:
 
     def heard_hey(self, x):
         self.spot.accept_waveform(SR, x)
-        hit = False
+        hit = None
         while self.spotter.is_ready(self.spot):
             self.spotter.decode_stream(self.spot)
-            if self.spotter.get_result(self.spot):
+            got = self.spotter.get_result(self.spot)
+            if got:
                 self.spotter.reset_stream(self.spot)
-                hit = True
+                hit = "hey" if "HEY" in got else hit or "name"
         return hit
 
     def speech(self, x):
@@ -321,9 +325,13 @@ class Ears:
             window = not self.answering and now < self.reply_until
             self.state = "thinking" if self.answering and not self.voice.talking else "talking" if self.voice.talking else "listening for a reply" if window else "waiting for Hey Apollo"
 
+            ringing = self.brain.timers.ringing
+            if hey == "name" and not (self.voice.talking or ringing or echo):
+                hey = None  # just being talked about
             if hey and not (self.voice.talking and "apollo" in self.voice.said.lower()):  # it isn't itself saying the name
                 recent = np.concatenate(ring)[-int(2.2 * SR):]
-                if WAKE.search(m.read(recent)):
+                got = m.read(recent)
+                if NEARLY.search(got) if hey == "name" else WAKE.search(got):
                     self.woken(mic, list(ring)[-19:])
                     ring.clear()
                     run, run_checked, still = [], False, 9
@@ -334,7 +342,11 @@ class Ears:
                 run = run + [x] if run or talk else []
                 still = 0 if talk else still + 1
                 if self.voice.talking and (len(run) >= 26 or (len(run) >= 8 and still >= 4)):
-                    if live and "apollo" not in self.voice.said.lower() and OVER.search(m.read(np.concatenate(run[-28:]))):
+                    got = m.read(np.concatenate(run[-28:])) if live else ""
+                    if ringing and HUSH.search(got):  # "stop" is enough for an alarm
+                        self.got(HUSH.search(got)[0], True)
+                        run = []
+                    elif "apollo" not in self.voice.said.lower() and OVER.search(got):
                         self.woken(mic, run)
                         ring.clear()
                         run = []
@@ -378,6 +390,13 @@ class Ears:
         self.utterance(mic, sound, 0, wake=True)
 
     def utterance(self, mic, sound, still, wake):
+        self.voice.hearing = True
+        try:
+            self.take(mic, sound, still, wake)
+        finally:
+            self.voice.hearing = False
+
+    def take(self, mic, sound, still, wake):
         """Listen until he's finished, then pass it on."""
         m, self.state = self.models, "listening"
         threading.Thread(target=self.brain.prepare, daemon=True).start()

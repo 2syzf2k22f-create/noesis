@@ -14,6 +14,7 @@ apollo volume 40       or +10 / -10
 apollo output          where the sound goes: "controller" (or another USB sound device), "bluetooth"
 apollo mic             record 6 seconds from the plugged-in mic and play it back
 apollo ears on         listen for "Hey Apollo" (ears off to stop, ears on its own shows what it heard)
+apollo alarm           hear the alarm sound (apollo alarm classic / bells / morning to change it)
 apollo voices          hear the voices to choose from (`apollo voice 2` picks one)
 apollo status
 ```
@@ -22,10 +23,10 @@ apollo status
 - **Tone:** wording and punctuation do most of it (`src/core/voicePrompt.ts`). Apollo can also start a sentence with a tag such as `[cheerful]`; it becomes an Azure speaking style if the voice has it, and is taken out of the saved chat. The style markup counts towards the allowance (about 60 to 90 characters).
 - **Quick answers:** while he's still talking, the ears tell Apollo to load his data (`/prepare`, `relay/ahead.mts`), and saving the question happens alongside Claude rather than before it.
 - **Learning:** the `how_i_behave` tool saves how he wants Apollo to behave (`src/core/learned.ts`, shown in Stats > Apollo voice). A few minutes after a spoken chat, `relay/learn.mts` looks back at it for anything he corrected; it only counts his own words, and a habit can never switch off asking before risky things.
-- **Alarms** ring until he says stop (up to 5 minutes), at 45% volume or more. "Snooze" gives nine more minutes.
+- **Alarms** ring in short bursts, getting louder, until he says stop (up to about 6 minutes). The gaps are there so "stop" can be heard. Plain ones ("wake me up at half seven") are set on the Pi with no Claude, and spoken times are worked out in code (`clock`). "Snooze" gives nine more minutes.
 - **HD voices** aren't listed in Azure's free allowance, so check Cost Management after switching to one.
 - **Instant commands** (no Claude): stop, volume, timers, the time and date. Everything else goes to Apollo, which can use `voice_control`.
-- **Ears** (`ears.py`, off until switched on): a small spotter listens for "Hey Apollo", and Parakeet (NVIDIA Open Model License) turns speech into text, both on the Pi. Sound is never saved or sent; only words said to Apollo go on to it. After each reply he has 30 seconds to answer without the name; "bye Apollo" ends that. The first `apollo ears on` fetches about 500 MB. Apollo's own voice is taken out of the mic (WebRTC echo cancelling) so it can be interrupted.
+- **Ears** (`ears.py`, off until switched on): a small spotter listens for "Hey Apollo", and Parakeet (NVIDIA Open Model License) turns speech into text, both on the Pi. Sound is never saved or sent; only words said to Apollo go on to it. After each reply he has 30 seconds to answer without the name; "bye Apollo" ends that. The first `apollo ears on` fetches about 500 MB. Apollo's own voice is taken out of the mic (WebRTC echo cancelling) so it can be interrupted, and while it's talking just "Apollo" is enough.
 - **Yes / allow** out loud settles the one PC command Apollo has just asked about (`settleCard` in `relay/voice.mts`, not the AI). Risky ones need the word "allow".
 - **Two private lines**, 127.0.0.1 only, sharing `VOICE_TOKEN`: the service asks the relay on 4517 (`relay/voice.mts`), and Apollo controls the speaker on 4518.
 - **Logs:** `journalctl -u apollo-voice -f`
