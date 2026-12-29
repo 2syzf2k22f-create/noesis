@@ -24,7 +24,9 @@ import { BG_KINDS, runBgJob, runSchedules, syncFolderWatches } from "./desk.mts"
 import { indexFiles } from "./files.mts";
 import { pushDue } from "../src/core/push";
 import { TONE_TAG, VOICE_RULES, voiceDays } from "../src/core/voicePrompt";
-import { aloud, browserAloud, isIgnored, startVoiceLine, voiceFinal, voiceText, voiceThinking } from "./voice.mts";
+import { loaded } from "./ahead.mts";
+import { lookBack } from "./learn.mts";
+import { aloud, browserAloud, isIgnored, startVoiceLine, voiceFinal, voiceSaved, voiceText, voiceThinking } from "./voice.mts";
 
 const VERSION = "0.7.0";
 const HEARTBEAT_MS = 15_000;
@@ -192,8 +194,9 @@ async function runApollo(s: Store, job: Row) {
   // name direct chats from their first messages (same reply, so almost no extra tokens); your own renames stick
   const conv = voice ? null : await s.get("conversations", convId);
   const needsTitle = !voice && !!conv && !conv.space && conv.title_set_by !== "user" && (await s.count("messages", { eq: { conversation_id: convId } })) <= 3;
-  const [base, days] = await Promise.all([buildUserPrompt(s, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode, voice), voice ? voiceDays(s, text).catch(() => "") : ""]);
-  let prompt = days + (voice && job.input?.reply ? "<heard_after_reply/>\n" : "") + base + (needsTitle ? "\n\n<needs_title/>" : "");
+  const from = voice ? loaded(s) : s; // spoken: usually already loaded while he was talking
+  const [base, days] = await Promise.all([buildUserPrompt(from, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode, voice), voice ? voiceDays(from, text).catch(() => "") : ""]);
+  let prompt = days + (voice && job.input?.leaving ? "<leaving/>\n" : voice && job.input?.reply ? "<heard_after_reply/>\n" : "") + base + (needsTitle ? "\n\n<needs_title/>" : "");
   // spoken: use the Claude that's been waiting (its tools already know this job's id)
   let ready = voice && spare?.jobId === job.id ? spare : null;
   const mcp = ready ? ready.mcp : mcpConfigFor(job.id);
@@ -209,7 +212,7 @@ async function runApollo(s: Store, job: Row) {
   const attempt = async (model: string, escalatable: boolean) => {
     const stream = throttle((t) => {
       if (escalatable && ESCALATE.startsWith(t.trim().slice(0, ESCALATE.length))) return; // don't flash "ESCALATE"
-      void s.update("jobs", job.id, { output: { text: stripTitle(t), model, streaming: true } });
+      if (!voice) void s.update("jobs", job.id, { output: { text: stripTitle(t), model, streaming: true } }); // nobody is watching a spoken one
     }, 250);
     const images = Array.isArray(job.input?.images) ? (job.input.images as string[]) : [];
     const files = Array.isArray(job.input?.files) ? (job.input.files as { name: string; kind: string; text: string }[]) : [];
@@ -235,15 +238,16 @@ async function runApollo(s: Store, job: Row) {
   if (r.rateLimited) {
     const retry = r.rateLimited.resetsAt ? new Date(r.rateLimited.resetsAt * 1000).toISOString() : new Date(Date.now() + 15 * 60_000).toISOString();
     // nobody wants a spoken question answered hours later
-    if (voice) { await s.update("jobs", job.id, { status: "error", finished_at: nowIso(), error: "Plan usage limit reached", output: { rate_limited: true, retry_at: retry } }); return; }
+    if (voice) { await voiceSaved(job.id); await s.update("jobs", job.id, { status: "error", finished_at: nowIso(), error: "Plan usage limit reached", output: { rate_limited: true, retry_at: retry } }); return; }
     await s.update("jobs", job.id, { status: "rate_limited", retry_at: retry, error: "Plan usage limit reached", output: null });
     log("rate limited until", retry);
     return;
   }
+  if (r.isError && voice) await voiceSaved(job.id);
   if (r.isError) throw new Error(r.text || "Claude returned an error");
   const title = /TITLE:\s*(.+)\s*$/i.exec(r.text)?.[1]?.replace(/["*]/g, "").trim();
   r.text = stripTitle(r.text);
-  if (voice) { voiceFinal(job.id, r.text); r.text = r.text.replace(TONE_TAG, "").trim(); }
+  if (voice) { voiceFinal(job.id, r.text); await voiceSaved(job.id); r.text = r.text.replace(TONE_TAG, "").trim(); }
   out?.end(r.text);
   if (finishing) r.text = r.text.replace(TONE_TAG, "").trim();
   if (voice && isIgnored(r.text)) r.text = "(Not talking to me, so I kept quiet.)";
@@ -421,7 +425,13 @@ await recoverStale();
 
 // The speaker on the Pi: spoken questions get their own lane, so they never wait behind a long job.
 let voiceBusy = false;
-if (isMain()) startVoiceLine(store, async (job) => { voiceBusy = true; try { await runJob(job); } finally { voiceBusy = false; setTimeout(readySpare, 500); } }, log, () => (spare && spare.child.exitCode === null ? spare.jobId : undefined));
+if (isMain()) startVoiceLine(store, async (job) => { voiceBusy = true; try { await runJob(job); } finally { voiceBusy = false; setTimeout(readySpare, 500); } }, log, () => (spare && spare.child.exitCode === null ? spare.jobId : undefined),
+  (s, conv) => Promise.all([buildUserPrompt(s, conv, "", undefined, undefined, undefined, "chat", true), voiceDays(s, "today"), voiceDays(s, "homework")]),
+  (conv, since) => void lookBack(store!, conv, since, async (system, prompt) => {
+    const r = await backend.run({ model: "haiku", system, prompt, timeoutMs: 60_000, effort: "low" });
+    await logUsage(store!, { feature: "learning from voice chats", model: r.model, tokens_in: r.tokensIn, tokens_out: r.tokensOut }, r).catch(() => {});
+    return r.isError || r.rateLimited ? "[]" : r.text;
+  }).then((a) => { if (a.length) log(`learned ${a.length} thing${a.length > 1 ? "s" : ""} from a spoken chat`); }).catch((e) => log("couldn't look back at the chat:", (e as Error).message)));
 if (isMain() && (process.env.VOICE_TOKEN ?? "").length >= 24) { setTimeout(readySpare, 3000); setInterval(() => { if (!voiceBusy) readySpare(); }, 60_000); }
 process.on("exit", () => dropSpare());
 

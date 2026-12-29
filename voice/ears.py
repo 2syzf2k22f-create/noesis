@@ -24,7 +24,8 @@ NAME = r"(?!apolog)(?:[ae]\W?poll?[oa]\w*|apoll?\w*|(?:a |the )?(?:poll?[oa]\w*|
 WAKE = re.compile(rf"^.*?\b{HEY}\b\W*{NAME}\b\W*|^\W*(?:\w+\W+){{0,3}}?[ae]\W?poll?o\b\W*", re.I | re.S)
 SURE = re.compile(rf"^\W*(?:\w+\W+){{0,2}}?(?:hey|hi|hay|ok|okay)\W+[ae]\W?poll?o\b\W*|^\W*[ae]poll?o[,.!?]\W*", re.I)  # clear enough to count on its own
 OVER = re.compile(r"\b(?:hey|hi|hay|ok|okay)\W+[ae]\W?poll?o\b", re.I)  # the same, said over the top of Apollo talking
-BYE = re.compile(r"^(?:(?:ok|okay|alright|all right|right|well|cool|great|nice|thanks|thank you|cheers|no)\W+)*(?:(?:good ?bye|bye(?:\W*bye)?|see (?:you|ya)(?: later)?|good ?night|that s (?:all|it|everything)|that ll be all|nothing else)(?:\W+(?:for now|then|now|thanks|thank you|cheers|apollo|a? ?polo|apolo))*|(?:by|buy|bye|goodbye) (?:apollo|apolo|a polo|a pollo|pollo|paula))$")
+BYE = re.compile(r"^(?:(?:ok|okay|alright|all right|right|well|cool|great|nice|thanks|thank you|cheers|no)\W+)*(?:(?:good ?bye|bye(?:\W*bye)?|see (?:you|ya)(?: later)?|good ?night|that s (?:all|it|everything)|that ll be all|nothing else)(?:\W+(?:for now|then|now|thanks|thank you|cheers|apollo|a? ?polo|apolo))*|(?:by|buy|bye|goodbye) (?:apollo|apolo|a polo|a pollo|pollo|paula))$"
+                 r"|^(?!what|did|can|could|should|where|why|how)(?:\w+ ){0,4}(?:by|bye|buy|goodbye) (?:apollo|apolo|a pollen|a polo|a pollo|your pollen)$|\bi said (?:by|bye|buy|goodbye)\b")
 MIC_OFF = re.compile(r"^(?:please |can you )?(?:stop listening|(?:turn|switch) (?:off )?(?:your|the) (?:mic|microphone|ears)(?: off)?|mute (?:yourself|your mic|the mic))(?: please| now)?$")
 UNFINISHED = re.compile(r"(?:\b(?:and|but|or|so|to|the|a|an|my|at|for|from|with|of|in|on|because|if|um|uh|er|erm|like|about|is|are|was|can you|i want|i need|remind me|add|then)|,|\.\.\.|…|-)\W*$", re.I)
 NOISE = re.compile(r"^(?:u+[hm]+|e+r+m*|a+h+|o+h+|m+(?:\W?h?m+)*|h+m+|huh)?$")
@@ -379,6 +380,7 @@ class Ears:
     def utterance(self, mic, sound, still, wake):
         """Listen until he's finished, then pass it on."""
         m, self.state = self.models, "listening"
+        threading.Thread(target=self.brain.prepare, daemon=True).start()
         hit, rang, text, waited = len(sound), False, None, 0
         while True:
             if self.pausing.is_set() or not self.st.get("ears"):
@@ -421,7 +423,8 @@ class Ears:
                 continue
             if text is None:
                 continue
-            if still >= (16 if UNFINISHED.search(text) else 7) or len(sound) > 300:
+            # half a second is enough after a clear ending; longer if he's probably still going
+            if still >= (16 if UNFINISHED.search(text) else 5 if re.search(r"[.?!]\W*$", text) else 8) or len(sound) > 300:
                 return self.got(text, not wake)
 
     def got(self, text, reply):
@@ -433,10 +436,9 @@ class Ears:
             self.voice.speak(["Okay, my mic's off. Turn it back on from Noesis when you want me."])
             self.switch(False)
             return
-        if BYE.match(t):
+        if BYE.search(t):
             self.reply_until = 0
-            self.voice.stop()
-            self.voice.speak(["Night, Reg." if "night" in t else "See you."])
+            threading.Thread(target=self.brain.goodbye, args=(text,), daemon=True).start()
             return
         self.answering += 1
         before = self.reply_until

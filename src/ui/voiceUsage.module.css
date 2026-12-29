@@ -38,6 +38,10 @@
 .cut { display: grid; gap: 8px; }
 .cut > div, .cut form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cut input { width: 120px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.row .habit { white-space: normal; overflow: visible; align-self: center; }
+.habit em { font-style: normal; color: var(--text-dim); }
+.add { display: flex; gap: 8px; margin-top: 12px; }
+.add input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
 @media (max-width: 640px) {
   .main { grid-template-columns: 1fr; }
   .status { text-align: left; }

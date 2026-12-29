@@ -2,6 +2,7 @@
 // Stats > Apollo voice: characters used against the free Azure allowance, and whether that's above or below target.
 import { useCallback, useEffect, useState } from "react";
 import type { VoiceStats } from "@/core/voiceUsage";
+import { Habits } from "./Habits";
 import k from "./voiceUsage.module.css";
 
 type Data = VoiceStats & { longest: { id: string; at: string; chars: number; preview: string; source: string }[] };
@@ -91,6 +92,8 @@ export function VoiceUsage() {
           {d.longest.map((r) => <div key={r.id} className={k.row}><span title={r.preview}>{r.preview || "(no preview)"}</span><b>{n(r.chars)}</b></div>)}
         </div>
       </section>
+
+      <Habits />
 
       <section className={k.cut}>
         <div>Cutoff: {edit == null

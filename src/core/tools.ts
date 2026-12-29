@@ -1,6 +1,7 @@
 // Site tools: the only way Apollo can change anything. No shell, no file system.
 // Every write is recorded in action_log with before/after, deletes go to trash,
 // and undo/rollback replay the log backwards. No confirmation prompts by design.
+import { addHabit, dropHabit, getHabits } from "./habits";
 import { z } from "zod";
 import { TOOLS2 } from "./tools2";
 import { PRESETS } from "../theme/presets";
@@ -840,6 +841,18 @@ export const TOOLS: ToolDef[] = [
         : await ctx.store.insert("profile_facts", { key: a.key, value: a.value, updated_at: nowIso() });
       await log(ctx, "remember_fact", "profile_facts", row!.id, existing, row);
       return row;
+    },
+  },
+  {
+    name: "habit",
+    description: "What Reg has taught you about how to talk or behave (the <habits> list). add: a lasting rule in one short, clear instruction to yourself, with its condition (e.g. \"If he says bye after 10pm, say goodnight.\"); give replaces (an id) to change one. forget: remove one by id. list: show them all with ids. Not for facts about him (remember_fact) or one-off requests. It can't switch off asking before risky things.",
+    input: { action: z.enum(["add", "forget", "list"]), text: z.string().max(300).optional(), replaces: z.string().optional(), id: z.string().optional() },
+    async run(ctx, a) {
+      if (a.action === "list") return getHabits(ctx.store);
+      const r = a.action === "add" ? await addHabit(ctx.store, a.text ?? "", "told", a.replaces) : await dropHabit(ctx.store, a.id ?? "");
+      if ("error" in r) return r;
+      await log(ctx, "habit", "settings", "habits", r.before, r.after);
+      return a.action === "add" ? { saved: r.habit } : { forgotten: r.habit };
     },
   },
   {

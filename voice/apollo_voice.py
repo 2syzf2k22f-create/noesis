@@ -9,7 +9,7 @@ Runs as its own service (see setup.sh). It takes orders on 127.0.0.1 only, with 
   GET  /status
 Azure makes the voice; if it can't (offline, limit reached) the backup voice on the Pi takes over.
 """
-import collections, hashlib, hmac, json, os, queue, re, signal, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+import collections, hashlib, hmac, itertools, json, os, queue, random, re, signal, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 import numpy as np
@@ -351,8 +351,8 @@ class Relay:
         with self._open(path, body) as r:
             return json.load(r)
 
-    def ask(self, text, reply=False):
-        with self._open("/ask", {"text": text, "reply": reply}, timeout=200) as r:
+    def ask(self, text, reply=False, leaving=False):
+        with self._open("/ask", {"text": text, "reply": reply, "leaving": leaving}, timeout=200) as r:
             for line in r:
                 yield json.loads(line)
 
@@ -396,6 +396,7 @@ class Speaker:
     def __init__(self, st):
         self.st = st
         self.played = collections.deque(maxlen=600)  # (when, sound) of the last minute or so: lets its ears take its own voice out
+        self.least = 0  # an alarm is never quieter than this
         self.wide = 1  # channels of the output in use
         self.addr = st.get("speaker")
         self.proc = None
@@ -450,7 +451,7 @@ class Speaker:
                 log("sound ran dry:", line.decode(errors="replace").strip())
 
     def gain(self):
-        v = max(0, min(100, self.st.get("volume", 60))) / 100
+        v = max(self.least, min(100, self.st.get("volume", 60))) / 100
         return v ** 1.7  # ears aren't linear: this makes each step feel the same size
 
     def play(self, pcm):
@@ -788,19 +789,82 @@ def say_duration(s):
     return " and ".join([", ".join(bits[:-1]), bits[-1]] if len(bits) > 1 else bits) or "no time"
 
 
+def clock(at):
+    """7:30 -> "7:30", 7:00 -> "7 o'clock"."""
+    h, mi = time.localtime(at)[3:5]
+    return f"{h % 12 or 12}{f':{mi:02d}' if mi else ' o’clock'}"
+
+
+def ringing_sound():
+    """A gentle alarm: three rising notes, twice."""
+    out = []
+    for hz, secs in ((523, 0.16), (659, 0.16), (784, 0.5)) * 2:
+        t = np.arange(int(RATE * secs)) / RATE
+        out.append(np.sin(2 * np.pi * hz * t) * np.minimum(1, t / 0.01) * np.exp(-t / (secs * 0.6)) * 0.45)
+    return (np.concatenate(out) * 32767).astype("<i2").tobytes()
+
+
 class Timers:
+    """Timers ("ten minutes") and alarms ("half seven"). An alarm rings until he says stop, for up to 5 minutes."""
     def __init__(self, st, voice):
         self.st, self.voice, self.lock = st, voice, threading.RLock()
-        self.list = st.get("timers", [])
+        self.list = [{"id": uuid.uuid4().hex[:4], **t} for t in st.get("timers", [])]
+        self.ringing = None
         threading.Thread(target=self.loop, daemon=True).start()
 
     def save(self):
         self.st.set(timers=self.list)
 
-    def add(self, seconds):
+    def add(self, seconds, alarm=False, label=""):
         with self.lock:
-            self.list.append({"at": time.time() + seconds, "len": seconds})
+            t = {"id": uuid.uuid4().hex[:4], "at": time.time() + seconds, "len": seconds, **({"alarm": True} if alarm else {}), **({"label": label[:80]} if label else {})}
+            self.list.append(t)
             self.save()
+            return t
+
+    def alarm(self, at, label=""):
+        """at: 2026-12-29T07:30, UK time."""
+        when = time.mktime(time.strptime(at.strip()[:16].replace(" ", "T"), "%Y-%m-%dT%H:%M"))
+        if not 0 < when - time.time() <= 14 * 86400:
+            raise ValueError("that time has already gone" if when <= time.time() else "alarms can be up to two weeks ahead")
+        return self.add(when - time.time(), True, label)
+
+    def show(self):
+        with self.lock:
+            return [{"id": t["id"], "what": "alarm" if t.get("alarm") else f"{say_duration(t['len'])} timer", **({"for": t["label"]} if t.get("label") else {}),
+                     **({"goes_off": time.strftime("%a %H:%M", time.localtime(t["at"]))} if t.get("alarm") else {"left": say_duration(max(1, t["at"] - time.time()))})} for t in sorted(self.list, key=lambda t: t["at"])]
+
+    def cancel(self, which=lambda t: True):
+        """Drop the matching ones, and say how many there were."""
+        with self.lock:
+            gone = [t for t in self.list if which(t)]
+            self.list = [t for t in self.list if not which(t)]
+            self.save()
+        return len(gone)
+
+    def hush(self):
+        """Stop an alarm that's ringing. True if one was."""
+        was, self.ringing = self.ringing, None
+        return was
+
+    def ring(self, t):
+        self.ringing = t
+        line = f"It's {clock(t['at'])}." + (f" {t['label'].rstrip('.')}." if t.get("label") else " That's your alarm.")
+        self.voice.speaker.least = 45  # loud enough to wake him, even if it was turned right down
+        try:
+            for i in range(30):
+                if self.ringing is not t:
+                    return
+                self.voice.speak([Clip(ringing_sound())] + ([line] if i % 5 == 0 else []), wait=True)
+                self.voice.on_listen()  # "stop" is enough, no need for "Hey Apollo"
+                for _ in range(60):
+                    if self.ringing is not t:
+                        return
+                    time.sleep(0.1)
+        finally:
+            self.voice.speaker.least = 0
+            if self.ringing is t:
+                self.ringing = None
 
     def loop(self):
         while True:
@@ -812,37 +876,45 @@ class Timers:
                     self.list = [t for t in self.list if t["at"] > now]
                     self.save()
             for t in due:
-                name = re.sub(r"(\d+ (?:hour|minute|second))s", r"\1", say_duration(t["len"]))
                 late = now - t["at"] > 60
-                line = f"Your {name} timer finished {say_duration((now - t['at']) // 60 * 60)} ago, while I was off." if late else f"Your {name} timer is done."
-                self.voice.speak([line] if late else [line, f"That's your {name} timer."])
+                ago = f"{say_duration((now - t['at']) // 60 * 60)} ago, while I was off."
+                if t.get("alarm"):
+                    if late:
+                        self.voice.speak([f"Your {clock(t['at'])} alarm went off {ago}"])
+                    else:
+                        threading.Thread(target=self.ring, args=(t,), daemon=True).start()
+                    continue
+                name = re.sub(r"(\d+ (?:hour|minute|second))s", r"\1", say_duration(t["len"]))
+                self.voice.speak([f"Your {name} timer finished {ago}"] if late else [Clip(ringing_sound()), f"Your {name} timer is done."])
 
 
-POLITE = re.compile(r"\b(?:hey |ok |okay )?apollo\b|\b(?:please|can you|could you|will you|would you|just|for me|thanks|thank you)\b")
+POLITE = re.compile(r"\b(?:hey |ok |okay )?apollo\b|\b(?:please|can you|could you|will you|would you|just|for me|thanks|thank you|actually|sorry|u+[hm]+|er+m*|oh|so|then|mate|now)\b")
 
 
 class Filler:
-    """Fills the silence while Apollo works something out. Said by the Pi itself, so it always happens."""
+    """Fills a long silence while Apollo works something out. Most answers come before it's needed."""
     LINES = {
-        "look": ["Let me check that for you.", "Let me have a look.", "One sec, I'll check.", "Hang on, let me see."],
-        "do": ["Okay, one sec.", "Sure, give me a second.", "Right, one moment."],
-        "chat": ["Give me a second.", "Hmm, one sec."],
-        "still": ["Still looking, bear with me.", "Nearly there.", "This one's taking a moment."],
+        "look": ["Sure, I'll check.", "Yep, just looking.", "Let me see.", "Hmm, let me look.", "Good question, hang on.", "Just finding that.", "Let me pull that up.", "Checking now.", "Two ticks.", "Right, let's see."],
+        "do": ["Sure thing.", "Yep, on it.", "Okay, doing that now.", "No problem.", "Will do.", "Alright, just a moment.", "Got it.", "Yep, leave it with me."],
+        "chat": ["Hmm.", "Let me think.", "Hmm, good one.", "Well…", "Okay, so…"],
+        "think": ["Let me think about that properly.", "That needs a bit of thought.", "Ooh, let me think.", "Give me a moment on that one."],
+        "still": ["Still on it.", "Nearly there.", "This one's taking a while, sorry.", "Bear with me.", "Won't be long."],
     }
-    WAIT = {"look": 0.6, "do": 1.0, "chat": 3.0}
+    WAIT = {"look": 2.2, "do": 2.0, "chat": 3.2}
     LOOK = re.compile(r"\?\s*$|^\W*(?:hey |ok |okay )?(?:apollo\W+)?(?:please |can you |could you |would you )?(?:(?:what|when|where|who|how)(?:'?s|'?re)?|which|why|is|are|am|do|does|did|have|has|can i|could i|should i|will|check|find|look|search|tell me|show me|read)\b", re.I)
     DO = re.compile(r"^\W*(?:hey |ok |okay )?(?:apollo\W+)?(?:please |can you |could you |would you )?(?:add|put|set|open|close|move|change|delete|remove|cancel|make|create|book|remind|send|write|play|start|save|log|mark|turn)\b|^\W*(?:yes|yeah|yep|yup|allow|go on|go ahead|do it|sure)\b", re.I)
     OWN = re.compile(r"^(?:ok(?:ay)?,? |right,? |sure,? )?(?:let me|let's (?:see|have a look)|one (?:sec|second|moment)|just a (?:sec|second|moment)|hang on|give me a|checking|looking|i'll (?:check|have a look|look))\b", re.I)
 
     def __init__(self):
-        self.last = {}
+        self.recent = collections.deque(maxlen=12)
 
     def kind(self, text):
         return "do" if self.DO.search(text) else "look" if self.LOOK.search(text) else "chat"
 
     def line(self, kind):
-        i = self.last[kind] = (self.last.get(kind, int(time.time())) + 1) % len(self.LINES[kind])
-        return self.LINES[kind][i]
+        fresh = [x for x in self.LINES[kind] if x not in list(self.recent)[-len(self.LINES[kind]) + 2:]]
+        self.recent.append(random.choice(fresh))
+        return self.recent[-1]
 
     def repeats(self, sentence):
         """Apollo saying "let me check" too, after the Pi already has."""
@@ -855,6 +927,7 @@ class Brain:
         self.st, self.voice, self.relay = st, voice, relay
         self.timers = Timers(st, voice)
         self.filler = Filler()
+        self.rang = None  # the alarm he's just stopped, for "snooze"
         self.feed_lock, self.feed_ready = threading.Lock(), threading.Event()
         self.feed_id, self.feed_q, self.feed_old = None, None, collections.deque(maxlen=50)
         threading.Thread(target=self.warm, daemon=True).start()
@@ -881,6 +954,27 @@ class Brain:
                 return
             time.sleep(4)  # leaves most of the 20 requests a minute free
 
+    def try_voice(self, name, text, keep):
+        """Say something in another voice, and use it from now on if he picks it."""
+        v = self.voice
+        if not re.fullmatch(r"[\w:-]{5,80}", name):
+            return {"error": "which voice?"}
+        if text:
+            v.stop()
+            try:
+                inside = escape(v.azure.sounded(in_words(text), False))
+                pcm = b"".join(v.azure.stream(inside, lambda: False, name))
+            except Exception as e:
+                return {"error": f"Azure wouldn't make that voice: {str(e)[:120]}"}
+            if not pcm:
+                return {"error": "Azure sent nothing back for that voice."}
+            v.usage.add("hd" if "Dragon" in name else "neural", name, text, len(pcm) / RATE / 2, len(inside))
+            v.speak([Clip(pcm[:len(pcm) // 2 * 2])], wait=True)
+        if keep:
+            self.st.set(voice=name)
+            threading.Thread(target=self.warm, daemon=True).start()
+        return {"voice": self.st.get("voice")}
+
     def volume(self, value):
         v = int(max(0, min(100, value)))
         self.st.set(volume=v)
@@ -892,9 +986,14 @@ class Brain:
             return None
         t = re.sub(r"[^\w\s%-]", " ", text.lower())
         t = re.sub(r"\s+", " ", POLITE.sub(" ", t)).strip()
+        if not t and re.search(r"\bthank|\bcheers", text.lower()):
+            return random.choice(["No worries.", "Anytime.", "No problem.", "You're welcome."])
         v = self.st.get("volume", 60)
         if re.fullmatch(r"(?:stop|shut up|be quiet|quiet|enough|stop talking|that s enough|cancel|never ?mind)(?: it| now)?", t):
             return ""
+        if re.fullmatch(r"what(?: s| is)?(?: the| today s| todays)? date(?: is it)?(?: today)?|what day is it(?: today)?", t):
+            n = time.localtime()
+            return f"It's {time.strftime('%A', n)} the {nth(n.tm_mday)} of {time.strftime('%B', n)}."
         m = re.fullmatch(rf"(?:(?:set|put|turn|change)(?: (?:the|your))? )?volume(?: (?:to|at|up to|down to))? {N}(?: ?%| percent)?", t) \
             or re.fullmatch(rf"(?:turn|set|put) (?:it|yourself)(?: (?:up|down))? to {N}(?: ?%| percent)?", t)
         if m:
@@ -916,17 +1015,21 @@ class Brain:
             if s and not left and s <= 86400:
                 self.timers.add(s)
                 return f"{say_duration(s).capitalize()}, starting now."
-        if re.fullmatch(r"(?:cancel|stop)(?: the| my| that)? timers?|cancel all(?: the| my)? timers", t):
-            with self.timers.lock:
-                n = len(self.timers.list)
-                if n > 1 and not t.endswith("timers"):
-                    return f"You've got {n} timers going. Say cancel all timers, or tell me which."
-                self.timers.list = []
-                self.timers.save()
-            return "Cancelled." if n else "There's no timer running."
+        m = re.fullmatch(r"(?:cancel|stop|end|clear|delete|remove|get rid of|turn off|forget)(?: all)?(?: of)?(?: the| my| that| this| those)? (timer|alarm)(s?)", t)
+        if m:
+            alarm = m[1] == "alarm"
+            mine = lambda x: bool(x.get("alarm")) == alarm
+            n = sum(1 for x in self.timers.list if mine(x))
+            if n > 1 and not m[2]:
+                return f"You've got {n} {m[1]}s set. Which one, or all of them?"
+            self.timers.cancel(mine)
+            return random.choice(["Cancelled.", "Done, it's off.", "Okay, gone."]) if n else f"There's no {m[1]} set."
+        if re.fullmatch(r"snooze(?: it)?", t) and self.rang:
+            self.timers.add(540, True, self.rang.get("label", ""))
+            return "Okay, nine more minutes."
         if re.fullmatch(r"how (?:long|much time)(?: is| s)?(?: left)?(?: on)?(?: the| my)?(?: timer)?(?: left)?", t):
             with self.timers.lock:
-                left = sorted(x["at"] - time.time() for x in self.timers.list)
+                left = sorted(x["at"] - time.time() for x in self.timers.list if not x.get("alarm"))
             return f"{say_duration(left[0]).capitalize()} left." if left else "There's no timer running."
         return None
 
@@ -957,13 +1060,43 @@ class Brain:
 
     def ask(self, text, on_text=None, reply=False):
         """Speak Apollo's answer as it's written. Returns the full reply. reply: heard after its last answer, without "Hey Apollo"."""
+        # talking nearby doesn't silence an alarm; stop, snooze, "I'm up" or its name does
+        if self.timers.ringing and (not reply or re.search(r"\b(?:stop|snooze|off|quiet|shut up|awake|up|okay|ok|enough|cancel|thanks|thank you)\b", text.lower())):
+            self.rang = self.timers.hush()
+            if not re.search(r"\bsnooze\b", text.lower()) and len(text.split()) < 7:
+                self.voice.stop()
+                self.voice.speak([random.choice(["Morning, Reg.", "Morning."]) if 4 <= time.localtime().tm_hour < 12 else "Okay, it's off."])
+                return {"text": "", "instant": True}
+        elif self.timers.ringing:
+            return {"text": "", "ignored": True}
         self.voice.stop()  # a new question cuts off whatever it was saying
         q = self.quick(text)
+        self.rang = None
         if q is not None:
             if q:
                 self.voice.speak([q])
             return {"text": q, "instant": True}
         return self.answer(self.relay.ask(text, reply), self.filler.kind(text), on_text)
+
+    def goodbye(self, text):
+        """He's leaving. Said straight away, unless he's taught Apollo what to say (then Apollo writes it)."""
+        self.voice.stop()
+        try:
+            events = iter(self.relay.ask(text, leaving=True))
+            first = next(events)
+        except (OSError, ValueError, StopIteration):
+            first = {"plain": True}
+        if first.get("plain") or first.get("error"):
+            late = "night" in text.lower() or time.localtime().tm_hour >= 22 or time.localtime().tm_hour < 5
+            return self.voice.speak([random.choice(["Night, Reg.", "Sleep well.", "Night."] if late else ["See you.", "Bye, Reg.", "Catch you later.", "Laters."])])
+        self.answer(itertools.chain([first], events), None)
+
+    def prepare(self):
+        """He's started talking: have his data loaded by the time he finishes."""
+        try:
+            self.relay.post("/prepare", {})
+        except (OSError, ValueError):
+            pass
 
     def feed(self, key, text, done, listen=False):
         """A reply being typed on a screen somewhere: say it as it grows. A new one replaces whatever was being said."""
@@ -1000,7 +1133,8 @@ class Brain:
         self.feed_ready.set()
         seen, sent, said_any, flushed = "", 0, False, False
         t0 = time.time()
-        fill_at, fills = t0 + Filler.WAIT.get(kind, 1e9), 0
+        waiting = self.st.get("waiting", "on")
+        fill_at, fills = 1e12 if waiting == "off" else t0 + Filler.WAIT.get(kind, 1e9) * (2 if waiting == "fewer" else 1), 0
 
         def push(whole, last=False):
             nonlocal seen, sent, said_any
@@ -1037,8 +1171,8 @@ class Brain:
                 if self.voice.gen != gen and not ev.get("done"):
                     continue  # told to stop: let Apollo finish quietly, so the chat is still saved
                 if ev.get("thinking"):
-                    if not said_any and not fills:
-                        pieces.put("Let me think about that.")
+                    if not said_any and not fills and waiting != "off":
+                        pieces.put(self.filler.line("think"))
                         pieces.put(FLUSH)
                         fills, fill_at = 1, time.time() + 8
                 elif ev.get("error"):
@@ -1105,6 +1239,7 @@ def serve(st, voice, brain, ears):
                 n = int(self.headers.get("Content-Length") or 0)
                 b = json.loads(self.rfile.read(min(n, 100_000)) or b"{}")
                 if self.path == "/stop":
+                    brain.timers.hush()
                     voice.stop()
                     return self.reply(200, {"stopped": True})
                 if self.path == "/volume":
@@ -1129,6 +1264,22 @@ def serve(st, voice, brain, ears):
                         ears.switch(bool(b["on"]))
                         time.sleep(0.3)
                     return self.reply(200, {**ears.status(), "heard": list(ears.heard)})
+                if self.path == "/waiting":
+                    want = str(b.get("set", "")).lower()
+                    if want not in ("on", "off", "fewer"):
+                        return self.reply(400, {"error": "off, on or fewer"})
+                    st.set(waiting=want)
+                    return self.reply(200, {"waiting_words": want})
+                if self.path == "/voice":
+                    return self.reply(200, brain.try_voice(str(b.get("name", ""))[:80], str(b.get("text", ""))[:400], bool(b.get("keep"))))
+                if self.path == "/timer" and ("list" in b or "cancel" in b or "at" in b):
+                    if "at" in b:
+                        t = brain.timers.alarm(str(b["at"]), str(b.get("label") or ""))
+                        return self.reply(200, {"alarm": time.strftime("%A %H:%M", time.localtime(t["at"])), "id": t["id"]})
+                    if "cancel" in b:
+                        n = brain.timers.cancel(lambda t: b["cancel"] in ("all", t["id"]))
+                        return self.reply(200, {"cancelled": n, "still_set": brain.timers.show()})
+                    return self.reply(200, {"set": brain.timers.show()})
                 if self.path == "/timer":
                     s = float(b.get("seconds", 0))
                     if not 1 <= s <= 86400:
@@ -1199,6 +1350,11 @@ def main():
     srv.serve_forever()
 
 
+VOICES = [("en-US-JaneNeural", "Jane, the one you chose (free)"), ("en-US-Jane:DragonHDLatestNeural", "Jane HD"), ("en-US-Ava:DragonHDLatestNeural", "Ava HD"),
+          ("en-US-Emma2:DragonHDLatestNeural", "Emma HD, made for chatting"), ("en-US-Andrew2:DragonHDLatestNeural", "Andrew HD, made for chatting")]
+TRYOUT = "Oh, nice one! Honestly, I didn't think you'd finish that today. So… what's next? You've still got a bit of maths, but, I mean, it can wait till tomorrow."
+
+
 def command(args):
     """apollo ask "..." | say "..." | stop | volume 40 | status   (used by the `apollo` command)"""
     st = Settings()
@@ -1220,11 +1376,26 @@ def command(args):
             print(f"[{t}]")
             command(["say", f"[{t}] Right, that's sorted. You've got nothing on tonight, so… fancy an early finish?"])
         return
+    if verb in ("voices", "voice"):
+        send = lambda b: json.load(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{os.environ.get('VOICE_SPEAKER_PORT', 4518)}/voice", json.dumps(b).encode(), {"Authorization": f"Bearer {st.get('token')}", "Content-Type": "application/json"}), timeout=90))
+        if verb == "voice" and not (rest.isdigit() and 1 <= int(rest) <= len(VOICES)):
+            return print("Pick one by its number, like:  apollo voice 2\nHear them all with:  apollo voices")
+        for n, (name, what) in enumerate(VOICES, 1):
+            if verb == "voice" and n != int(rest):
+                continue
+            print(f"{n}. {what}{'   <- using this now' if name == st.get('voice') else ''}", flush=True)
+            out = send({"name": name, "text": "Okay, this is me now." if verb == "voice" else TRYOUT})
+            if out.get("error"):
+                print("   ", out["error"])
+            elif verb == "voice":
+                send({"name": name, "keep": True})
+                print("Saved.")
+        return
     body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}, "output": {"to": rest}, "mic": {}, "ears": {"on": rest == "on"} if rest in ("on", "off") else {}}.get(verb)
     if verb == "volume":
         body = {"change" if rest[:1] in "+-" else "set": float(rest)} if rest else None
     if verb not in ("ask", "say", "stop", "volume", "status", "output", "mic", "ears") or (verb in ("ask", "say") and not rest):
-        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo output          where the sound goes (apollo output controller / bluetooth)\napollo mic             test the plugged-in mic\napollo ears on         listen for "Hey Apollo" (apollo ears off to stop, apollo ears to see what it heard)\napollo status')
+        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo output          where the sound goes (apollo output controller / bluetooth)\napollo mic             test the plugged-in mic\napollo ears on         listen for "Hey Apollo" (apollo ears off to stop, apollo ears to see what it heard)\napollo voices          hear the voices to choose from (apollo voice 2 to pick one)\napollo status')
     url = f"http://127.0.0.1:{os.environ.get('VOICE_SPEAKER_PORT', 4518)}/{'status' if body is None else verb}"
     req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {st.get('token')}", "Content-Type": "application/json"})
     t = time.time()
