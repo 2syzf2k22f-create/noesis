@@ -5,6 +5,7 @@ Runs as its own service (see setup.sh). It takes orders on 127.0.0.1 only, with 
   POST /ask {text}   ask Apollo and speak the answer as it arrives   POST /say {text}   speak a line
   POST /stop {}      stop talking                                    POST /volume {set|change}
   POST /feed {id, text, done}   read out a reply typed elsewhere, as it grows (Noesis, Apollo Browser)
+  POST /ears {on}   listen for "Hey Apollo" on the plugged-in mic (ears.py), or stop
   GET  /status
 Azure makes the voice; if it can't (offline, limit reached) the backup voice on the Pi takes over.
 """
@@ -12,6 +13,7 @@ import collections, hashlib, hmac, json, os, queue, re, signal, subprocess, sys,
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 import numpy as np
+from ears import Ears
 
 HOME = os.environ.get("APOLLO_VOICE_HOME", "/var/lib/apollo-voice")
 RATE = 48000
@@ -349,8 +351,8 @@ class Relay:
         with self._open(path, body) as r:
             return json.load(r)
 
-    def ask(self, text):
-        with self._open("/ask", {"text": text}, timeout=200) as r:
+    def ask(self, text, reply=False):
+        with self._open("/ask", {"text": text, "reply": reply}, timeout=200) as r:
             for line in r:
                 yield json.loads(line)
 
@@ -393,6 +395,7 @@ def set_levels(card, percent, capture=False):
 class Speaker:
     def __init__(self, st):
         self.st = st
+        self.played = collections.deque(maxlen=600)  # (when, sound) of the last minute or so: lets its ears take its own voice out
         self.wide = 1  # channels of the output in use
         self.addr = st.get("speaker")
         self.proc = None
@@ -453,6 +456,7 @@ class Speaker:
     def play(self, pcm):
         s = np.frombuffer(pcm, dtype="<i2").astype(np.float32) * self.gain()
         s = s.astype("<i2")
+        self.played.append((max(self.until, time.time()), s))
         if self.wide > 1:  # left and right only: on a PS5 controller, channels 3 and 4 are its vibration motors
             both = np.zeros((len(s), self.wide), dtype="<i2")
             both[:, 0] = both[:, 1] = s
@@ -498,12 +502,16 @@ def mic_test(voice, seconds=6):
     clear = db(speech) - db(room)
     verdict = "silent: is the mute button lit?" if db(speech) < -65 else "clear" if clear >= 20 else "usable" if clear >= 12 else "too faint against the background noise"
     boost = min(12000 / max(1.0, float(np.percentile(np.abs(a), 99.5))), 40)
-    voice.recording = (np.clip(a * boost, -32000, 32000)).astype("<i2").tobytes()
-    voice.speak([RECORDING], wait=True)
+    voice.speak([Clip(np.clip(a * boost, -32000, 32000).astype("<i2").tobytes())], wait=True)
     return {"mic": card["name"], "speech_db": db(speech), "room_db": db(room), "difference_db": round(clear, 1), "verdict": verdict}
 
 
-RECORDING = "(recording)"  # stands for the last mic test in the talking queue
+class Clip:
+    """Ready-made sound for the talking queue (a chime, the mic test)."""
+    def __init__(self, pcm):
+        self.pcm = pcm
+
+
 WHOLE = object()  # marks the end of one piece of speech
 
 
@@ -516,7 +524,9 @@ class Voice:
         self.jobs = queue.Queue()
         self.gen = 0  # goes up on every stop: anything started before it is out of date
         self.talking = False
-        self.recording = None
+        self.pending, self.count = 0, threading.Lock()  # pieces of speech not finished yet
+        self.said = ""  # what it's saying at the moment, so its ears don't answer to it
+        self.on_listen = lambda: None  # told when a reply should be followed by listening
         self.coming = False  # speech is being fetched right now
         self.slow = 0  # times the internet fell behind while talking
         self.cut_short = 0  # times Azure's sound stopped early and had to be fetched again
@@ -528,13 +538,20 @@ class Voice:
         while True:
             try:
                 self.jobs.get_nowait()[2].set()
+                self.finished()
             except queue.Empty:
                 break
         self.speaker.cut()
 
+    def finished(self):
+        with self.count:
+            self.pending -= 1
+
     def speak(self, pieces, wait=False):
         """pieces: any iterable of text; each is spoken as soon as it's there."""
         done = threading.Event()
+        with self.count:
+            self.pending += 1
         self.jobs.put((self.gen, pieces, done))
         if wait:
             done.wait()
@@ -549,10 +566,12 @@ class Voice:
                 log("talking failed:", repr(e))
             finally:
                 self.talking = False
+                self.finished()
                 done.set()
 
     def talk(self, gen, pieces):
         stopped = lambda: gen != self.gen
+        self.said = ""
         sound = queue.Queue()  # no limit: sound is fetched as fast as it comes, never at playing speed
 
         def put(x):
@@ -570,11 +589,12 @@ class Voice:
                         break
                     self.coming = True
                     try:
-                        if text is RECORDING and self.recording:
-                            b, self.recording = self.recording, None
+                        if isinstance(text, Clip):
+                            b = text.pcm
                             for i in range(0, len(b), 9600):
                                 put(b[i:i + 9600])
                             continue
+                        self.said += " " + text
                         self.render(text, tone, put, stopped)
                     finally:
                         self.coming = False
@@ -591,10 +611,13 @@ class Voice:
             nonlocal opened, held, filling
             if held:
                 if not opened:
+                    self.talking = True
                     if not self.speaker.open():
                         self.gen += 1  # nobody can hear it: don't use up the allowance
                         return
-                    opened = self.talking = True
+                    opened = True
+                    if stopped():
+                        return
                     self.began = time.time()
                 for h in held:
                     self.speaker.play(h)
@@ -713,7 +736,7 @@ def batches(pieces, hungry=lambda: True, enough=lambda: 160):
                 yield tone, hold
                 first, hold = False, ""
             continue
-        if p is RECORDING:
+        if isinstance(p, Clip):
             yield None, p
             continue
         tag = TAG.match(p.lstrip())
@@ -932,17 +955,17 @@ class Brain:
                 raise ev
             yield ev
 
-    def ask(self, text, on_text=None):
-        """Speak Apollo's answer as it's written. Returns the full reply."""
+    def ask(self, text, on_text=None, reply=False):
+        """Speak Apollo's answer as it's written. Returns the full reply. reply: heard after its last answer, without "Hey Apollo"."""
         self.voice.stop()  # a new question cuts off whatever it was saying
         q = self.quick(text)
         if q is not None:
             if q:
                 self.voice.speak([q])
             return {"text": q, "instant": True}
-        return self.answer(self.relay.ask(text), self.filler.kind(text), on_text)
+        return self.answer(self.relay.ask(text, reply), self.filler.kind(text), on_text)
 
-    def feed(self, key, text, done):
+    def feed(self, key, text, done, listen=False):
         """A reply being typed on a screen somewhere: say it as it grows. A new one replaces whatever was being said."""
         with self.feed_lock:
             if key != self.feed_id:
@@ -952,18 +975,22 @@ class Brain:
                 self.feed_old.append(key)
                 self.feed_id, self.feed_q = key, queue.Queue()
                 source = iter(lambda q=self.feed_q: q.get(timeout=180), None)
-                threading.Thread(target=self.follow, args=(source,), daemon=True).start()
+                threading.Thread(target=self.follow, args=(source, listen), daemon=True).start()
                 self.feed_ready.wait(2)
                 self.feed_ready.clear()
             self.feed_q.put({"text": text, "done": done})
             if done:
                 self.feed_q.put(None)
 
-    def follow(self, source):
+    def follow(self, source, listen):
         try:
             self.answer(source, None)
         except queue.Empty:  # it never finished: whatever was said was said
             pass
+        if listen:  # the end of something he asked for out loud: he can answer it
+            while self.voice.pending:
+                time.sleep(0.05)
+            self.voice.on_listen()
 
     def answer(self, source, kind, on_text=None):
         """Speak a reply that's still being written. kind picks what to say while waiting (None = say nothing)."""
@@ -1017,6 +1044,8 @@ class Brain:
                 elif ev.get("error"):
                     push("I've hit my Claude limit for now, so I can't answer that yet." if ev["error"] == "limit" else "Sorry, something went wrong there. Try me again.", True)
                     final["error"] = ev["error"]
+                elif ev.get("ignored"):  # it wasn't talking to Apollo
+                    final["ignored"] = True
                 elif "text" in ev:
                     push(ev["text"], bool(ev.get("done")))
                     final["text"] = ev["text"]
@@ -1037,7 +1066,7 @@ class Brain:
 
 
 # ---------------------------------------------------------------- orders from this Pi
-def serve(st, voice, brain):
+def serve(st, voice, brain, ears):
     token = st.get("token").encode()
 
     class H(BaseHTTPRequestHandler):
@@ -1063,7 +1092,7 @@ def serve(st, voice, brain):
 
         def status(self):
             return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "output": st.get("output", "bluetooth"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps, "internet_waits": voice.slow, "cut_short": voice.cut_short,
-                    "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
+                    "ears": ears.status(), "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
 
         def do_GET(self):
             if self.allowed():
@@ -1094,7 +1123,12 @@ def serve(st, voice, brain):
                         st.set(output=hit["id"])
                     return self.reply(200, {"output": st.get("output", "bluetooth"), "plugged_in": [f"{x['id']}: {x['name']}{' (has a mic)' if x['mic'] else ''}" for x in cards]})
                 if self.path == "/mic":
-                    return self.reply(200, mic_test(voice))
+                    return self.reply(200, ears.borrow_mic(lambda: mic_test(voice)))
+                if self.path == "/ears":
+                    if "on" in b:
+                        ears.switch(bool(b["on"]))
+                        time.sleep(0.3)
+                    return self.reply(200, {**ears.status(), "heard": list(ears.heard)})
                 if self.path == "/timer":
                     s = float(b.get("seconds", 0))
                     if not 1 <= s <= 86400:
@@ -1111,7 +1145,7 @@ def serve(st, voice, brain):
                     st.set(sounds=mine)
                     return self.reply(200, {"word": word, "now_said_like": like or "the usual way"})
                 if self.path == "/feed":
-                    brain.feed(str(b["id"]), str(b.get("text", ""))[:4000], bool(b.get("done")))
+                    brain.feed(str(b["id"]), str(b.get("text", ""))[:4000], bool(b.get("done")), bool(b.get("listen")))
                     return self.reply(200, {"ok": True})
                 text = str(b.get("text", "")).strip()[:4000]
                 if self.path in ("/say", "/ask") and not text:
@@ -1132,7 +1166,7 @@ def serve(st, voice, brain):
     return srv
 
 
-def self_update(voice):
+def self_update(voice, ears):
     """Every 10 minutes, when quiet: if GitHub has a newer version of this folder, restart onto it."""
     here = os.path.dirname(os.path.abspath(__file__))
     git = lambda *a: subprocess.run(["git", "-C", here, *a], capture_output=True, text=True, timeout=60, check=True).stdout.strip()
@@ -1140,7 +1174,7 @@ def self_update(voice):
         time.sleep(600)
         try:
             git("fetch", "-q", "origin", "main")
-            if voice.talking or git("diff", "--name-only", "HEAD", "origin/main", "--", ".") == "":
+            if voice.talking or ears.busy() or git("diff", "--name-only", "HEAD", "origin/main", "--", ".") == "":
                 continue
             git("merge", "--ff-only", "-q", "origin/main")
             log("updated: restarting")
@@ -1156,9 +1190,10 @@ def main():
     relay = Relay(st)
     voice = Voice(st, relay)
     brain = Brain(st, voice, relay)
-    srv = serve(st, voice, brain)
+    ears = Ears(st, voice, brain, sound_cards, set_levels, Clip, RATE)
+    srv = serve(st, voice, brain, ears)
     if os.environ.get("APOLLO_AUTO_UPDATE") == "1":
-        threading.Thread(target=self_update, args=(voice,), daemon=True).start()
+        threading.Thread(target=self_update, args=(voice, ears), daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: (voice.speaker.cut(), os._exit(0)))
     log(f"Apollo's voice is ready: {st.get('voice')}, volume {st.get('volume', 60)}")
     srv.serve_forever()
@@ -1185,11 +1220,11 @@ def command(args):
             print(f"[{t}]")
             command(["say", f"[{t}] Right, that's sorted. You've got nothing on tonight, so… fancy an early finish?"])
         return
-    body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}, "output": {"to": rest}, "mic": {}}.get(verb)
+    body = {"ask": {"text": rest}, "say": {"text": rest, "wait": True}, "stop": {}, "output": {"to": rest}, "mic": {}, "ears": {"on": rest == "on"} if rest in ("on", "off") else {}}.get(verb)
     if verb == "volume":
         body = {"change" if rest[:1] in "+-" else "set": float(rest)} if rest else None
-    if verb not in ("ask", "say", "stop", "volume", "status", "output", "mic") or (verb in ("ask", "say") and not rest):
-        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo output          where the sound goes (apollo output controller / bluetooth)\napollo mic             test the plugged-in mic\napollo status')
+    if verb not in ("ask", "say", "stop", "volume", "status", "output", "mic", "ears") or (verb in ("ask", "say") and not rest):
+        return print('apollo chat            type to Apollo, it answers out loud\napollo ask "..."      one question\napollo say "..."      speak a line\napollo stop            stop talking\napollo volume 40       set the volume (or +10, -10)\napollo output          where the sound goes (apollo output controller / bluetooth)\napollo mic             test the plugged-in mic\napollo ears on         listen for "Hey Apollo" (apollo ears off to stop, apollo ears to see what it heard)\napollo status')
     url = f"http://127.0.0.1:{os.environ.get('VOICE_SPEAKER_PORT', 4518)}/{'status' if body is None else verb}"
     req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {st.get('token')}", "Content-Type": "application/json"})
     t = time.time()
@@ -1202,6 +1237,20 @@ def command(args):
         return print("Apollo's voice service isn't answering:", e.reason, "\nCheck it with: sudo systemctl status apollo-voice")
     if verb == "ask":
         print(f"apollo> {out.get('text') or out.get('error') or '(done)'}   [{'instant' if out.get('instant') else (f"started talking after {out['first_sound']}s, " if 'first_sound' in out else '') + f'answer finished at {time.time() - t:.1f}s'}]")
+    elif verb == "ears":
+        was = ""
+        while rest == "on" and re.match(r"off|installing|downloading|unpacking|getting ready", out["state"]) and not out.get("problem"):
+            if out["state"] != was:  # the first time, it fetches about 500 MB
+                was = out["state"]
+                print(f"\r{was:<60}", end="", flush=True)
+            time.sleep(1)
+            with urllib.request.urlopen(urllib.request.Request(url, b"{}", req.headers), timeout=30) as r:
+                out = json.load(r)
+        print(("\r" if was else "") + f"{out['state'][:1].upper() + out['state'][1:]:<60}")
+        if out.get("problem"):
+            print("Problem:", out["problem"])
+        for h in out.get("heard", []):
+            print(f"  {h['at']}  {h['heard']}")
     else:
         print(json.dumps(out, indent=2))
 

@@ -1,5 +1,6 @@
 // The private line between the speaker service on the Pi (voice/) and Apollo. Listens on 127.0.0.1 only, needs VOICE_TOKEN.
-//   POST /ask    {text}        -> lines of JSON: {text} (the reply so far), {thinking}, then {done, text} or {error}
+//   POST /ask    {text, reply} -> lines of JSON: {text} (the reply so far), {thinking}, then {done, text} or {error}
+//                                 (reply: said after Apollo's last answer without "Hey Apollo"; {ignored} if it wasn't meant for Apollo)
 //   GET  /budget               -> {used, limit}: characters of the free Azure allowance used this month
 //   POST /usage  {items:[...]} -> records what was spoken (Stats > Apollo voice)
 import { createServer, type ServerResponse } from "node:http";
@@ -51,7 +52,7 @@ export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, l
       if (req.method === "POST" && req.url === "/ask") {
         const text = String(b.text ?? "").trim().slice(0, 4000);
         if (!text) return json(400, { error: "empty" });
-        const mine = asking.then(() => ask(store, run, text, res, log, nextId())); // one question at a time
+        const mine = asking.then(() => ask(store, run, text, res, log, nextId(), b.reply === true)); // one question at a time
         asking = mine.catch(() => {});
         return void (await mine);
       }
@@ -66,22 +67,58 @@ export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, l
   return server;
 }
 
-async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID()) {
+/** What Apollo writes when he was talking to someone else. */
+export const NOT_ME = "[not for me]";
+export const isIgnored = (t: string) => t.trim().toLowerCase().startsWith(NOT_ME);
+
+const CARD_MS = 10 * 60_000;
+const said = (t: string) => t.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\b(?:apollo|please|thanks|thank you|um|uh|oh|well|mate)\b/g, " ").replace(/\s+/g, " ").trim();
+const AGREE = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|allow|allowed|allow it|allow that|go on|go ahead|go for it|do it|do that|run it|that's fine|sounds good|definitely|of course)(?: |$))+$/;
+const REFUSE = /^(?:(?:no|nope|nah|don't|do not|deny|denied|cancel|cancel it|cancel that|stop|leave it|don't do it|don't do that|don't run it|don't allow it|never ?mind|not now)(?: |$))+$/;
+/** "Yes" or "allow" out loud does what the Allow card does, for the one command Apollo has just asked about. Checked here, never by the AI. */
+export async function settleCard(s: Store, convId: string, text: string): Promise<string | null> {
+  const t = said(text), yes = AGREE.test(t), no = REFUSE.test(t);
+  if (!yes && !no) return null;
+  const open = (await s.list("jobs", { eq: { kind: "pc", status: "proposed" }, order: { col: "created_at", asc: false }, limit: 20 }))
+    .filter((j) => j.input?.conversation_id === convId && Date.now() - Date.parse(j.created_at) < CARD_MS);
+  if (!open.length) return null;
+  if (no) {
+    for (const j of open) await s.update("jobs", j.id, { status: "cancelled", finished_at: nowIso(), output: { step: "Denied" } });
+    return "Okay, I won't.";
+  }
+  if (open.length > 1) return "There's more than one thing waiting for a yes, so pick on the cards in Noesis.";
+  const job = open[0];
+  // deleting files, shutting down and the like: a stray "yeah" from the TV mustn't be enough
+  if (job.input?.hard && !/\ballow\b/.test(t)) return "That one's a bit risky, so say allow if you're sure.";
+  await s.update("jobs", job.id, { status: "queued", input: { ...job.input, approved_by: "reg", approved_at: nowIso(), approved_via: "voice", rule_id: null }, output: { step: "Allowed out loud: running on your PC" } });
+  return "Okay, on it.";
+}
+
+async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID(), reply = false) {
   const send = (o: unknown) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(o)}\n`); };
   res.writeHead(200, { "content-type": "application/x-ndjson" });
   const conv = await voiceChat(s, text);
-  const msgId = randomUUID(), input = { source: "voice", conversation_id: conv.id, message_id: msgId, text, model_pref: "auto", mode: "chat" };
+  const settled = await settleCard(s, conv.id, text);
+  if (settled) {
+    await s.insert("messages", { conversation_id: conv.id, role: "user", content: text });
+    await s.insert("messages", { conversation_id: conv.id, role: "assistant", content: settled });
+    await s.update("conversations", conv.id, { updated_at: nowIso() });
+    send({ done: true, text: settled });
+    return void res.end();
+  }
+  const msgId = randomUUID(), input = { source: "voice", conversation_id: conv.id, message_id: msgId, text, model_pref: "auto", mode: "chat", ...(reply ? { reply: true } : {}) };
   // already "running": it goes straight to Claude instead of joining the queue behind other jobs
   const [job] = await Promise.all([
     s.insert("jobs", { id: jobId, kind: "apollo", status: "running", started_at: nowIso(), conversation_id: conv.id, ui_actions: [], output: null, input }),
     s.insert("messages", { id: msgId, conversation_id: conv.id, role: "user", content: text }),
     s.update("conversations", conv.id, { updated_at: nowIso() }),
   ]);
-  const mine: Listener = { text: (t) => send({ text: t }), thinking: () => send({ thinking: true }) };
+  const mine: Listener = { text: (t) => { if (!NOT_ME.startsWith(t.trim().toLowerCase().slice(0, NOT_ME.length))) send({ text: t }); }, thinking: () => send({ thinking: true }) };
   live.set(job.id, mine);
   try { await run(job); } finally { live.delete(job.id); }
   const end = await s.get("jobs", job.id);
-  if (end?.status === "done") send({ done: true, text: mine.final ?? end.output?.text ?? "" });
+  if (end?.status === "done" && isIgnored(mine.final ?? "")) send({ done: true, ignored: true });
+  else if (end?.status === "done") send({ done: true, text: mine.final ?? end.output?.text ?? "" });
   else { log("voice question failed:", end?.error); send({ error: end?.output?.rate_limited ? "limit" : "failed", retry_at: end?.output?.retry_at ?? null }); }
   res.end();
 }
@@ -96,14 +133,14 @@ export function sayable(t: string, done = false) {
 }
 
 /** Reads a typed reply (Noesis or Apollo Browser) out on the Pi's speaker as it's written, when Reg has switched that on. */
-export function aloud(s: Store) {
+export function aloud(s: Store, listen = false) {
   if (token().length < 24) return null;
   const id = randomUUID(), began = Date.now();
   let next: { text: string; done: boolean } | null = null, sending = false, finished = false;
   const pump = async () => {
     if (sending) return;
     sending = true;
-    while (next) { const n = next; next = null; await speaker("/feed", { id, ...n }).catch(() => null); }
+    while (next) { const n = next; next = null; await speaker("/feed", { id, listen, ...n }).catch(() => null); }
     sending = false;
   };
   // the Stop button in Noesis: checked while it's talking
@@ -127,10 +164,11 @@ async function speaker(path: string, body?: object) {
 }
 export const voiceTools = () => token().length < 24 ? [] : [{
   name: "voice_control",
-  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); pronounce = remember how a word or name is said, when he corrects you (`word`, and `sounds_like` as a plain respelling an English reader would say right, e.g. Siobhan / Shiv-awn; empty sounds_like undoes it); stop = stop talking; timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
-  input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer", "pronounce"]), word: z.string().max(40).optional(), sounds_like: z.string().max(60).optional(), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
+  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); pronounce = remember how a word or name is said, when he corrects you (`word`, and `sounds_like` as a plain respelling an English reader would say right, e.g. Siobhan / Shiv-awn; empty sounds_like undoes it); stop = stop talking; listen_off / listen_on = stop or start listening for Hey Apollo on its mic (status says which); timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
+  input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer", "pronounce", "listen_on", "listen_off"]), word: z.string().max(40).optional(), sounds_like: z.string().max(60).optional(), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
   async run(_: unknown, a: { action: string; value?: number; text?: string; seconds?: number; word?: string; sounds_like?: string }) {
     if (a.action === "status") return speaker("/status");
+    if (a.action === "listen_on" || a.action === "listen_off") return speaker("/ears", { on: a.action === "listen_on" });
     if (a.action === "stop") return speaker("/stop", {});
     if (a.action === "say") return a.text ? speaker("/say", { text: a.text }) : { error: "nothing to say" };
     if (a.action === "timer") return a.seconds ? speaker("/timer", { seconds: a.seconds }) : { error: "seconds missing" };
