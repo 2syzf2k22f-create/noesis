@@ -1,20 +1,20 @@
 "use client";
 // Stats > Apollo voice: what Apollo has learned about how Reg likes things done. He can add to it or make it forget.
 import { useEffect, useState } from "react";
-import type { Habit } from "@/core/habits";
+import type { Habit } from "@/core/learned";
 import k from "./voiceUsage.module.css";
 
-export function Habits() {
+export function Learned() {
   const [list, setList] = useState<Habit[] | null>(null);
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
   useEffect(() => {
     let on = true;
-    fetch("/api/habits").then((r) => (r.ok ? r.json() : null)).then((r) => { if (on) { if (r) setList(r.habits); else setErr("Couldn't load what Apollo has learned."); } }).catch(() => on && setErr("Couldn't load what Apollo has learned."));
+    fetch("/api/learned").then((r) => (r.ok ? r.json() : null)).then((r) => { if (on) { if (r) setList(r.habits); else setErr("Couldn't load what Apollo has learned."); } }).catch(() => on && setErr("Couldn't load what Apollo has learned."));
     return () => { on = false; };
   }, []);
   const send = async (body: object) => {
-    const r = await fetch("/api/habits", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => null);
+    const r = await fetch("/api/learned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => null);
     if (r?.habits) { setList(r.habits); setErr(""); return true; }
     setErr(r?.error ?? "Couldn't save that.");
     return false;

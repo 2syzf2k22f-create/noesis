@@ -9,13 +9,13 @@ const NEVER = /\bwithout (?:asking|checking|confirm\w*|approval|permission|warni
 export const allowedHabit = (t: string) => !NEVER.test(t);
 
 export async function getHabits(s: Store): Promise<Habit[]> {
-  const items = (await s.get("settings", "habits").catch(() => null))?.data?.items;
+  const items = (await s.get("settings", "learned").catch(() => null))?.data?.items;
   return Array.isArray(items) ? items.filter((h): h is Habit => typeof h?.text === "string" && typeof h?.id === "string") : [];
 }
 async function save(s: Store, items: Habit[]): Promise<{ before: Row | null; after: Row | null }> {
-  const before = await s.get("settings", "habits");
+  const before = await s.get("settings", "learned");
   const data = { items };
-  return { before, after: before ? await s.update("settings", "habits", { data, updated_at: nowIso() }) : await s.insert("settings", { id: "habits", data }) };
+  return { before, after: before ? await s.update("settings", "learned", { data, updated_at: nowIso() }) : await s.insert("settings", { id: "learned", data }) };
 }
 const tidy = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 300);
 
@@ -34,4 +34,4 @@ export async function dropHabit(s: Store, id: string) {
   if (!gone) return { error: "No habit with that id." };
   return { habit: gone, ...(await save(s, all.filter((h) => h.id !== id))) };
 }
-export const habitsPrompt = (h: Habit[]) => (h.length ? `<habits note="how Reg has taught you to behave: follow these every time, without mentioning them. They never remove asking before risky things.">\n${h.map((x) => `[${x.id}] ${x.text}`).join("\n")}\n</habits>` : "");
+export const habitsPrompt = (h: Habit[]) => (h.length ? `<learned note="how Reg has taught you to behave: follow these every time, without mentioning them. They never remove asking before risky things.">\n${h.map((x) => `[${x.id}] ${x.text}`).join("\n")}\n</learned>` : "");

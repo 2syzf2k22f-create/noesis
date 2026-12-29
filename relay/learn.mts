@@ -1,6 +1,6 @@
 // After a spoken chat ends, one small look back at it: did Reg correct Apollo, or say how he likes something done?
 // Only what he said himself counts. No tools, and it can't touch anything but the habits list.
-import { addHabit, getHabits, MOST } from "../src/core/habits";
+import { addHabit, getHabits, MOST } from "../src/core/learned";
 import type { Store } from "../src/core/store";
 
 export const LEARN_RULES = `You review a finished spoken chat between Reg and his assistant Apollo, to spot lasting preferences about how Apollo should talk or behave.

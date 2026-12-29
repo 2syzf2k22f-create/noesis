@@ -1,19 +1,13 @@
-import { connection } from "next/server";
 import { storeOr503 } from "@/core/api";
-import { addHabit, dropHabit, getHabits } from "@/core/habits";
 
-// What Apollo has learned about how Reg likes things done (Stats > Apollo voice).
-export async function GET() {
-  await connection();
-  const s = storeOr503();
-  if (s instanceof Response) return s;
-  return Response.json({ habits: await getHabits(s) });
-}
-/** {add: "text", id?: "replace this one"} | {forget: id} */
+/** POST {habit_id, habit, day}: tick the habit for that day, or untick it if already ticked. */
 export async function POST(req: Request) {
   const s = storeOr503();
   if (s instanceof Response) return s;
   const b = await req.json().catch(() => ({}));
-  const r = typeof b.add === "string" ? await addHabit(s, b.add, "told", typeof b.id === "string" ? b.id : undefined) : typeof b.forget === "string" ? await dropHabit(s, b.forget) : { error: "bad request" };
-  return "error" in r ? Response.json({ error: r.error }, { status: 400 }) : Response.json({ habits: await getHabits(s) });
+  if (typeof b.habit_id !== "string" || !/^\d{4}-\d\d-\d\d$/.test(String(b.day))) return Response.json({ error: "bad input" }, { status: 400 });
+  const hit = (await s.list("habit_logs", { eq: { habit_id: b.habit_id }, limit: 2000 })).find((r) => String(r.day).slice(0, 10) === b.day);
+  if (hit) { await s.remove("habit_logs", hit.id); return Response.json({ done: false }); }
+  await s.insert("habit_logs", { habit_id: b.habit_id, habit: b.habit ?? null, day: b.day });
+  return Response.json({ done: true });
 }

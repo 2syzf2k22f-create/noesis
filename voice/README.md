@@ -21,7 +21,7 @@ apollo status
 - **Voice:** Azure (`voice` in `/var/lib/apollo-voice/config.json`), speaking sentence by sentence as Claude writes. If Azure refuses, is offline, or the monthly cutoff in Stats > Apollo voice is reached, Kokoro on the Pi takes over.
 - **Tone:** wording and punctuation do most of it (`src/core/voicePrompt.ts`). Apollo can also start a sentence with a tag such as `[cheerful]`; it becomes an Azure speaking style if the voice has it, and is taken out of the saved chat. The style markup counts towards the allowance (about 60 to 90 characters).
 - **Quick answers:** while he's still talking, the ears tell Apollo to load his data (`/prepare`, `relay/ahead.mts`), and saving the question happens alongside Claude rather than before it.
-- **Learning:** the `habit` tool saves how he wants Apollo to behave (`src/core/habits.ts`, shown in Stats > Apollo voice). A few minutes after a spoken chat, `relay/learn.mts` looks back at it for anything he corrected; it only counts his own words, and a habit can never switch off asking before risky things.
+- **Learning:** the `how_i_behave` tool saves how he wants Apollo to behave (`src/core/learned.ts`, shown in Stats > Apollo voice). A few minutes after a spoken chat, `relay/learn.mts` looks back at it for anything he corrected; it only counts his own words, and a habit can never switch off asking before risky things.
 - **Alarms** ring until he says stop (up to 5 minutes), at 45% volume or more. "Snooze" gives nine more minutes.
 - **HD voices** aren't listed in Azure's free allowance, so check Cost Management after switching to one.
 - **Instant commands** (no Claude): stop, volume, timers, the time and date. Everything else goes to Apollo, which can use `voice_control`.

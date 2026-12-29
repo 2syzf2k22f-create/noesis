@@ -8,7 +8,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { nowIso, type Row, type Store } from "../src/core/store";
-import { getHabits } from "../src/core/habits";
+import { getHabits } from "../src/core/learned";
 import { forget, loaded, prepare } from "./ahead.mts";
 import { getVoiceStats, logVoice, type Engine } from "../src/core/voiceUsage";
 
