@@ -25,8 +25,10 @@ import { indexFiles } from "./files.mts";
 import { pushDue } from "../src/core/push";
 import { TONE_TAG, VOICE_RULES, voiceDays } from "../src/core/voicePrompt";
 import { loaded } from "./ahead.mts";
+import { startNudges } from "./nudges.mts";
+import { isRoutine, routinePrompt } from "../src/core/routines";
 import { lookBack } from "./learn.mts";
-import { aloud, browserAloud, isIgnored, startVoiceLine, voiceFinal, voiceSaved, voiceText, voiceThinking } from "./voice.mts";
+import { aloud, speaker, browserAloud, isIgnored, startVoiceLine, voiceFinal, voiceSaved, voiceText, voiceThinking } from "./voice.mts";
 
 const VERSION = "0.7.0";
 const HEARTBEAT_MS = 15_000;
@@ -196,7 +198,9 @@ async function runApollo(s: Store, job: Row) {
   const needsTitle = !voice && !!conv && !conv.space && conv.title_set_by !== "user" && (await s.count("messages", { eq: { conversation_id: convId } })) <= 3;
   const from = voice ? loaded(s) : s; // spoken: usually already loaded while he was talking
   const [base, days] = await Promise.all([buildUserPrompt(from, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode, voice), voice ? voiceDays(from, text).catch(() => "") : ""]);
-  let prompt = days + (voice && job.input?.leaving ? "<leaving/>\n" : voice && job.input?.reply ? "<heard_after_reply/>\n" : "") + base + (needsTitle ? "\n\n<needs_title/>" : "");
+  const routine = voice && isRoutine(job.input?.routine) ? await routinePrompt(s, job.input.routine, job.input.extra) : "";
+  const said = voice && job.input?.just_said ? `<you_just_said note="out loud, without being asked; he may be answering it">${String(job.input.just_said)}</you_just_said>\n` : "";
+  let prompt = (routine || days) + said + (voice && job.input?.leaving ? "<leaving/>\n" : voice && job.input?.reply ? "<heard_after_reply/>\n" : "") + base + (needsTitle ? "\n\n<needs_title/>" : "");
   // spoken: use the Claude that's been waiting (its tools already know this job's id)
   let ready = voice && spare?.jobId === job.id ? spare : null;
   const mcp = ready ? ready.mcp : mcpConfigFor(job.id);
@@ -432,6 +436,7 @@ if (isMain()) startVoiceLine(store, async (job) => { voiceBusy = true; try { awa
     await logUsage(store!, { feature: "learning from voice chats", model: r.model, tokens_in: r.tokensIn, tokens_out: r.tokensOut }, r).catch(() => {});
     return r.isError || r.rateLimited ? "[]" : r.text;
   }).then((a) => { if (a.length) log(`learned ${a.length} thing${a.length > 1 ? "s" : ""} from a spoken chat`); }).catch((e) => log("couldn't look back at the chat:", (e as Error).message)));
+if ((process.env.VOICE_TOKEN ?? "").length >= 24) startNudges(store, isMain, speaker, log);
 if (isMain() && (process.env.VOICE_TOKEN ?? "").length >= 24) { setTimeout(readySpare, 3000); setInterval(() => { if (!voiceBusy) readySpare(); }, 60_000); }
 process.on("exit", () => dropSpare());
 

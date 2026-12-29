@@ -9,6 +9,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { nowIso, type Row, type Store } from "../src/core/store";
 import { getHabits } from "../src/core/learned";
+import { isRoutine } from "../src/core/routines";
 import { forget, loaded, prepare } from "./ahead.mts";
 import { getVoiceStats, logVoice, type Engine } from "../src/core/voiceUsage";
 
@@ -69,7 +70,7 @@ export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, l
         const text = String(b.text ?? "").trim().slice(0, 4000);
         if (!text) return json(400, { error: "empty" });
         busy++;
-        const mine = asking.then(() => ask(store, run, text, res, log, nextId(), b.reply === true, b.leaving === true, later)); // one question at a time
+        const mine = asking.then(() => ask(store, run, text, res, log, nextId(), b.reply === true, b.leaving === true, later, { ...(isRoutine(b.routine) ? { routine: b.routine, extra: b.extra ?? null } : {}), ...(typeof b.just_said === "string" ? { just_said: b.just_said.slice(0, 600) } : {}) })); // one question at a time
         asking = mine.catch(() => {}).then(() => { busy--; forget(); getReady(); }); // ready for his next one, with this chat in it
         return void (await mine);
       }
@@ -111,7 +112,7 @@ export async function settleCard(s: Store, convId: string, text: string): Promis
   return "Okay, on it.";
 }
 
-async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID(), reply = false, leaving = false, later: (convId: string) => void = () => {}) {
+async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID(), reply = false, leaving = false, later: (convId: string) => void = () => {}, more: { routine?: string; extra?: unknown; just_said?: string } = {}) {
   const send = (o: unknown) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(o)}\n`); };
   res.writeHead(200, { "content-type": "application/x-ndjson" });
   const s2 = loaded(s);
@@ -122,7 +123,7 @@ async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res
   }
   const conv = (await voiceChat(s2, text))!;
   later(conv.id);
-  const settled = await settleCard(s, conv.id, text);
+  const settled = more.routine || more.just_said ? null : await settleCard(s, conv.id, text); // his "yes" was to something else
   if (settled) {
     await s.insert("messages", { conversation_id: conv.id, role: "user", content: text });
     await s.insert("messages", { conversation_id: conv.id, role: "assistant", content: settled });
@@ -130,7 +131,7 @@ async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res
     send({ done: true, text: settled });
     return void res.end();
   }
-  const msgId = randomUUID(), input = { source: "voice", conversation_id: conv.id, message_id: msgId, text, model_pref: "auto", mode: "chat", ...(reply ? { reply: true } : {}), ...(leaving ? { leaving: true } : {}) };
+  const msgId = randomUUID(), input = { source: "voice", conversation_id: conv.id, message_id: msgId, text, model_pref: "auto", mode: "chat", ...(reply ? { reply: true } : {}), ...(leaving ? { leaving: true } : {}), ...more };
   // already "running": it goes straight to Claude instead of joining the queue behind other jobs. Storing it happens
   // at the same time, so the answer doesn't wait for the database.
   const job: Row = { id: jobId, kind: "apollo", status: "running", started_at: nowIso(), created_at: nowIso(), conversation_id: conv.id, ui_actions: [], output: null, input };
@@ -191,14 +192,15 @@ export function aloud(s: Store, listen = false) {
 export const browserAloud = async (s: Store) => (await s.get("settings", "speaker").catch(() => null))?.data?.browser === true;
 
 /** Apollo's control over its own speaker. Only offered on the machine that has one. */
-async function speaker(path: string, body?: object) {
+export async function speaker(path: string, body?: object) {
   const r = await fetch(`${SPEAKER}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) }).catch(() => null);
   return r ? r.json() : { error: "Apollo's speaker service on the Pi isn't running." };
 }
-export const voiceTools = () => token().length < 24 ? [] : [{
+type VoiceTool = { name: string; description: string; input: z.ZodRawShape; run(_: unknown, a: any): Promise<unknown> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+export const voiceTools = (): VoiceTool[] => token().length < 24 ? [] : [{
   name: "voice_control",
-  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); pronounce = remember how a word or name is said, when he corrects you (`word`, and `sounds_like` as a plain respelling an English reader would say right, e.g. Siobhan / Shiv-awn; empty sounds_like undoes it); stop = stop talking; listen_off / listen_on = stop or start listening for Hey Apollo on its mic (status says which); timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); alarm = wake him or go off at a clock time (`at` as YYYY-MM-DDTHH:MM, UK time; `text` = what it's for; it rings until he says stop); alarm_demo = play the alarm sound so he can hear it (`text` morning, classic or bells; none = the one he uses); alarm_sound = change it to `text` and play it; timers = list the timers and alarms with ids and time left; cancel_timer = cancel one by `id`, or all of them with no id; waiting_words = the little \"I'll check\" lines while you work: `text` off, on or fewer; say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
-  input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer", "alarm", "alarm_demo", "alarm_sound", "timers", "cancel_timer", "waiting_words", "pronounce", "listen_on", "listen_off"]), at: z.string().max(25).optional(), id: z.string().max(12).optional(), word: z.string().max(40).optional(), sounds_like: z.string().max(60).optional(), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
+  description: "Apollo's own speaker in Reg's room (the Juice Boom on the Pi). status = volume and whether it's talking; set_volume (0-100); change_volume (e.g. -10 for 'a bit quieter'); pronounce = remember how a word or name is said, when he corrects you (`word`, and `sounds_like` as a plain respelling an English reader would say right, e.g. Siobhan / Shiv-awn; empty sounds_like undoes it); stop = stop talking; speak_up = whether you bring things up by yourself (gym in ten minutes, homework due, goals, rain): `text` on or off; listen_off / listen_on = stop or start listening for Hey Apollo on its mic (status says which); timer = a timer of `seconds` that he HEARS when it ends (use this, not set_timer, when he asks out loud); alarm = wake him or go off at a clock time (`at` as YYYY-MM-DDTHH:MM, UK time; `text` = what it's for; it rings until he says stop); alarm_demo = play the alarm sound so he can hear it (`text` morning, classic or bells; none = the one he uses); alarm_sound = change it to `text` and play it; timers = list the timers and alarms with ids and time left; cancel_timer = cancel one by `id`, or all of them with no id; waiting_words = the little \"I'll check\" lines while you work: `text` off, on or fewer; say = speak a line out loud (only when Reg asks for something to be said on the speaker, not for normal replies; a tone tag like [cheerful] may start it). This isn't his PC's volume.",
+  input: { action: z.enum(["status", "set_volume", "change_volume", "stop", "say", "timer", "alarm", "alarm_demo", "alarm_sound", "timers", "cancel_timer", "waiting_words", "pronounce", "speak_up", "listen_on", "listen_off"]), at: z.string().max(25).optional(), id: z.string().max(12).optional(), word: z.string().max(40).optional(), sounds_like: z.string().max(60).optional(), seconds: z.number().min(1).max(86400).optional(), value: z.number().min(-100).max(100).optional(), text: z.string().max(1500).optional() },
   async run(_: unknown, a: { action: string; value?: number; at?: string; id?: string; text?: string; seconds?: number; word?: string; sounds_like?: string }) {
     if (a.action === "status") return speaker("/status");
     if (a.action === "listen_on" || a.action === "listen_off") return speaker("/ears", { on: a.action === "listen_on" });
@@ -209,9 +211,15 @@ export const voiceTools = () => token().length < 24 ? [] : [{
     if (a.action === "alarm_demo" || a.action === "alarm_sound") return speaker("/alarm_sound", { which: a.text ?? "", keep: a.action === "alarm_sound" });
     if (a.action === "timers") return speaker("/timer", { list: true });
     if (a.action === "cancel_timer") return speaker("/timer", { cancel: a.id ?? "all" });
+    if (a.action === "speak_up") return speaker("/speak_up", { set: a.text ?? "" });
     if (a.action === "waiting_words") return speaker("/waiting", { set: a.text ?? "" });
     if (a.action === "pronounce") return a.word ? speaker("/sounds", { word: a.word, like: a.sounds_like ?? "" }) : { error: "word missing" };
     if (a.value == null) return { error: "value missing" };
     return speaker("/volume", a.action === "set_volume" ? { set: a.value } : { change: a.value });
   },
+}, {
+  name: "focus_session",
+  description: "Timed work and breaks, called out on the speaker in his room. status = his modes, and the session running now with time left. start: a mode by name (focus is 25/5 x4, deep work 50/10 x3, light 15/5 x4, plus his own), or change work/rest (minutes) and rounds for this one. save_mode: keep a new mode under a name (or change one). stop: end it.",
+  input: { action: z.enum(["status", "start", "stop", "save_mode"]), mode: z.string().max(30).optional(), work: z.number().min(5).max(180).optional(), rest: z.number().min(0).max(60).optional(), rounds: z.number().int().min(1).max(12).optional() },
+  async run(_: unknown, a: { action: string; mode?: string; work?: number; rest?: number; rounds?: number }) { return speaker("/focus", a); },
 }];

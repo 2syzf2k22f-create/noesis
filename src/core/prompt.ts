@@ -115,32 +115,40 @@ export async function buildUserPrompt(store: Store, conversationId: string, text
 
 /** Things starting in the next 30 minutes or that started in the last 10 (workouts, study rules, revision sessions,
  *  events; never school lessons), plus tests and homework due tomorrow once it's past 3pm. Each is mentioned only on the FIRST message inside its window. */
-export async function remindWindow(store: Store) {
+/** Today's timed things (not lessons), and tomorrow's tests and homework. Used by the chat prompt and by the speaker in his room. */
+export async function reminderItems(store: Store) {
   const now = Date.now();
   const date = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
   const { ukTime, dowOf } = await import("./tests");
   const { anchorOf, weekOf } = await import("./schoolWeek");
   const st = await store.get("settings", "main").catch(() => null);
   const wk = weekOf(new Date(`${date}T12:00:00Z`), anchorOf(st?.data));
-  const items: { key: string; at: number; text: string }[] = [];
-  const add = (key: string, hm: string | null | undefined, text: string) => { if (hm && /^\d\d:\d\d/.test(hm)) items.push({ key: `${key}:${date}`, at: ukTime(date, hm.slice(0, 5)).getTime(), text }); };
+  const items: { key: string; at: number; text: string; name: string }[] = [];
+  const add = (key: string, hm: string | null | undefined, text: string, name: string) => { if (hm && /^\d\d:\d\d/.test(hm)) items.push({ key: `${key}:${date}`, at: ukTime(date, hm.slice(0, 5)).getTime(), text, name }); };
   const [hw, rr, plan, ev, tests] = await Promise.all([
     store.list("homework", { limit: 300 }).catch(() => [] as Row[]), store.list("recurring_reminders", { limit: 100 }).catch(() => [] as Row[]),
     store.list("plan_items", { limit: 3000 }).catch(() => [] as Row[]), store.list("events", { limit: 1000 }).catch(() => [] as Row[]),
     store.list("upcoming_tests", { limit: 100 }).catch(() => [] as Row[]),
   ]);
   void wk; // school lessons are never reminded in chat (he knows his timetable)
-  for (const r of rr) if (r.active !== false && Number(r.weekday) === dowOf(date)) add(`rr:${r.id}`, r.start, `${r.kind === "workout" ? "Workout" : r.label}${r.kind === "workout" ? `: ${r.label}` : ""} at ${r.start}`);
-  for (const p of plan) if (String(p.date).slice(0, 10) === date && p.status === "planned") add(`plan:${p.id}`, p.start_time, `Revision: ${p.subject ? `${p.subject} ` : ""}${p.topic} (${p.method ?? "revise"}) at ${p.start_time}`);
-  for (const e of ev) { const at = Date.parse(e.at); if (Math.abs(at - now) < 864e5) items.push({ key: `ev:${e.id}`, at, text: `${e.title} at ${new Date(at).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}` }); }
-  const due = items.filter((x) => now >= x.at - 30 * 60e3 && now <= x.at + 10 * 60e3);
+  for (const r of rr) if (r.active !== false && Number(r.weekday) === dowOf(date)) add(`rr:${r.id}`, r.start, `${r.kind === "workout" ? "Workout" : r.label}${r.kind === "workout" ? `: ${r.label}` : ""} at ${r.start}`, r.kind === "workout" ? `your ${r.label} workout` : String(r.label));
+  for (const p of plan) if (String(p.date).slice(0, 10) === date && p.status === "planned") add(`plan:${p.id}`, p.start_time, `Revision: ${p.subject ? `${p.subject} ` : ""}${p.topic} (${p.method ?? "revise"}) at ${p.start_time}`, `${p.subject ? `${p.subject} ` : ""}revision, ${p.topic}`);
+  for (const e of ev) { const at = Date.parse(e.at); if (Math.abs(at - now) < 864e5) items.push({ key: `ev:${e.id}`, at, name: String(e.title), text: `${e.title} at ${new Date(at).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}` }); }
+  const eve: typeof items = [];
   // tests and homework: once, in the first message after 3pm the day before
   const hhmm = new Date().toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" });
   if (hhmm >= "15:00") {
     const tmr = new Date(Date.parse(`${date}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
-    for (const t of tests) if (!t.deleted_at && String(t.date).slice(0, 10) === tmr) due.push({ key: `test-eve:${t.id}`, at: now, text: `TEST TOMORROW: ${t.title}${t.subject ? ` (${t.subject})` : ""}${t.start_time ? ` at ${t.start_time}` : ""}${t.room ? ` in ${t.room}` : ""}` });
-    for (const h of hw) if (!h.deleted_at && h.status !== "done" && h.due_at && new Date(h.due_at).toLocaleDateString("en-CA", { timeZone: "Europe/London" }) === tmr) due.push({ key: `hw-eve:${h.id}`, at: now, text: `HOMEWORK DUE TOMORROW: ${h.title}${h.subject ? ` (${h.subject})` : ""}` });
+    for (const t of tests) if (!t.deleted_at && String(t.date).slice(0, 10) === tmr) eve.push({ key: `test-eve:${t.id}`, at: now, name: `${t.subject ? `${t.subject} ` : ""}test, ${t.title}`, text: `TEST TOMORROW: ${t.title}${t.subject ? ` (${t.subject})` : ""}${t.start_time ? ` at ${t.start_time}` : ""}${t.room ? ` in ${t.room}` : ""}` });
+    for (const h of hw) if (!h.deleted_at && h.status !== "done" && h.due_at && new Date(h.due_at).toLocaleDateString("en-CA", { timeZone: "Europe/London" }) === tmr) eve.push({ key: `hw-eve:${h.id}`, at: now, name: `${h.subject ? `${h.subject} ` : ""}homework, ${h.title}`, text: `HOMEWORK DUE TOMORROW: ${h.title}${h.subject ? ` (${h.subject})` : ""}` });
   }
+  return { st, items, eve };
+}
+export async function remindWindow(store: Store) {
+  const now = Date.now();
+  const { st, items, eve } = await reminderItems(store);
+  const due = items.filter((x) => now >= x.at - 30 * 60e3 && now <= x.at + 10 * 60e3);
+  due.push(...eve);
   if (!due.length) return [];
   const done: Record<string, number> = st?.data?.reminded ?? {};
   const fresh = due.filter((x) => !done[x.key]);

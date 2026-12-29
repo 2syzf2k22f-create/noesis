@@ -469,6 +469,9 @@ class Ears:
                 out = self.brain.ask(text, reply=reply)
                 while self.voice.pending:
                     time.sleep(0.05)
+                more = [] if out.get("ignored") or self.brain.offers.open or self.voice.hearing else self.brain.wrap_up(out.get("text"))
+                if more:
+                    self.voice.speak(more, wait=True)
             except Exception as e:
                 print("ears: couldn't pass that on:", repr(e), flush=True)
             finally:

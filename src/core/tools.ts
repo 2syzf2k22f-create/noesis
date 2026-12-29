@@ -1,6 +1,9 @@
 // Site tools: the only way Apollo can change anything. No shell, no file system.
 // Every write is recorded in action_log with before/after, deletes go to trash,
 // and undo/rollback replay the log backwards. No confirmation prompts by design.
+import { ukTime } from "./tests";
+import { findPlace, forecast, homePlace, setHome, weatherBrief } from "./weather";
+import { fixtures, liveMatch } from "./football";
 import { addHabit, dropHabit, getHabits } from "./learned";
 import { z } from "zod";
 import { TOOLS2 } from "./tools2";
@@ -827,6 +830,56 @@ export const TOOLS: ToolDef[] = [
       const row = await ctx.store.insert("inbox_items", { source: a.source ?? "apollo", title: a.title, body: a.body ?? null, link: a.link ?? null, due_at: a.due_at ?? null });
       await log(ctx, "add_inbox_item", "inbox_items", row.id, null, row);
       return row;
+    },
+  },
+  {
+    name: "remind_me",
+    description: "Reminders at a set time (\"remind me at six to call Nan\"). They appear in his Noesis inbox AND are said out loud in his room; if he isn't there, Apollo tells him the next time he speaks. add: what (short, as it should be said: \"call Nan\") and at (YYYY-MM-DDTHH:MM, UK time). list: what's coming. cancel: by id. Do it straight away, no need to check first. For waking him use an alarm instead.",
+    input: { action: z.enum(["add", "list", "cancel"]), what: z.string().max(200).optional(), at: z.string().max(25).optional(), id: z.string().optional() },
+    async run(ctx, a) {
+      const mine = async () => (await ctx.store.list("inbox_items", { eq: { source: "Apollo reminder" }, limit: 5000 })).filter((r) => String(r.external_id ?? "").startsWith("say:") && !r.deleted_at);
+      const uk = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "long", hour: "2-digit", minute: "2-digit" });
+      if (a.action === "list") return (await mine()).filter((r) => Date.parse(r.deliver_at) > Date.now()).sort((x, y) => String(x.deliver_at).localeCompare(String(y.deliver_at))).map((r) => ({ id: r.id, what: r.body, at: uk(r.deliver_at) }));
+      if (a.action === "cancel") {
+        const row = (await mine()).find((r) => r.id === a.id);
+        if (!row) return { error: "No reminder with that id: list them first." };
+        const after = await ctx.store.update("inbox_items", row.id, { deleted_at: nowIso() });
+        await log(ctx, "remind_me", "inbox_items", row.id, row, after);
+        return { cancelled: row.body };
+      }
+      const m = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)/.exec(a.at ?? "");
+      if (!a.what?.trim() || !m) return { error: "Needs what, and at as YYYY-MM-DDTHH:MM." };
+      const at = ukTime(m[1], m[2]);
+      if (at.getTime() < Date.now() - 60_000) return { error: "That time has already gone." };
+      const row = await ctx.store.insert("inbox_items", { external_id: `say:${crypto.randomUUID()}`, source: "Apollo reminder", title: `\u23f0 ${a.what.trim()}`, body: a.what.trim(), deliver_at: at.toISOString() });
+      await log(ctx, "remind_me", "inbox_items", row.id, null, row);
+      return { id: row.id, set_for: uk(at.toISOString()) };
+    },
+  },
+  {
+    name: "weather",
+    description: "The weather where Reg lives (or anywhere, with place): now, and the next 4 days with rain spells and wind. set_home saves his nearest town, once, when he tells you where he is.",
+    input: { place: z.string().max(80).optional(), set_home: z.string().max(80).optional() },
+    async run({ store }, a) {
+      try {
+        if (a.set_home) { const p = await setHome(store, a.set_home); return p ? { home: p.name, forecast: weatherBrief(await forecast(p)) } : { error: "Couldn't find that place. Try the nearest town." }; }
+        const p = a.place ? await findPlace(a.place) : await homePlace(store);
+        if (!p) return { error: a.place ? "Couldn't find that place." : "No home town saved yet: ask him for his nearest town, then call this with set_home." };
+        return weatherBrief(await forecast(p));
+      } catch (e) { return { error: `The weather service isn't answering: ${(e as Error).message}` }; }
+    },
+  },
+  {
+    name: "liverpool",
+    description: "Liverpool FC: the live score and scorers if they're playing, otherwise their next matches. Goals are also called out in his room during games.",
+    input: {},
+    async run() {
+      try {
+        const all = await fixtures(), now = Date.now();
+        const on = all.find((m) => Date.parse(m.at) < now + 60_000 && Date.parse(m.at) > now - 4 * 3600_000);
+        const uk = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+        return { live: on ? await liveMatch(on) : null, next: all.filter((m) => Date.parse(m.at) > now).slice(0, 3).map((m) => ({ against: m.opponent, home: m.home, at: uk(m.at), competition: m.league })) };
+      } catch (e) { return { error: `The scores service isn't answering: ${(e as Error).message}. Use a web search instead.` }; }
     },
   },
   {

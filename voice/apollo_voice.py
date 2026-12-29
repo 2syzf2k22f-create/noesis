@@ -13,6 +13,7 @@ import collections, hashlib, hmac, itertools, json, os, queue, random, re, signa
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape
 import numpy as np
+from daily import BUILT_IN, Focus, Nudges, Offers, night
 from ears import Ears
 
 HOME = os.environ.get("APOLLO_VOICE_HOME", "/var/lib/apollo-voice")
@@ -351,8 +352,8 @@ class Relay:
         with self._open(path, body) as r:
             return json.load(r)
 
-    def ask(self, text, reply=False, leaving=False):
-        with self._open("/ask", {"text": text, "reply": reply, "leaving": leaving}, timeout=200) as r:
+    def ask(self, text, reply=False, leaving=False, **more):
+        with self._open("/ask", {"text": text, "reply": reply, "leaving": leaving, **more}, timeout=200) as r:
             for line in r:
                 yield json.loads(line)
 
@@ -888,7 +889,16 @@ MORNING = [(0, 659.3, .8), (.5, 830.6, .8), (1, 987.8, 1), (1.75, 1108.7, .9), (
 ALARMS = ("morning", "classic", "bells")
 
 
-def alarm_sound(which="morning", rounds=2):
+def soft_chime():
+    """Two low notes before Apollo speaks up by itself."""
+    out = np.zeros(int(RATE * 0.8))
+    for at, hz in ((0, 587.3), (0.16, 880)):
+        a, i = bars(hz, 0.6, 0.45), int(at * RATE)
+        out[i:i + len(a)] += a
+    return (np.tanh(out) * 32767).astype("<i2").tobytes()
+
+
+def alarm_sound(which="classic", rounds=2):
     """2 rounds is about 5 seconds (a demo); 1 is a 3 second burst, so a ringing alarm has gaps to hear "stop" in. morning: bright wooden notes. classic: the fast phone beeps. bells: soft church-like bells."""
     beat = 0.3
     if which == "classic":
@@ -950,7 +960,7 @@ class Timers:
 
     def demo(self, which=None):
         """Play the alarm sound once, right after whatever is being said."""
-        which = which if which in ALARMS else self.st.get("alarm_sound", "morning")
+        which = which if which in ALARMS else self.st.get("alarm_sound", "classic")
         self.voice.speak([Clip(alarm_sound(which))])
         return which
 
@@ -962,7 +972,7 @@ class Timers:
     def ring(self, t):
         self.ringing = t
         line = f"It's {clock(t['at'])}." + (f" {t['label'].rstrip('.')}." if t.get("label") else "")
-        sound = Clip(alarm_sound(self.st.get("alarm_sound", "morning"), 1))
+        sound = Clip(alarm_sound(self.st.get("alarm_sound", "classic"), 1))
         try:
             for i in range(48):
                 self.voice.speaker.least = min(75, 40 + 7 * i)  # starts gently and gets louder, even if the volume was turned right down
@@ -1042,6 +1052,11 @@ class Brain:
         self.timers = Timers(st, voice)
         self.filler = Filler()
         self.rang = None  # the alarm he's just stopped, for "snooze"
+        soft = lambda: Clip(soft_chime())
+        self.nudges = Nudges(st, voice, soft, clock)
+        self.focus = self.nudges.focus = Focus(st, voice, soft, say_duration, clock)
+        self.offers = Offers(st)
+        self.just_said = None  # (what Apollo said without being asked, when), so his answer makes sense
         self.feed_lock, self.feed_ready = threading.Lock(), threading.Event()
         self.feed_id, self.feed_q, self.feed_old = None, None, collections.deque(maxlen=50)
         threading.Thread(target=self.warm, daemon=True).start()
@@ -1090,6 +1105,24 @@ class Brain:
         return {"voice": self.st.get("voice")}
 
     DEMO = object()  # "play me the alarm"
+
+    def focus_words(self, t):
+        """Starting, checking and ending a focus session, with no wait."""
+        f = self.focus
+        if f.now and re.search(r"\bhow (?:long|much (?:time|longer))\b.*\bleft\b|\bhow long(?: is it)? (?:until|till) (?:my |the )?break\b", t) and "timer" not in t and len(t.split()) < 13:
+            return f.left()
+        names = "|".join(sorted(map(re.escape, f.modes()), key=len, reverse=True))
+        if re.fullmatch(rf"(?:stop|end|cancel|finish)(?: the| my| this)? (?:(?:{names}) ?)?(?:session|mode|focus(?: session)?|block)?", t) and t.split()[-1] in "session mode focus block work light".split() + t.split()[-1:] and f.now and "timer" not in t and "alarm" not in t and len(t.split()) > 1:
+            f.stop()
+            return "Okay, session's over."
+        m = re.fullmatch(rf"(?:start|begin|do|set|run|put on|turn on|let s do|i want)(?: me| up)?(?: an?| my| the)?(?: {N}[- ]?minutes?)?(?: of)? ({names})(?: (?:session|mode|time|block|on))?(?: for {N}(?:[- ]minutes?)?)?", t)
+        if m:
+            mins = number(m[1]) if m[1] else number(m[3]) if m[3] else None
+            f.start(m[2], work=mins)
+            n = f.now
+            each = f"{n['work']} minutes" + (f", then a {n['rest']} minute break, {n['rounds']} times" if n["rounds"] > 1 and n["rest"] else "")
+            return f"{random.choice(['Right,', 'Okay,'])} {n['mode']} mode. {each[0].upper()}{each[1:]}. Off you go."
+        return None
 
     def volume(self, value):
         v = int(max(0, min(100, value)))
@@ -1141,6 +1174,9 @@ class Brain:
             if s and not left and s <= 86400:
                 self.timers.add(s)
                 return f"{say_duration(s).capitalize()}, starting now."
+        f = self.focus_words(t)
+        if f:
+            return f
         m = re.fullmatch(r"(?:cancel|stop|end|clear|delete|remove|get rid of|turn off|forget)(?: all)?(?: of)?(?: the| my| that| this| those)? (timer|alarm)(s?)", t)
         if m:
             alarm = m[1] == "alarm"
@@ -1191,11 +1227,27 @@ class Brain:
             self.rang = self.timers.hush()
             if not re.search(r"\bsnooze\b", text.lower()) and len(text.split()) < 7:
                 self.voice.stop()
-                self.voice.speak([random.choice(["Morning, Reg.", "Morning."]) if 4 <= time.localtime().tm_hour < 12 else "Okay, it's off."])
+                if 4 <= time.localtime().tm_hour < 12 and self.rang.get("alarm"):
+                    self.offers.make("briefing")
+                    self.voice.speak([random.choice(["Morning, Reg. Want your briefing?", "Morning. Want the rundown for today?"])])
+                else:
+                    self.voice.speak(["Okay, it's off."])
                 return {"text": "", "instant": True}
         elif self.timers.ringing:
             return {"text": "", "ignored": True}
+        told = self.nudges.waiting
+        self.nudges.heard()
+        agreed = self.offers.answer(text)
         self.voice.stop()  # a new question cuts off whatever it was saying
+        if agreed == "no":
+            self.voice.speak([random.choice(["No worries.", "Fair enough.", "All good."])])
+            return {"text": "", "instant": True}
+        if agreed or BRIEF.search(text) or RECAP.search(text):
+            return self.routine(agreed or ("briefing" if BRIEF.search(text) else "recap"), text, on_text)
+        if told and OKAY.match(re.sub(r"[^\w ]", "", text.lower()).strip()):
+            return {"text": "", "instant": True}  # "okay, thanks" to a reminder needs no answer
+        if told:
+            self.just_said = (self.nudges.words(told[0]), time.time())
         q = self.quick(text)
         self.rang = None
         if q is self.DEMO:
@@ -1205,7 +1257,25 @@ class Brain:
             if q:
                 self.voice.speak([q])
             return {"text": q, "instant": True}
-        return self.answer(self.relay.ask(text, reply), self.filler.kind(text), on_text)
+        said, self.just_said = self.just_said, None
+        more = {"just_said": said[0]} if said and time.time() - said[1] < 90 else {}
+        return self.answer(self.relay.ask(text, reply, **more), self.filler.kind(text), on_text)
+
+    def routine(self, which, text, on_text=None):
+        """The morning briefing or the night recap."""
+        if which == "recap":
+            self.offers.recap_given()
+        return self.answer(self.relay.ask(text, routine=which, extra={"alarms_and_timers": self.timers.show()}), "look", on_text)
+
+    def wrap_up(self, reply):
+        """After answering him: anything he missed, and an offer of the night recap when it's getting late."""
+        out = self.nudges.catch_up()
+        if not out and not str(reply or "").rstrip().endswith("?") and self.offers.recap_due():
+            self.offers.make("recap")
+            out = [random.choice(["It's getting late, by the way. Want a quick recap of today?", "Want a quick recap before you call it a night?"])]
+        if out:
+            self.just_said = (" ".join(out), time.time())
+        return out
 
     def goodbye(self, text):
         """He's leaving. Said straight away, unless he's taught Apollo what to say (then Apollo writes it)."""
@@ -1215,6 +1285,13 @@ class Brain:
             first = next(events)
         except (OSError, ValueError, StopIteration):
             first = {"plain": True}
+        missed = self.nudges.catch_up()
+        if missed:
+            self.voice.speak(["Before you go."] + missed)
+        if (first.get("plain") or first.get("error")) and self.offers.recap_due():
+            self.offers.make("recap")
+            self.voice.speak([random.choice(["Night, Reg. Want a quick recap first?", "Before you go, want a quick recap of today?"])], wait=True)
+            return self.voice.on_listen()
         if first.get("plain") or first.get("error"):
             late = "night" in text.lower() or time.localtime().tm_hour >= 22 or time.localtime().tm_hour < 5
             return self.voice.speak([random.choice(["Night, Reg.", "Sleep well.", "Night."] if late else ["See you.", "Bye, Reg.", "Catch you later.", "Laters."])])
@@ -1399,13 +1476,30 @@ def serve(st, voice, brain, ears):
                         return self.reply(400, {"error": "off, on or fewer"})
                     st.set(waiting=want)
                     return self.reply(200, {"waiting_words": want})
+                if self.path == "/nudge":
+                    return self.reply(200, {"new": brain.nudges.add(b)})
+                if self.path == "/speak_up":
+                    want = str(b.get("set", "")).lower()
+                    if want not in ("on", "off"):
+                        return self.reply(400, {"error": "on or off"})
+                    st.set(speak_up=want)
+                    return self.reply(200, {"speaks_up": want, "note": "reminders he asks for are always said"})
+                if self.path == "/focus":
+                    f, do = brain.focus, b.get("action")
+                    if do == "start":
+                        return self.reply(200, f.start(str(b.get("mode") or "focus"), b.get("work"), b.get("rest"), b.get("rounds")))
+                    if do == "stop":
+                        return self.reply(200, {"stopped": bool(f.stop())})
+                    if do == "save_mode":
+                        return self.reply(200, f.keep_mode(str(b.get("mode") or ""), float(b.get("work") or 25), float(b.get("rest") if b.get("rest") is not None else 5), float(b.get("rounds") or 4)))
+                    return self.reply(200, f.status())
                 if self.path == "/alarm_sound":
                     which = str(b.get("which") or "").lower()
                     if which and which not in ALARMS:
                         return self.reply(400, {"error": f"the sounds are {', '.join(ALARMS)}"})
                     if b.get("keep") and which:
                         st.set(alarm_sound=which)
-                    return self.reply(200, {"playing": brain.timers.demo(which), "chosen": st.get("alarm_sound", "morning"), "choices": list(ALARMS), "note": "It plays as soon as you stop talking. Say something like 'here you go' and nothing more: it hasn't been heard yet."})
+                    return self.reply(200, {"playing": brain.timers.demo(which), "chosen": st.get("alarm_sound", "classic"), "choices": list(ALARMS), "note": "It plays as soon as you stop talking. Say something like 'here you go' and nothing more: it hasn't been heard yet."})
                 if self.path == "/voice":
                     return self.reply(200, brain.try_voice(str(b.get("name", ""))[:80], str(b.get("text", ""))[:400], bool(b.get("keep"))))
                 if self.path == "/timer" and ("list" in b or "cancel" in b or "at" in b):
@@ -1474,10 +1568,13 @@ def main():
     st = Settings()
     if len(st.get("token") or "") < 24 or not st.get("key"):
         sys.exit("config.json is missing its token or Azure key: run voice/setup.sh again")
+    if not st.get("classic_alarm"):  # the one he chose, 29 Dec
+        st.set(alarm_sound="classic", classic_alarm=True)
     relay = Relay(st)
     voice = Voice(st, relay)
     brain = Brain(st, voice, relay)
     ears = Ears(st, voice, brain, sound_cards, set_levels, Clip, RATE)
+    brain.nudges.busy = lambda: ears.answering > 0 or time.time() < ears.reply_until or bool(brain.timers.ringing)
     srv = serve(st, voice, brain, ears)
     if os.environ.get("APOLLO_AUTO_UPDATE") == "1":
         threading.Thread(target=self_update, args=(voice, ears), daemon=True).start()
@@ -1489,6 +1586,11 @@ def main():
 VOICES = [("en-US-JaneNeural", "Jane, the one you chose (free)"), ("en-US-Jane:DragonHDLatestNeural", "Jane HD"), ("en-US-Ava:DragonHDLatestNeural", "Ava HD"),
           ("en-US-Emma2:DragonHDLatestNeural", "Emma HD, made for chatting"), ("en-US-Andrew2:DragonHDLatestNeural", "Andrew HD, made for chatting")]
 TRYOUT = "Oh, nice one! Honestly, I didn't think you'd finish that today. So… what's next? You've still got a bit of maths, but, I mean, it can wait till tomorrow."
+
+
+BRIEF = re.compile(r"\b(?:morning|daily|my) (?:brief(?:ing)?|rundown)\b|^\W*(?:hey apollo\W+)?brief me\b", re.I)
+RECAP = re.compile(r"\b(?:night|nightly|evening|daily|day'?s|quick) recap\b|\brecap (?:of )?(?:my|the|today)", re.I)
+OKAY = re.compile(r"^(?:(?:ok|okay|thanks|thank you|cheers|got it|will do|alright|all right|yep|yeah|yes|nice one|noted|sound|perfect|great|cool|apollo|mate|on it)(?: |$))+$")
 
 
 def command(args):
