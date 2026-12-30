@@ -75,7 +75,10 @@ export class Music {
         else if (w.mine) return end({ ok: false, why: `I can't see a playlist called ${w.q}.` });
       }
       if (!done) {
-        const ask = w.q.replace(/ by /i, " "), r = await h.do<{ how: string; items: Item[] }>("am_search", { q: ask }, 25_000); mark(`${r.how}: ${r.items.slice(0, 9).map((x) => x.name).join(" | ")}`);
+        const ask = w.q.replace(/ by /i, " "), find = (last: boolean) => h.do<{ how: string; items: Item[] }>("am_search", { q: ask, last }, 25_000);
+        let r = await find(false).catch((e) => { if (!/AM_NOPAGE|AM_NOBOX/.test((e as Error).message)) throw e; return null; });
+        if (!r?.items.length) { mark("nothing came up: once more"); r = await find(true); }          // just opened, or it missed the first go
+        mark(`${r.how}: ${r.items.slice(0, 9).map((x) => x.name).join(" | ")}`);
         const c = choose(w, r.items); if (!c) return end({ ok: false, why: `I couldn't find ${w.q} on Apple Music.` });
         what = c.kind === "artist" || !c.by ? c.title : `${c.title} by ${c.by}`; mark(`picked ${c.kind} ${what} (${c.points})`);
         // the same song in the Songs row can be played from there, without opening its album
