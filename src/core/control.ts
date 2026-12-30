@@ -19,7 +19,7 @@ export type Intent =
   | { kind: "routine"; which: "home" | "bed" }
   | null;
 /** What came before: nothing, a control session that has just finished, or one that's still going. */
-export type Around = { busy?: boolean; recent?: boolean; /** app = installed on his PC, site = one he's been to */ known?: (name: string) => "app" | "site" | null };
+export type Around = { busy?: boolean; recent?: boolean; /** app = installed on his PC, site = one he's been to */ known?: (name: string) => "app" | "site" | null; /** names of sites he's had it work on */ sites?: string[] };
 
 const SITES: Record<string, string> = { youtube: "https://www.youtube.com/results?search_query=", google: "https://www.google.co.uk/search?q=", amazon: "https://www.amazon.co.uk/s?k=", ebay: "https://www.ebay.co.uk/sch/i.html?_nkw=", wikipedia: "https://en.wikipedia.org/w/index.php?search=", reddit: "https://www.reddit.com/search/?q=", "google images": "https://www.google.co.uk/search?udm=2&q=", "google maps": "https://www.google.com/maps/search/", spotify: "https://open.spotify.com/search/", tiktok: "https://www.tiktok.com/search?q=", ebuyer: "https://www.ebuyer.com/search?q=", twitch: "https://www.twitch.tv/search?term=", netflix: "https://www.netflix.com/search?q=", "bbc iplayer": "https://www.bbc.co.uk/iplayer/search?q=" };
 export const FAMOUS_NAMES = new Set(["youtube", "google", "gmail", "amazon", "ebay", "reddit", "twitter", "instagram", "tiktok", "facebook", "whatsapp", "netflix", "twitch", "wikipedia", "bbc", "bbc news", "bbc sport", "bbc iplayer", "iplayer", "chess com", "chess.com", "lichess", "wordle", "connections", "github", "chatgpt", "sky sports", "google maps", "google docs", "google drive", "google images", "linkedin", "pinterest", "physics and maths tutor", "save my exams", "dr frost", "krillion", "noesis", "claude"]);
@@ -32,6 +32,19 @@ export function plainAsk(text: string) {
   let t = text.toLowerCase().replace(/[’‘]/g, "'").replace(/["“”]/g, "").replace(/(\w)\.(?=\w)/g, "$1\u0001").replace(/[^\w\s'\u0001&+/:%£-]/g, " ").replace(/\u0001/g, ".").replace(/'/g, " ").replace(/\s+/g, " ").trim();
   for (let i = 0; i < 3; i++) t = t.replace(POLITE, "").replace(TAIL, "").trim();
   return t;
+}
+const apart = (a: string, b: string) => { let row = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; } return row[b.length]; };
+/** A site he's been to before, named in passing and maybe misheard: "do the Krillian daily dive", "play Far Flung". */
+export function siteNamed(text: string, names: string[]): string | null {
+  const w = plainAsk(text).split(" "); let best: { n: string; d: number } | null = null;
+  for (const n of names) {
+    const want = n.toLowerCase().replace(/[^a-z0-9]/g, ""); if (want.length < 5) continue;
+    for (let i = 0; i < w.length; i++) for (let k = 1; k <= 3 && i + k <= w.length; k++) {
+      const got = w.slice(i, i + k).join("").replace(/[^a-z0-9]/g, ""); if (Math.abs(got.length - want.length) > 2 || got[0] !== want[0]) continue;
+      const d = apart(got, want); if (d <= (want.length >= 8 ? 2 : want.length >= 6 ? 1 : 0) && (!best || d < best.d)) best = { n, d };
+    }
+  }
+  return best?.n ?? null;
 }
 const PC = "(?:pc|computer|desktop|laptop|machine)";
 const ON_PC = new RegExp(`\\s+(?:up\\s+)?(?:on|in) (?:my |the )?(?:${PC}|browser|screen|monitor)$`);
@@ -117,6 +130,9 @@ export function pcIntent(text: string, a: Around = {}): Intent {
   const site = /\b(?:web ?site|site|web ?page|homepage)\b/.test(t) || /\b[a-z0-9-]+\.(?:com|co\.uk|org|net|io|gg|tv|app|dev|ai|uk|games?)\b/.test(t);
   const named = [...FAMOUS_NAMES].some((n) => new RegExp(`\\b(?:on|onto|to|open|from|in|into|use|up|check) (?:the |my )?${n.replace(".", "\\.")}\\b`).test(t)) || (!!a.known && t.split(/\b(?:on|onto|to|open|in|into|use)\b/).slice(1).some((p) => { const w = p.trim().split(" "); return [3, 2, 1].some((n) => w.length >= n && a.known!(w.slice(0, n).join(" ").replace(/^(?:the|my) /, "")) !== null); }));
   const doing = /^(?:go|open|load|visit|get|log|hop|jump|head|play|do|find|search|look|book|order|buy|fill|click|download|watch|put|start|sign|message|dm|text|email|post|upload|create|make|write|type|change|move|close|check|see|pull|bring|take|navigate|complete|finish|solve|beat|try|show|pick|choose|select|sort|organise|organize|rename|copy|screenshot|use|control|run|launch|carry|continue|set up|turn)\b/.test(t.replace(new RegExp(`^(?:on|in|using|with) (?:my |the )?(?:${PC}|browser) `), ""));
+  // a site it has worked on before, by name alone. School work isn't assumed to be a job for control: Apollo hears those first.
+  const again = /^(?:do|play|start|finish|complete|go|open|carry|continue|try|run)\b/.test(t) && !MINE.test(t) && !/\b(?:quiz|test|exam|assessment|assignment|question|questions|worksheet|coursework)\b/.test(t) && !!siteNamed(t, a.sites ?? []);
+  if (again && words >= 2) return { kind: "goal", goal: text.trim().replace(/^\W*(?:hey |ok |okay )?apollo\W+/i, ""), here: false };
   const onIt = /^(?:check|see|look|show|find)\b/.test(t) && !site && !onPc && /\b(?:email|inbox|gmail|outlook|teams|homework|messages?)\b/.test(t);      // Apollo can look at those itself
   if (doing && !onIt && words >= 4 && (site || onPc || named) && !(MINE.test(t) && !site && !onPc && !named)) return { kind: "goal", goal: text.trim().replace(/^\W*(?:hey |ok |okay )?apollo\W+/i, ""), here: /\b(?:this|the current|that) (?:page|site|tab|video|article|form|game|window|app)\b|\bhere\b/.test(t) && !/\b(?:go to|go on|open)\b/.test(t) };
   return null;

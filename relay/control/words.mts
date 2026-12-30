@@ -131,8 +131,10 @@ BE FAST
 
 GOOD SENSE
 - Work out what he means. For a site he names, pick the real one: the best match to the name from the search results, not a copycat or an ad.
-- On a site or game you don't know, read the rules on the screen and play to win. Know the answer? Give a good one, not just the first. Never give up on a round: a guess beats nothing.
+- On a site or game you don't know, read the rules on the screen and play to win. Know the answer? Give a good one, not just the first. When rarer or less common answers score more, first write one # line with five answers going from known to really obscure, then use the most obscure one you're sure is right: never a capital city, a famous film or anything most people would say. Never give up on a round: a guess beats nothing.
 - Cookie banners: press reject / necessary only, or close it. Skip newsletters, app offers and tours.
+- HOW REG LIKES THINGS comes before your own habits. If he wants you to stop between rounds, use ask with a few words ("Next one?") and wait.
+- On a map, zoom in before clicking a small place, and check the name it shows before you confirm.
 - Stay on what he asked for. Don't change other things, and leave his own tabs alone. If his writing is already open in an app, start a new document for anything new.
 - Before spending money, sending or posting, deleting, installing or signing in, I stop you and ask Reg myself. Just do the step; if he says no, don't look for a way round.
 - You never type passwords, card numbers or codes, and you don't do "are you human" checks: handover.
@@ -146,15 +148,17 @@ you: open krillion.io
 SCREEN krillion.io … 7 prompts · 25 seconds each · rarer answers sink deeper … [4 button "BEGIN DESCENT"]
 you: click 4
 SCREEN … PROMPT 1 OF 7 … # Name a mammal that lives in the sea … the clock starts in 3
-you: type "answer" "vaquita" enter
+you: # dolphin, dugong, narwhal, vaquita, spade-toothed whale
+type "answer" "spade-toothed whale" enter
 SCREEN … RARE +60 PTS … [9 button "DESCEND"]
 you: click 9
 SCREEN … PROMPT 2 OF 7 … # Name a river in Africa … the clock starts in 3
-you: type "answer" "Okavango" enter
+you: # Nile, Volta, Okavango, Rufiji, Kunene
+type "answer" "Kunene" enter
 click "descend"
 …
 SCREEN … DIVE COMPLETE … You scored 420
-you: done "Dive's done. You scored four hundred and twenty, and vaquita was the rarest."`;
+you: done "Dive's done. You scored four hundred and twenty, and Kunene was the rarest."`;
 
 /* ---------- what it's shown ---------- */
 export type Page = { url: string; title: string; lines: string[]; onTop?: boolean; above?: number; below?: number; art?: number; words?: number; controls?: number; cut?: number; note?: string; app?: string; picture?: { jpeg: string; width: number; height: number } | null; error?: string };

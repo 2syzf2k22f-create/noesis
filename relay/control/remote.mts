@@ -166,7 +166,7 @@ export class Control {
       } else if (l.state !== "working") { over(l); l.state = "working"; this.show(); await this.pc.ask({ do: "answer", text }, 8000).catch(() => null); return { say: pick(["Okay.", "Got it."]), more: true }; }
     }
     const recent = !!this.recent && Date.now() - this.recent.at < 3 * 60_000, set = await this.settings();
-    const intent = pcIntent(text, { busy: !!l, recent, known: (n) => (this.pc.apps.has(n) || [...this.pc.apps].some((a) => a.startsWith(`${n} `) && n.length > 3) ? "app" : set.known[n] ? "site" : null) });
+    const intent = pcIntent(text, { busy: !!l, recent, sites: Object.keys(set.known), known: (n) => (this.pc.apps.has(n) || [...this.pc.apps].some((a) => a.startsWith(`${n} `) && n.length > 3) ? "app" : set.known[n] ? "site" : null) });
     if (intent?.kind === "routine") return this.routine(intent.which);
     if (intent?.kind === "power") return this.power(intent.how);
     if (l && intent?.kind !== "quick") { if (forSession(text, { busy: true }) === "more") { over(l); void this.pc.ask({ do: "say", text }, 8000).catch(() => null); return { say: pick(["Okay.", "Got it."]), more: true }; } return null; }

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { controlSettings, type ControlSettings, type Step } from "../../src/core/control";
+import { siteNamed, controlSettings, type ControlSettings, type Step } from "../../src/core/control";
 import { nowIso, type Store } from "../../src/core/store";
 import { Agent } from "./agent.mts";
 import { Hands, Overlay, WindowsApps, chord } from "./hands.mts";
@@ -22,6 +22,15 @@ const EXAM = [
   'SCREEN deepquiz.example · "Deep Quiz"\n[5 button "Open menu"]\nROUND 1 OF 5 · SCORE 0\n# Name a bird that can\'t fly\nthe clock starts in 3',
   'SCREEN deepquiz.example · "Deep Quiz"\n[6 button "Open menu"]\nROUND 1 OF 5 · SCORE 60\n# RARE\n+60 PTS\n[7 button "NEXT ROUND ▼"]',
 ];
+/** What he has taught Apollo that matters to this job: about the same site or game, or about how jobs like this should go. */
+export function rulesFor(goal: string, all: string[], names: string[]) {
+  const site = siteNamed(goal, names), dull = /^(?:about|their|there|which|would|could|should|today|todays|daily|website|please|apollo|going|every|other)$/;
+  const mine = new Set(norm(goal).split(" ").filter((w) => w.length > 4 && !dull.test(w)));
+  const near = (t: string) => (site && siteNamed(t, [site]) !== null) || norm(t).split(" ").some((w) => mine.has(w)) || [...mine].some((w) => siteNamed(t, [w]) !== null);
+  // a rule about another site stays with that site ("stop after each one" was for Farflung, not a dive against the clock)
+  const other = (t: string) => { const n = siteNamed(t, names); return !!n && n !== site; };
+  return all.filter((t) => t && !other(t) && (near(t) || /\brecaps?\b/i.test(t))).slice(-8);
+}
 type Opts = { store: Store; log: (...a: unknown[]) => void; emit: (e: Event & { session: string }) => void; tool: (name: string, args: unknown, ctx: { jobId: string | null; actor: string }) => Promise<unknown> };
 
 export class PcControl {
@@ -93,10 +102,11 @@ export class PcControl {
     // straight into the app he means, or the one in front of him: the browser is only brought in if it's needed
     const goal = String(m.goal ?? "").slice(0, 2000), here = m.here === true, front = here && apps ? await this.hands.do<{ app: string }>("front").catch(() => null) : null;
     const app = here ? (front?.app && !BROWSER_APP.test(front.app) ? "front" : null) : apps ? appIn(goal, this.apps) : null;
+    const rules = rulesFor(goal, (((await this.o.store.get("settings", "learned").catch(() => null))?.data?.items ?? []) as { text?: string }[]).map((x) => String(x?.text ?? "")), Object.keys(set.known));
     const web = new Browser({ start: this.startBrowser, onStop: (w) => s.stop(w), seen: () => s.readApp });
     const s: Session = new Session({
-      goal, here, app, context: typeof m.context === "string" ? m.context : undefined, model: set.model, web, win: apps, agent,
-      known: { find: (n) => this.set.known[norm(n)] ?? null, learn: (n, k) => { void this.learn(n, k).catch(() => {}); } },
+      goal, here, app, context: typeof m.context === "string" ? m.context : undefined, rules, model: set.model, web, win: apps, agent,
+      known: { find: (n) => this.set.known[norm(n)] ?? null, names: () => Object.keys(this.set.known), learn: (n, k) => { void this.learn(n, k).catch(() => {}); } },
       log: this.o.log,
       emit: (e) => {
         if (e.state === "asking" || e.state === "waiting") this.over.show(e.state === "waiting" ? "Your turn, then tell Apollo to carry on" : "Apollo needs an answer from you");
