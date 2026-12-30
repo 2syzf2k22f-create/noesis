@@ -1,0 +1,16 @@
+name: win-check
+on: { push: { branches: [win-check] } }
+permissions: { contents: write }
+jobs:
+  a:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: ./probe.ps1
+        continue-on-error: true
+      - shell: bash
+        run: |
+          git config user.name x; git config user.email x@x
+          git checkout --orphan win-check-out; git rm -rqf --cached . ; git add -f out; git commit -qm out; git push -f origin win-check-out
