@@ -1,5 +1,5 @@
 """The parts of Apollo that start a conversation instead of waiting for one: nudges, offers and focus sessions."""
-import re, threading, time
+import random, re, threading, time
 
 YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|go on|go ahead|go for it|please|alright|all right|do it|why not|definitely|sounds good|hit me|let s hear it|give it to me|i do|i would|then|apollo|mate|thanks|quickly|quick one)(?: |$))+$")
 NO = re.compile(r"^(?:(?:no|nope|nah|not now|not today|not right now|i m good|i m alright|i m okay|leave it|skip it|maybe later|later|don t bother|no need|never mind|thanks|thank you|apollo|mate)(?: |$))+$")
@@ -128,6 +128,132 @@ class Offers:
 
     def recap_given(self):
         self.st.set(recap_offered=time.strftime("%Y-%m-%d", time.localtime(time.time() - 4 * 3600)))
+
+
+NIGHT = re.compile(r"^(?:(?:ok|okay|right|well|so|alright|all right|cool|thanks|thank you|cheers|yeah|um|uh) )*(?:(?:good ?night|night night|nighty? night|night)(?: (?:apollo|a ?polo|apolo|mate|then|now|for now|everyone|see you tomorrow|(?:i m|im) (?:off|going) to (?:bed|sleep)))*|(?:i m|im|i am|i think i m|i ll be)(?: just)?(?: going| off| heading| gonna go| about to go| go)(?: off)?(?: now)? to (?:bed|sleep)(?: now| then| apollo| good ?night| night)*|(?:i m|im|i am) (?:turning in|calling it a night)|(?:it s )?(?:time for|off to) bed(?: now| then| apollo)*|bed ?time(?: routine)?|(?:start|run|do) (?:my |the )?(?:bed ?time|night) routine)$")
+
+
+class Bedtime:
+    """Good night: tomorrow's alarm and the PC settled in one question. Worked out here, so there's no wait."""
+    def __init__(self, st, timers, relay, wake_time, duration, clock, day_and_time):
+        self.st, self.timers, self.relay, self.wake_time, self.duration, self.clock, self.day_and_time = st, timers, relay, wake_time, duration, clock, day_and_time
+        self.open = None  # what's been asked, until he answers
+
+    @staticmethod
+    def morning(now=None):
+        """The morning that's coming, as a struct_time at noon."""
+        now = now or time.time()
+        n = time.localtime(now)
+        return time.localtime(time.mktime((n.tm_year, n.tm_mon, n.tm_mday + (0 if n.tm_hour < 5 else 1), 12, 0, 0, 0, 0, -1)))
+
+    def usual(self, school=None):
+        """The time he most often has for this kind of day (the newest wins a tie), as when it would next go off."""
+        day = self.morning()
+        early = [x for x in self.st.get("alarm_times", []) if (x["day"] < 5) == (day.tm_wday < 5)]
+        if day.tm_wday < 5 and school is not None:  # a weekday in the holidays isn't a school day
+            early = [x for x in early if x.get("school") in (None, school)]
+        if not early:
+            return None
+        early = early[-12:]
+        best = max({x["hm"] for x in early}, key=lambda hm: (sum(1 for x in early if x["hm"] == hm), max(i for i, x in enumerate(early) if x["hm"] == hm)))
+        h, m = map(int, best.split(":"))
+        return time.mktime((day.tm_year, day.tm_mon, day.tm_mday, h, m, 0, 0, 0, -1))
+
+    def set_already(self):
+        end = time.mktime(self.morning()) + 3600
+        with self.timers.lock:
+            mine = sorted(t["at"] for t in self.timers.list if t.get("alarm") and t["at"] < end)
+        return mine[0] if mine else None
+
+    def start(self, know):
+        """What to say to "good night". know: from Apollo (is the PC on, what's tomorrow)."""
+        hi = random.choice(["Night, Reg.", "Alright, bedtime.", "Okay, winding down."])
+        due = [h for h in know.get("due") or []]
+        out = [hi]
+        if due:
+            name = due[0]["title"] if len(due[0]["title"]) < 50 else f"your {due[0]['subject']} homework"
+            out.append(f"Just so you know, {name} is due tomorrow and it isn't ticked off yet." if len(due) == 1 else f"Just so you know, there are {len(due)} bits of homework due tomorrow that aren't ticked off yet.")
+        first = know.get("first")
+        already, pc = self.set_already(), bool(know.get("pc_on"))
+        usual = None if already else self.usual(know.get("school"))
+        self.open = {"usual": usual, "pc": pc, "school": know.get("school"), "until": time.time() + 90, "stage": "pc" if already else "alarm"}
+        if already:
+            line = f"Your alarm's set for {self.clock(already)}."
+            if not pc:
+                self.open = None
+                return out + [line, "Sleep well."] if len(out) == 1 else out + [line]
+            return out + [f"{line} Shall I put your PC to sleep?"]
+        if usual:
+            return out + [f"Want your usual alarm, {self.clock(usual)}{', and your PC put to sleep' if pc else ''}?"]
+        lead = f"First thing's {first['what']} at {self.clock(time.mktime(time.strptime('2026-01-01 ' + first['at'], '%Y-%m-%d %H:%M')))}. " if first and first.get("at") else ""
+        return out + [f"{lead}What time do you want your alarm?"]
+
+    def when(self, t):
+        """A time in his answer: "seven", "make it half seven", "ten minutes later than usual"."""
+        o = self.open
+        m = re.search(r"\b(later|earlier|before|after)\b", t)
+        if m and o["usual"] and self.duration(t):
+            return o["usual"] + self.duration(t) * (1 if m[1] in ("later", "after") else -1)
+        core = re.sub(r"\b(?:and|but|then) (?:put|leave|keep|turn|yeah|yes|sleep|the pc|my pc).*$", "", t)
+        core = re.sub(r"\b(?:yes|yeah|yep|no|nope|nah|actually|um|uh|er|well|so|okay|ok|please|thanks|make it|can you|could you|do it|do|set it|set an alarm|set my alarm|set one|set|change it|put it|let s say|let s do|let s go|say|maybe|just|i ll have|i want|i d like|it|instead|tomorrow|morning|in the|alarm|an|for|at|about|around|like|apollo|mate|to be|then|now)\b", " ", core.replace("o clock", " ")) if not re.search(r"\b(?:to|past)\b", core) else re.sub(r"\b(?:yes|yeah|yep|no|nope|actually|um|uh|well|okay|ok|please|make it|can you|set it|set an alarm|set|change it|let s say|let s do|maybe|just|i want|it|instead|tomorrow|morning|in the|alarm|for|at|about|around|apollo|mate|then|now)\b", " ", core)
+        core = re.sub(r"\s+", " ", core).strip()
+        try:
+            return self.wake_time(f"wake me up at {core}") if core else None
+        except (ValueError, OverflowError, KeyError):
+            return None
+
+    def answer(self, text):
+        """What he said back. The lines to say, or None if it's about something else."""
+        o = self.open
+        if not o or time.time() > o["until"]:
+            self.open = None
+            return None
+        t = re.sub(r"\s+", " ", re.sub(r"[^\w\s:.]", " ", text.lower())).strip(" .")
+        p = plain(text)
+        keep_pc = re.search(r"\b(?:leave|keep) (?:the |my )?(?:pc|computer)(?: on)?\b|\bnot (?:the |my )?(?:pc|computer)\b|\bdon t .{0,20}(?:pc|computer)\b|\bjust the alarm\b|\bonly the alarm\b|\bpc (?:can )?stays? on\b", p)
+        no_alarm = re.search(r"\bno alarm\b|\bdon t (?:need|want|set|bother with) (?:an |the |my )?alarm\b|\bwithout (?:an )?alarm\b|\b(?:lie|lay|sleep) in\b|\b(?:just|only) (?:the |my |put the |put my )?(?:pc|computer)\b", p)
+        yes, no = bool(YES.match(p)) or bool(re.match(r"^(?:yes|yeah|yep|yup|sure|ok|okay|please|go on|both|usual|the usual|same)\b", p)), bool(NO.match(p))
+        if o["stage"] == "pc":
+            keep_pc = keep_pc or re.search(r"\b(?:leave|keep) it\b|^(?:no|nope|nah)\b", p)
+            if not yes and not no and not keep_pc:
+                self.open = None
+                return None
+            self.open = None
+            return [self.sleep_pc() if yes and not keep_pc else "Okay, I'll leave it on.", self.night()]
+        at = None if no_alarm else self.when(t)
+        if not at and not no_alarm and yes and o["usual"]:
+            at = o["usual"]
+        if not at and yes and not no_alarm:  # "yes" to "what time?"
+            return ["What time?"]
+        if not at and not no_alarm and not no and not keep_pc:
+            self.open = None
+            return None
+        said = []
+        if at:
+            self.timers.add(at - time.time(), True, school=o["school"])
+            said.append(f"{random.choice(['Done', 'Okay', 'Sorted'])}, {self.day_and_time(at)}.")
+        elif no_alarm or no:
+            said.append("Okay, no alarm.")
+        if o["pc"] and not no and not keep_pc:
+            if o["usual"] or no_alarm:  # he was asked about both at once
+                said.append(self.sleep_pc())
+            else:
+                self.open = {**o, "stage": "pc", "until": time.time() + 60}
+                return said + ["Shall I put your PC to sleep too?"]
+        self.open = {**o, "pc": False, "until": time.time() + 30} if no else None  # "no… make it eight"
+        return said + [self.night()]
+
+    def sleep_pc(self):
+        def go():
+            try:
+                self.relay.post("/control", {"do": "power", "how": "sleep"})
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=go, daemon=True).start()
+        return "PC's going to sleep."
+
+    def night(self):
+        return random.choice(["Night, Reg.", "Sleep well.", "Night."])
 
 
 BUILT_IN = {"focus": [25, 5, 4], "deep work": [50, 10, 3], "light": [15, 5, 4]}

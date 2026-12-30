@@ -48,12 +48,12 @@ Useful: `journalctl -u noesis-relay -f` (live log), `sudo systemctl restart noes
 1. Open **Task Scheduler**, then choose **Create Task** (not "Basic Task").
 2. **General tab:**
    - Name it `NOESIS relay`.
-   - Tick **Run whether user is logged on or not**.
+   - Tick **Run whether user is logged on or not**. For PC control choose **Run only when user is logged on** instead, with a trigger **At log on**: Windows gives a signed-out task no screen.
    - Tick **Run with highest privileges** (optional).
 3. **Triggers tab:** add a trigger **At startup** with **Delay task for: 1 minute**, which gives the network time to come up.
 4. **Actions tab:** add an action.
-   - Program: `C:\Program Files\nodejs\npx.cmd`
-   - Arguments: `tsx --env-file=.env.relay relay/index.mts`
+   - Program: `C:\Program Files\nodejs\npm.cmd`
+   - Arguments: `run relay`
    - Start in: `C:\noesis`
 5. **Settings tab:**
    - Untick **Stop the task if it runs longer than**.
@@ -105,6 +105,30 @@ Two separate connections:
 
 - **Browser to Apollo:** `BROWSER_TOKEN` (24+ random characters) in the site's environment variables, and the same value in the browser under Settings > Apollo > Noesis. It opens only `/api/apollo/browser` (ask, read that answer, approve a proposed change). In these jobs Apollo can look things up and propose changes; it has no PC, file or internet tools, and page text is cleared from the job once it's answered.
 - **Apollo to browser:** `browser_*` tools run on the PC (through the PC helper when Apollo is on the Pi) and talk to the browser on 127.0.0.1, using the port and token it writes to `~/.apollo-browser/control.json`. After Apollo reads a page this way, PC control and data changes are locked until Reg's next message.
+
+## Apollo in control of the PC (`relay/control/`)
+
+"Go on the Krillion site and do today's daily dive", out loud or typed, in Noesis or in the browser. Apollo works the site or app itself until it's done.
+
+**How it goes**
+1. `src/core/control.ts` recognises it at once, with no Claude (`pcIntent`). One-step things ("open Discord", "scroll down", "snap that left") are simply done. Anything it isn't sure of goes to Apollo as usual, who can start a session with the `control_pc` tool.
+2. Wherever Apollo lives (the Pi), `remote.mts` gets Reg's yes, wakes the PC if it's asleep, and tells it to start. It passes on what he says while it works, and tells him how it went, out loud or in the chat he asked from.
+3. On the PC, `session.mts` runs the loop: Claude (Haiku, no tools, kept open in `agent.mts`) reads the screen as short text and writes command lines (`words.mts`), and each line runs the moment it's finished. Names in quotes are waited for, so an answer can be written before its box appears. If it gets stuck it hands over to Sonnet once.
+4. Afterwards it keeps a short note on how the site works (settings row `control`), so the next time is quicker. See them, and forget them, in Noesis › Settings.
+
+**Where it works**
+- *Apollo Browser* (`web.mts`): in a tab of its own with its own pointer, through the browser's `/v1/drive/*` doors. Reg can carry on in his other tabs.
+- *Windows apps* (`hands.mts`, `hands.ps1`): through Windows' accessibility tools, with the real mouse borrowed only where an app offers nothing better. `overlay.ps1` draws the glow, the label with Stop, and the pointer. A job that names an installed app goes straight to it, and the browser is only opened if it's needed.
+
+**What it can't do by itself.** One yes starts a session: just this once, or always (Noesis › Settings, "Apollo using your PC"). A session only ever starts from Reg's own words or click; if Apollo has just been reading an email, a file or a web page, he's asked even with "always" on. During it, these stop and wait for another yes, judged by code from the real button (`guard.mts`, and `drive-guard.js` in the browser), never by Claude: paying, sending or posting, deleting, installing or downloading, signing in or out, agreeing to terms, running commands, and putting something private (read on a page like his email, or in one of his apps) onto another site. Out loud, the risky ones need the word "allow". Passwords, card boxes, password managers, private tabs and Windows Security are never touched at all. Writing that was already in a document or a long text box is never typed over: Apollo has to add to it, start a new one, or select it on purpose.
+
+**Stopping it:** "Apollo, stop" (heard by the word spotter itself, so it doesn't wait for the end of the sentence), Esc, the Stop button on the PC or in Noesis, using the page it's on, or moving the mouse while it's in a Windows app.
+
+**The direct line** (`line.mts`): the PC calls the Pi on port 4519 of the home network, encrypted with a key both make from the database key they already have. Without it everything goes through the database, about a second slower to start. When it connects, the PC says what's installed and its network address, which is how the Pi can wake it (Wake-on-LAN must be on in the PC's BIOS and network card; a cable is far more reliable than wifi).
+
+**If something's off:** the PC tries each part once after starting and puts the timings in `relay_status.info.control`. The relay must run signed in to Windows: a task set to "run whether user is logged on or not" has no screen to work on (`session` 0 there). Noesis › Settings says what's wrong in words.
+
+**Updates:** `npm run relay` uses `relay/start.mjs`, which starts the relay again after an update or a crash. The PC checks for new code every 10 minutes and shows an Update button in Noesis › Settings; it only updates by itself if Reg ticks that there.
 
 ## Local development without a database
 

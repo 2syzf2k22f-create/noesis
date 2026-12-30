@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "relay": "tsx relay/index.mts",
+    "relay": "node relay/start.mjs",
     "relay:dev": "NOESIS_DEV_STORE=.dev/db.json tsx relay/index.mts",
     "school:login": "tsx --env-file=.env.relay relay/school-login.mts"
   },

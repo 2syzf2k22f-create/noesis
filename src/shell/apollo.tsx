@@ -8,6 +8,7 @@ import { syntheticSpeech, useOrbAudio } from "@/orb/useOrbAudio";
 import { createSpeaker, listenOnce, pickVoice, startRecorder, sttSupported, ttsSupported, wakeWord, type Listener } from "@/voice/voice";
 import { useTheme } from "@/theme/ThemeProvider";
 import { MODEL_PREFS, biggerModel, type ModelPref } from "@/core/routing";
+import { pcIntent } from "@/core/control";
 import type { UiAction } from "@/core/tools";
 import { PANEL_KINDS, panelStore, panelTitle, type PanelKind } from "./panelStore";
 import { SPACES, type IconName } from "./spaces";
@@ -448,7 +449,8 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
     setNotice(null);
     setReply({ text: "", pending: true, ask: text });
     // common questions are answered from your data without the relay (no tokens)
-    if (!mode && !thread && !room?.space) {
+    const forPc = !mode && !thread && !room?.space && !images.length && !files.length && pcIntent(text) !== null; // straight to Apollo
+    if (!mode && !thread && !room?.space && !forPc) {
       const quick = await fetch("/api/quick", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (quick?.answer && my === runId.current) {
         setState("speaking");
@@ -459,10 +461,10 @@ export function ApolloProvider({ children }: { children: React.ReactNode }) {
       }
     }
     // "look at my screen": attach a real picture of the page
-    if (!images.length && wantsScreenshot(text)) { const shot = await screenshot(); if (shot) images = [shot]; }
+    if (!images.length && !forPc && wantsScreenshot(text)) { const shot = await screenshot(); if (shot) images = [shot]; }
     const res = await fetch("/api/ask", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, model: m, mode, thread, conversationId: room?.space ? room.conversationId ?? null : thread ? null : ls.get(CHAT_KEY), space: room?.space, context: room?.context, autoThread: room?.space ? false : undefined, screen: screenContext.snapshot(), images, files, speaker: onPi }),
+      body: JSON.stringify({ text, model: m, mode, thread, conversationId: room?.space ? room.conversationId ?? null : thread ? null : ls.get(CHAT_KEY), space: room?.space, context: room?.context, autoThread: room?.space || forPc ? false : undefined, screen: screenContext.snapshot(), images, files, speaker: onPi }),
     }).then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => ({})) })).catch(() => null);
 
     if (!res || !res.ok) {

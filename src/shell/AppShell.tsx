@@ -14,6 +14,7 @@ import { CornerMenus } from "./CornerMenus";
 import { Icon } from "./Icon";
 import { PanelLayer } from "./Panels";
 import { ChatDock, Highlighter } from "./ChatDock";
+import { ControlBar } from "./PcControl";
 import { SideWindows } from "./SideWindows";
 import { useUi } from "./uiStore";
 import { ShellExtras } from "./ShellExtras";
@@ -84,6 +85,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
       <div className={s.content} data-ui="content">{home ? children : <SideWindows>{children}</SideWindows>}</div>
       <ChatDock />
+      <ControlBar />
       {!home && <ShellExtras paneMode={panes} />}
       <Highlighter />
       <HoverTip />

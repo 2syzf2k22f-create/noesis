@@ -9,6 +9,7 @@ import { RichText } from "@/ui/RichText";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useApollo } from "./apollo";
+import { pcRefresh, usePc } from "./PcControl";
 import { useStickyScroll } from "@/ui/useStickyScroll";
 import { Icon } from "./Icon";
 import { findTarget, uiStore, useUi, type Box } from "./uiStore";
@@ -222,10 +223,9 @@ function Proposals() {
 /** Risky PC commands Apollo wants to run: nothing runs until you press Allow. */
 function PcApprovals() {
   const { changes, reply } = useApollo();
-  const [list, setList] = useState<{ id: string; status: string; command: string; why?: string; risk?: string; allowable?: { label: string } | null }[]>([]);
-  const load = () => fetch("/api/pc").then((r) => (r.ok ? r.json() : null)).then((j) => setList((j?.items ?? []).filter((x: { status: string }) => x.status === "proposed"))).catch(() => {});
-  useEffect(() => { void load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [changes, reply?.pending]);
-  const act = async (id: string, action: string) => { setList((l) => l.filter((x) => x.id !== id)); await fetch(`/api/pc/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }); };
+  const { items } = usePc(), [gone, setGone] = useState<string[]>([]), list = items.filter((x) => x.status === "proposed" && !gone.includes(x.id));
+  useEffect(() => { pcRefresh(); }, [changes, reply?.pending]);
+  const act = async (id: string, action: string) => { setGone((g) => [...g, id]); await fetch(`/api/pc/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }); };
   if (!list.length) return null;
   return (
     <>

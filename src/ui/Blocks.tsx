@@ -43,6 +43,7 @@ const PaperLibrary = dynamic(() => import("./PaperLibrary").then((m) => m.PaperL
 const QuestionBank = dynamic(() => import("./QuestionBank").then((m) => m.QuestionBank), { loading: BlockLoading });
 const MicrosoftBlock = dynamic(() => import("./MicrosoftBlock").then((m) => m.MicrosoftBlock), { loading: BlockLoading });
 const PcRulesBlock = dynamic(() => import("./SettingsBlocks").then((m) => m.PcRulesBlock), { loading: BlockLoading });
+const PcControlBlock = dynamic(() => import("./SettingsBlocks").then((m) => m.PcControlBlock), { loading: BlockLoading });
 const RecurringRemindersBlock = dynamic(() => import("./SettingsBlocks").then((m) => m.RecurringRemindersBlock), { loading: BlockLoading });
 const SpotifyBlock = dynamic(() => import("./SettingsBlocks").then((m) => m.SpotifyBlock), { loading: BlockLoading });
 const DeskSettings = dynamic(() => import("./SettingsBlocks").then((m) => m.DeskSettings), { loading: BlockLoading });
@@ -616,6 +617,7 @@ function BlockViewInner({ block, ctx }: { block: Block; ctx: BlockCtx }) {
     case "microsoft": return <MicrosoftBlock ctx={ctx} />;
     case "spotify": return <SpotifyBlock />;
     case "pc_rules": return <PcRulesBlock />;
+    case "pc_control": return <PcControlBlock />;
     case "recurringreminders": return <RecurringRemindersBlock />;
     case "srqueue": return <SrQueue />;
     case "srdue": return <SrDue />;

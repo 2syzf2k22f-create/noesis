@@ -1,9 +1,9 @@
 // NOESIS relay: runs on the home PC. Picks Apollo jobs from the database, runs them
 // through Claude Code on the Pro plan, streams the reply back, and keeps a heartbeat.
-import { writeFileSync, mkdirSync, readFileSync, unlinkSync, readdirSync } from "node:fs";
+import { existsSync, openSync, writeFileSync, mkdirSync, readFileSync, unlinkSync, readdirSync } from "node:fs";
 import { spawn, execSync } from "node:child_process";
 import { hostname } from "node:os";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { getStore } from "../src/core/getStore";
@@ -28,7 +28,11 @@ import { loaded } from "./ahead.mts";
 import { startNudges } from "./nudges.mts";
 import { isRoutine, routinePrompt } from "../src/core/routines";
 import { lookBack } from "./learn.mts";
-import { aloud, speaker, browserAloud, isIgnored, startVoiceLine, voiceFinal, voiceSaved, voiceText, voiceThinking } from "./voice.mts";
+import { aloud, speaker, browserAloud, isIgnored, justSaid, startVoiceLine, voiceFinal, voiceSaved, voiceSink, voiceText, voiceThinking } from "./voice.mts";
+import { chatSink } from "./control/chat.mts";
+import { call, homeAddresses } from "./control/line.mts";
+import { PcControl } from "./control/pc.mts";
+import { Control } from "./control/remote.mts";
 
 const VERSION = "0.7.0";
 const HEARTBEAT_MS = 15_000;
@@ -102,10 +106,32 @@ let busy = false;
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // which code this relay is running (shown in the app's corner so he can see it's up to date)
+// ---- Control of the PC: Apollo working it by himself after Reg's yes (relay/control/). The PC's own part runs on Windows;
+// hearing what he wants runs wherever Apollo is (the Pi, or the PC when it's on its own). They talk over the home network.
+const pcControl = IS_WIN || process.env.APOLLO_HANDS || process.env.NOESIS_CONTROL_HERE === "1" ? new PcControl({ store, log, tool: (name, args, ctx) => pcTool(name, args, ctx),
+  emit: (e) => { if (isMain()) return control.event(e); if (toPi?.line) return toPi.line.tell({ do: "event", event: e }); void store!.insert("jobs", { kind: "control", status: "queued", ui_actions: [], output: null, input: { event: e } }).catch(() => null); } }) : null;
+const control = new Control({ store, log, local: pcControl && FIXED_ROLE !== "pc" && FIXED_ROLE !== "main" ? pcControl : null, speaker: (process.env.VOICE_TOKEN ?? "").length >= 24 ? speaker : undefined });
+let toPi: ReturnType<typeof call> | null = null;
+function joinPi() {
+  if (!pcControl || toPi) return;
+  toPi = call({ log, on: (m) => pcControl.handle(m), left: () => {},
+    where: async () => role !== "pc" ? [] : process.env.APOLLO_LINE_HOST ? [process.env.APOLLO_LINE_HOST] : [...(await store!.list("relay_status", { limit: 50 }).catch(() => [] as Row[])).filter((r) => r.info?.role === "main" && r.info?.platform !== "win32" && Date.now() - Date.parse(r.last_heartbeat) < 120_000).flatMap((r) => (r.info?.lan ?? []) as string[]), "apollo.local"],
+    joined: (l) => { l.tell({ do: "hello", host: hostname(), home: homeAddresses(), apps: [] }); void pcControl.hello().then((h) => l.tell(h)).catch(() => {}); } });
+}
+async function pcTool(name: string, args: unknown, ctx: { jobId: string | null; actor: string }) {
+  const [{ PC_TOOLS }, { DESK_TOOLS }, { FILE_TOOLS }, { BROWSER_TOOLS }] = await Promise.all([import("./pc.mts"), import("./desk.mts"), import("./files.mts"), import("./browser.mts")]);
+  const t = [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS, ...BROWSER_TOOLS].find((x) => x.name === name);
+  if (!t) throw new Error(`no PC tool ${name}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (await t.run({ store: store!, jobId: ctx.jobId, actor: ctx.actor } as any, (args ?? {}) as any)) ?? null;
+}
+
+const updates = { behind: 0, problem: "" };
+
 const COMMIT = (() => { try { return execSync("git rev-parse --short HEAD", { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return null; } })();
 async function heartbeat() {
   try {
-    const info = { commit: COMMIT, host: hostname(), platform: process.platform, role, speaker: (process.env.VOICE_TOKEN ?? "").length >= 24, backend: backend.name, busy, building: buildBusy, plan, plan_at: plan ? nowIso() : null };
+    const info = { commit: COMMIT, host: hostname(), platform: process.platform, role, speaker: (process.env.VOICE_TOKEN ?? "").length >= 24, backend: backend.name, busy, building: buildBusy, ...(isMain() ? { lan: homeAddresses().map((a) => a.address), pc_line: !!control.pc.line?.open } : {}), ...(pcControl ? { control: { ...pcControl.health, line: !!toPi?.line?.open }, updates } : {}), plan, plan_at: plan ? nowIso() : null };
     await store!.insert("relay_status", { id: `relay:${hostname()}`, last_heartbeat: nowIso(), version: VERSION, info });
     if (isMain()) await store!.insert("relay_status", { id: "main", last_heartbeat: nowIso(), version: VERSION, info });
   } catch (e) {
@@ -185,6 +211,13 @@ function readySpare() {
 }
 
 async function runApollo(s: Store, job: Row) {
+  // something for his PC, typed: understood at once, and done while other chats carry on
+  if (job.input?.source !== "voice" && job.kind === "apollo" && !job.input?.followup_of && !job.input?.routine && (job.input?.mode ?? "chat") === "chat" && !job.input?.room && !job.input?.images?.length && !job.input?.files?.length && typeof job.input?.text === "string" && !/^\[/.test(job.input.text)) {
+    const cid = String(job.input.conversation_id), sink = chatSink(s, job, { convId: cid, out: job.input.speaker === true ? aloud(s) : null });
+    const h = await control.hear(job.input.text, sink, { context: () => justSaid(s, cid, job.input.text) });
+    if (h?.routine) job.input = { ...job.input, routine: h.routine, extra: h.extra };
+    else if (h) return sink.begin(h);
+  }
   const t0 = Date.now();
   let firstText = 0;
   const { conversation_id: convId, text, model_pref = "auto", message_id } = job.input ?? {};
@@ -198,7 +231,7 @@ async function runApollo(s: Store, job: Row) {
   const needsTitle = !voice && !!conv && !conv.space && conv.title_set_by !== "user" && (await s.count("messages", { eq: { conversation_id: convId } })) <= 3;
   const from = voice ? loaded(s) : s; // spoken: usually already loaded while he was talking
   const [base, days] = await Promise.all([buildUserPrompt(from, convId, text, message_id, typeof job.input?.screen === "string" ? job.input.screen : undefined, typeof job.input?.context === "string" ? job.input.context : undefined, mode, voice), voice ? voiceDays(from, text).catch(() => "") : ""]);
-  const routine = voice && isRoutine(job.input?.routine) ? await routinePrompt(s, job.input.routine, job.input.extra) : "";
+  const routine = isRoutine(job.input?.routine) ? await routinePrompt(s, job.input.routine, job.input.extra) : "";
   const said = voice && job.input?.just_said ? `<you_just_said note="out loud, without being asked; he may be answering it">${String(job.input.just_said)}</you_just_said>\n` : "";
   let prompt = (routine || days) + said + (voice && job.input?.leaving ? "<leaving/>\n" : voice && job.input?.reply ? "<heard_after_reply/>\n" : "") + base + (needsTitle ? "\n\n<needs_title/>" : "");
   // spoken: use the Claude that's been waiting (its tools already know this job's id)
@@ -286,6 +319,11 @@ async function runBrowserApollo(s: Store, job: Row) {
   const kept = { ...i, page: null, images: [], manual: null, state: null };
   const out = (await browserAloud(s)) ? aloud(s) : null;
   try {
+    // "go on the Krillion site and…" typed in the browser: he asked for it himself, so it goes the same way as anywhere else
+    if (Date.now() - Date.parse(job.created_at) < 60_000 && !(i.images ?? []).length && typeof i.text === "string") {
+      const sink = chatSink(s, job, { convId, out, keep: { ...kept, page: null }, model: i.model_pref }), h = await control.hear(i.text, sink, { context: () => justSaid(s, convId, i.text) });
+      if (h && !h.routine) return sink.begin(h);
+    }
     if (Date.now() - Date.parse(job.created_at) > 6 * 60_000) { await s.update("jobs", job.id, { status: "cancelled", finished_at: nowIso(), input: kept }); return; } // the browser gave up long ago
     const before = await chatUsedMemory(s, convId, job.id);
     const stream = throttle((t) => { out?.text(t); void s.update("jobs", job.id, { output: { text: t, model: i.model_pref, streaming: true } }); }, 400);
@@ -349,6 +387,12 @@ async function runJob(job: Row) {
     else if (job.kind === "research") await runResearch(store!, job);
     else if (job.kind === "stt") await runStt(store!, job);
     else if (job.kind === "pc" && job.input?.pc_call) await runPcCall(store!, job);
+    else if (job.kind === "pc" && job.input?.line) { if (!pcControl) throw new Error("not the PC"); const result = job.input.line.do === "update" ? await selfUpdate(true) : await pcControl.handle(job.input.line); await store!.update("jobs", job.id, { status: "done", finished_at: nowIso(), output: { result: result ?? null } }); }
+    else if (job.kind === "control") {
+      if (job.input?.event) control.event(job.input.event);
+      else { const conv = String(job.input?.conversation_id ?? ""), sink = conv ? chatSink(store!, job, { convId: conv }) : voiceSink(store!, null); const h = await control.button({ do: String(job.input?.do ?? "") }, sink); if (h?.say && conv) await (sink as ReturnType<typeof chatSink>).begin(h); }
+      await store!.update("jobs", job.id, { status: "done", finished_at: nowIso() });
+    }
     else if (job.kind === "pc") await runPcJob(store!, job);
     else if (BG_KINDS.includes(job.kind)) await runBgJob(store!, job);
     else if (job.kind === "build") await runBuild(store!, backend, job, log);
@@ -365,21 +409,20 @@ async function runJob(job: Row) {
 
 /** A PC tool call passed over from the main relay (Apollo on the Pi asked for something on the PC). */
 async function runPcCall(s: Store, job: Row) {
-  const [{ PC_TOOLS }, { DESK_TOOLS }, { FILE_TOOLS }, { BROWSER_TOOLS }] = await Promise.all([import("./pc.mts"), import("./desk.mts"), import("./files.mts"), import("./browser.mts")]);
-  const t = [...PC_TOOLS, ...DESK_TOOLS, ...FILE_TOOLS, ...BROWSER_TOOLS].find((x) => x.name === job.input?.tool);
-  if (!t) { await s.update("jobs", job.id, { status: "error", error: `no PC tool ${job.input?.tool}`, finished_at: nowIso() }); return; }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const out = await t.run({ store: s, jobId: job.input?.job_id ?? null, actor: job.input?.actor ?? "apollo" } as any, (job.input?.args ?? {}) as any);
+  const out = await pcTool(String(job.input?.tool), job.input?.args, { jobId: job.input?.job_id ?? null, actor: job.input?.actor ?? "apollo" });
   await s.update("jobs", job.id, { status: "done", finished_at: nowIso(), output: { result: out ?? null } });
 }
 
 /** Two lanes: chats/reports/research/speech never wait behind a long build, and builds run one at a time. */
 let bgRunning = 0;
 let apolloBgBusy = false;
+let controlLane = false;
 async function tick() {
   // background lane: screen watches and long PC commands, up to 4 at once, never blocking chats
   // Apollo's own background work (e.g. mapping exam scope): one at a time, never in the way of your chats
   const builds = canPc() || process.env.NOESIS_BUILDS === "1";
+  // buttons on the site (Stop, Yes, No) and news from the PC while there's no direct line: never behind anything else
+  if (isMain() && !controlLane) { controlLane = true; void (async () => { try { for (let j; (j = await store!.claimNextJob({ kinds: ["control"] }));) await runJob(j); } catch { /* next tick */ } finally { controlLane = false; } })(); }
   if (!apolloBgBusy && isMain()) {
     try {
       const job = await store!.claimNextJob({ kinds: ["apollo_bg"] });
@@ -394,7 +437,7 @@ async function tick() {
   }
   if (!busy) {
     try {
-      const job = await store!.claimNextJob(role === "pc" ? { kinds: PC_ONLY } : { notKinds: [...BUILD_KINDS, ...BG_KINDS, "apollo_bg", ...(canPc() ? [] : PC_ONLY)] });
+      const job = await store!.claimNextJob(role === "pc" ? { kinds: PC_ONLY } : { notKinds: [...BUILD_KINDS, ...BG_KINDS, "apollo_bg", "control", ...(canPc() ? [] : PC_ONLY)] });
       if (job) { busy = true; void runJob(job).finally(() => { busy = false; }); }
     } catch (e) { log("claim failed:", (e as Error).message); }
   }
@@ -412,6 +455,7 @@ async function recoverStale() {
     const stale = await store!.list("jobs", { eq: { status: "running" }, limit: 100 });
     for (const j of stale) {
       if (j.input?.source === "voice" || j.input?.source === "speaker") { if (role !== "pc") await store!.update("jobs", j.id, { status: "cancelled", error: "Interrupted: the relay restarted.", finished_at: nowIso() }); continue; }
+      if (j.kind === "control" || (j.kind === "apollo" && j.output?.control)) { if (role !== "pc") await store!.update("jobs", j.id, { status: "done", error: "Interrupted: the relay restarted.", finished_at: nowIso(), output: { ...(j.output ?? {}), streaming: false, text: "I was restarted in the middle of that, so I've stopped. Ask me again if you still want it." } }); continue; } // never start working his PC again by itself
       const pcKind = PC_ONLY.includes(j.kind) || BG_KINDS.includes(j.kind) || BUILD_KINDS.includes(j.kind);
       if (pcKind ? !canPc() : role === "pc") continue; // another relay's job: leave it alone
       if (BUILD_KINDS.includes(j.kind)) {
@@ -435,7 +479,8 @@ if (isMain()) startVoiceLine(store, async (job) => { voiceBusy = true; try { awa
     const r = await backend.run({ model: "haiku", system, prompt, timeoutMs: 60_000, effort: "low" });
     await logUsage(store!, { feature: "learning from voice chats", model: r.model, tokens_in: r.tokensIn, tokens_out: r.tokensOut }, r).catch(() => {});
     return r.isError || r.rateLimited ? "[]" : r.text;
-  }).then((a) => { if (a.length) log(`learned ${a.length} thing${a.length > 1 ? "s" : ""} from a spoken chat`); }).catch((e) => log("couldn't look back at the chat:", (e as Error).message)));
+  }).then((a) => { if (a.length) log(`learned ${a.length} thing${a.length > 1 ? "s" : ""} from a spoken chat`); }).catch((e) => log("couldn't look back at the chat:", (e as Error).message)),
+  control, (b) => control.pc.ask({ do: "tool", ...b }, 10 * 60_000));
 if ((process.env.VOICE_TOKEN ?? "").length >= 24) startNudges(store, isMain, speaker, log);
 if (isMain() && (process.env.VOICE_TOKEN ?? "").length >= 24) { setTimeout(readySpare, 3000); setInterval(() => { if (!voiceBusy) readySpare(); }, 60_000); }
 process.on("exit", () => dropSpare());
@@ -549,6 +594,10 @@ async function schedule() {
 }
 
 log(`NOESIS relay ${VERSION} · ${store.kind} store · ${backend.name}`);
+if (isMain()) control.fresh();
+if (!IS_WIN && isMain() && process.env.NOESIS_CONTROL_HERE !== "1") control.pc.open();
+if (IS_WIN) try { const f = join(import.meta.dirname, ".sandbox", "packages.txt"); if (!existsSync(f)) writeFileSync(f, createHash("sha1").update(readFileSync(join(import.meta.dirname, "..", "package-lock.json"))).digest("hex")); } catch { /* only so an update knows whether the packages changed */ }
+if (pcControl) { joinPi(); setTimeout(() => void pcControl.check().then(() => heartbeat()).catch(() => {}), 12_000); setInterval(() => pcControl.tidy(), 5 * 60_000); process.on("exit", () => pcControl.quit()); }
 await heartbeat();
 setInterval(heartbeat, HEARTBEAT_MS);
 setInterval(tick, POLL_MS);
@@ -626,18 +675,31 @@ setInterval(() => void schoolWebTick().catch((e) => log("school web check failed
 async function fileIndexTick() { if (busy || buildBusy || !IS_WIN) return; try { const n = await indexFiles(200); if (n) log(`file index: ${n} files`); } catch (e) { log("file index failed:", (e as Error).message.slice(0, 120)); } }
 setTimeout(fileIndexTick, 90_000);
 
-// Self-update (the Pi: NOESIS_AUTO_UPDATE=1 in its service): every 10 minutes, when idle, pull new code from main
-// and exit so systemd restarts the relay on it (the service's start step reinstalls packages when they changed).
-if (process.env.NOESIS_AUTO_UPDATE === "1") setInterval(() => {
-  if (busy || buildBusy || apolloBgBusy || bgRunning || voiceBusy) return;
+// Newer code on GitHub. The Pi takes it by itself (NOESIS_AUTO_UPDATE=1 in its service): when idle, it pulls and exits, and systemd
+// starts it again on the new version. The PC only notices, until Reg presses Update in Noesis or tells it to keep itself up to date there.
+const git = (args: string) => execSync(`git ${args}`, { cwd: new URL("..", import.meta.url), stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, windowsHide: true }).toString().trim();
+const idle = () => !(busy || buildBusy || apolloBgBusy || bgRunning || voiceBusy || control.busy() || pcControl?.busy());
+async function selfUpdate(asked = false) {
+  if (asked ? buildBusy || bgRunning || pcControl?.busy() : !idle()) return asked ? "I'm in the middle of something: try again in a moment." : ""; // (being asked is a job itself)
   try {
-    const cwd = new URL("..", import.meta.url);
-    execSync("git fetch -q origin main", { cwd, stdio: "ignore", timeout: 60_000 });
-    const head = execSync("git rev-parse HEAD", { cwd }).toString().trim(), remote = execSync("git rev-parse origin/main", { cwd }).toString().trim();
-    if (head === remote) return;
-    execSync("git merge --ff-only -q origin/main", { cwd, stdio: "ignore", timeout: 60_000 });
-    log(`updated ${head.slice(0, 7)} -> ${remote.slice(0, 7)}: restarting`);
-    process.exit(0);
-  } catch (e) { log("self-update failed:", (e as Error).message.slice(0, 120)); }
-}, 10 * 60_000);
+    git("fetch -q origin main");
+    updates.behind = Number(git("rev-list --count HEAD..origin/main")) || 0; updates.problem = "";
+    if (!updates.behind) return "Already up to date.";
+    if (!asked && process.env.NOESIS_AUTO_UPDATE !== "1" && !(IS_WIN && (await store!.get("settings", "control").catch(() => null))?.data?.auto_update === true)) return "";
+    const was = git("rev-parse --short HEAD");
+    git("merge --ff-only -q origin/main");
+    log(`updated ${was} -> ${git("rev-parse --short HEAD")}: restarting`);
+    setTimeout(restart, asked ? 1500 : 0); return "Updated. Back in a few seconds.";
+  } catch (e) { const why = (e as Error).message.replace(/\s+/g, " ").slice(0, 200); if (why !== updates.problem) log("self-update failed:", why); updates.problem = why; return `That didn't work: ${why}`; }
+}
+function restart() {
+  if (!IS_WIN) process.exit(0);
+  if (process.env.NOESIS_RESTARTS === "1") process.exit(75); // relay/start.mjs is waiting for this
+  // started straight from his start-up task: hand over to the restarter, with no window
+  const out = openSync(join(import.meta.dirname, ".sandbox", "relay.log"), "a");
+  spawn(process.execPath, [join(import.meta.dirname, "start.mjs")], { cwd: join(import.meta.dirname, ".."), windowsHide: true, stdio: ["ignore", out, out], env: { ...process.env, NOESIS_WAIT: "2500" } }).unref();
+  process.exit(0);
+}
+if (process.env.NOESIS_AUTO_UPDATE === "1" || IS_WIN) setInterval(() => void selfUpdate(), 10 * 60_000);
+if (IS_WIN) setTimeout(() => void selfUpdate(), 60_000);
 setInterval(fileIndexTick, 5 * 60_000);

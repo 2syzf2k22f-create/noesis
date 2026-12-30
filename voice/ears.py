@@ -5,6 +5,7 @@ or within 30 seconds of its last reply) go on to it. Off until switched on:  apo
 """
 import collections, hashlib, importlib, os, queue, re, subprocess, sys, tarfile, threading, time, urllib.request
 import numpy as np
+from daily import NIGHT
 
 HOME = os.environ.get("APOLLO_VOICE_HOME", "/var/lib/apollo-voice")
 SR = 16000
@@ -18,6 +19,7 @@ MODELS = {
 }
 # "Hey Apollo" as the spotter spells it, plus how it's often misheard
 SPELT = ["▁HE Y ▁A PO LL O", "▁HE Y ▁A ▁PO LL O", "▁HE Y ▁A PO LO", "▁HI ▁A PO LL O"]
+STOPS = ["▁A PO LL O ▁ST O P", "▁A PO LO ▁ST O P", "▁A ▁PO LL O ▁ST O P", "▁A PO LL O ▁ST O P ▁ST O P"]  # the brake, while it's working his PC
 NAMED = ["▁A PO LL O", "▁A PO LO", "▁A ▁PO LL O"]  # just "Apollo": only counts while it's talking or an alarm is going
 
 HEY = r"(?:hey|hi|hay|ok|okay|here|hair|hear|yo|oi|say|had|hello)"
@@ -100,16 +102,31 @@ class Models:
         d = self.dir
         with open(f"{d}/hey.txt", "w") as f:
             f.write("\n".join([f"{p} :2.5 #0.06 @HEY" for p in SPELT] + [f"{p} :3.0 #0.05 @NAME" for p in NAMED]))
+        with open(f"{d}/stop.txt", "w") as f:
+            f.write("\n".join(f"{p} :2.5 #0.08 @STOP" for p in STOPS))
         e = "-epoch-12-avg-2-chunk-16-left-64"
-        self.spotter = so.KeywordSpotter(tokens=f"{d}/spotter/tokens.txt", encoder=f"{d}/spotter/encoder{e}.int8.onnx", decoder=f"{d}/spotter/decoder{e}.onnx",
-                                         joiner=f"{d}/spotter/joiner{e}.int8.onnx", keywords_file=f"{d}/hey.txt", num_threads=1, num_trailing_blanks=1)
+        spotter = lambda words, blanks: so.KeywordSpotter(tokens=f"{d}/spotter/tokens.txt", encoder=f"{d}/spotter/encoder{e}.int8.onnx", decoder=f"{d}/spotter/decoder{e}.onnx",
+                                                  joiner=f"{d}/spotter/joiner{e}.int8.onnx", keywords_file=f"{d}/{words}.txt", num_threads=1, num_trailing_blanks=blanks)
+        self.spotter, self.stopper = spotter("hey", 1), spotter("stop", 0)
         self.reader = so.OfflineRecognizer.from_transducer(encoder=f"{d}/words/encoder.int8.onnx", decoder=f"{d}/words/decoder.int8.onnx", joiner=f"{d}/words/joiner.int8.onnx",
                                                            tokens=f"{d}/words/tokens.txt", model_type="nemo_transducer", num_threads=min(3, os.cpu_count() or 1))
         c = so.VadModelConfig()
         c.silero_vad.model, c.silero_vad.threshold, c.silero_vad.min_silence_duration, c.silero_vad.min_speech_duration = f"{d}/vad.onnx", 0.5, 0.1, 0.1
         c.sample_rate = SR
         self.vad = so.VoiceActivityDetector(c, buffer_size_in_seconds=60)
-        self.spot = self.spotter.create_stream()
+        self.spot, self.stops = self.spotter.create_stream(), None
+
+    def heard_stop(self, x):
+        """ "Apollo, stop", caught as it's said instead of a second later. Only run while Apollo is working the PC."""
+        if self.stops is None:
+            self.stops = self.stopper.create_stream()
+        self.stops.accept_waveform(SR, x)
+        while self.stopper.is_ready(self.stops):
+            self.stopper.decode_stream(self.stops)
+            if self.stopper.get_result(self.stops):
+                self.stopper.reset_stream(self.stops)
+                return True
+        return False
 
     def heard_hey(self, x):
         self.spot.accept_waveform(SR, x)
@@ -134,7 +151,8 @@ class Models:
         if top < 1e-4:
             return ""
         s = self.reader.create_stream()
-        s.accept_waveform(SR, np.concatenate([x * min(0.5 / top, 20), np.zeros(SR // 5, dtype=np.float32)]).astype(np.float32))
+        gap = np.zeros(int(SR * 0.3), dtype=np.float32)  # a moment of quiet either side: without it, one-word answers ("yeah") got lost
+        s.accept_waveform(SR, np.concatenate([gap, x * min(0.5 / top, 20), gap]).astype(np.float32))
         self.reader.decode_stream(s)
         self.ms = round((time.time() - t) * 1000)
         return s.result.text.strip()
@@ -208,6 +226,28 @@ class Canceller:
             self.apm.process_stream(f)
             out.append(np.frombuffer(f.data, dtype="<i2").astype(np.float32) / 32768)
         return np.concatenate(out)
+
+
+class Early:
+    """Works out the words while still listening, so a pause and the thinking about it happen at the same time."""
+    def __init__(self, read, sound):
+        self.out, self.size = None, len(sound)
+        x = np.concatenate(sound)
+
+        def go():
+            try:
+                self.out = read(x)
+            except Exception as e:
+                self.out = e
+        self.thread = threading.Thread(target=go, daemon=True)
+        self.thread.start()
+
+    def done(self, wait=False):
+        if wait:
+            self.thread.join()
+        if isinstance(self.out, Exception):
+            raise self.out
+        return self.out is not None
 
 
 class Ears:
@@ -308,6 +348,7 @@ class Ears:
         m = self.models
         ring = collections.deque(maxlen=25)  # the last 2.5 seconds
         run, run_checked, still = [], False, 9  # one stretch of someone talking, and how long it's been quiet (in steps)
+        ducked = False  # an alarm that went quiet because someone spoke over it
         self.state = "waiting for Hey Apollo"
         while True:
             if self.pausing.is_set() or not self.st.get("ears"):
@@ -326,7 +367,27 @@ class Ears:
             self.state = "thinking" if self.answering and not self.voice.talking else "talking" if self.voice.talking else "listening for a reply" if window else "waiting for Hey Apollo"
 
             ringing = self.brain.timers.ringing
-            if hey == "name" and not (self.voice.talking or ringing or echo):
+            working = self.brain.controlling  # it's using his PC: its name alone is enough, so he can stop it quickly
+            halt = working and m.heard_stop(x)
+            if hey and working and not halt:  # the word after its name comes first, in case that's "stop"
+                for _ in range(9):
+                    y, echo = mic.q.get(timeout=3)
+                    if y is None:
+                        raise RuntimeError("the mic was unplugged")
+                    ring.append(y)
+                    m.heard_hey(y), m.speech(y)
+                    halt = m.heard_stop(y)
+                    if halt:
+                        break
+            if not working:
+                m.stops = None
+            if halt:
+                self.wakes += 1
+                self.got("stop", False)
+                ring.clear()
+                run, run_checked, still = [], False, 9
+                continue
+            if hey == "name" and not (self.voice.talking or ringing or echo or working):
                 hey = None  # just being talked about
             if hey and not (self.voice.talking and "apollo" in self.voice.said.lower()):  # it isn't itself saying the name
                 recent = np.concatenate(ring)[-int(2.2 * SR):]
@@ -338,10 +399,13 @@ class Ears:
                     continue
                 self.doubted += 1
 
-            if echo:  # it's talking: listen only for its name (its own voice has been taken out of x)
-                run = run + [x] if run or talk else []
+            if echo and not ducked:  # it's talking: listen only for its name (its own voice has been taken out of x)
+                run = run + [x] if run else list(ring)[-6:] if talk else []  # (with the half second before: a word starts before it's sure it's speech)
+                if ringing and talk and len(run) >= 9 and self.voice.talking and self.brain.timers.duck():
+                    ducked = True  # "stop" said over the beeps is hard to make out: they pause, and the rest is heard in the clear
+                    continue
                 still = 0 if talk else still + 1
-                if self.voice.talking and (len(run) >= 26 or (len(run) >= 8 and still >= 4)):
+                if self.voice.talking and (len(run) >= 26 or (len(run) >= 12 and still >= 4)):
                     got = m.read(np.concatenate(run[-28:])) if live else ""
                     if ringing and HUSH.search(got):  # "stop" is enough for an alarm
                         self.got(HUSH.search(got)[0], True)
@@ -356,7 +420,7 @@ class Ears:
                 continue
             if talk:
                 if not run:
-                    run = list(ring)[-5:]  # the start of a word comes before it's sure it's speech
+                    run = list(ring)[-9:]  # the start of a word comes well before it's sure it's speech
                 else:
                     run.append(x)
                 still = 0
@@ -365,7 +429,8 @@ class Ears:
                 still += 1
             if not run:
                 continue
-            if window:
+            if window or ducked:
+                ducked = False
                 self.utterance(mic, run, still, wake=False)
                 ring.clear()
                 run, run_checked, still = [], False, 9
@@ -373,7 +438,7 @@ class Ears:
             # not in a conversation: only look at how it starts, for a "Hey Apollo" the spotter missed
             if not run_checked and live and (still >= 4 or len(run) >= 28):
                 run_checked = True
-                if len(run) >= 8 and SURE.search(m.read(np.concatenate(run[:30]))):
+                if len(run) >= 8 and (OVER if working else SURE).search(m.read(np.concatenate(run[:30]))):
                     self.woken(mic, run)
                     ring.clear()
                     run, run_checked, still = [], False, 9
@@ -401,6 +466,7 @@ class Ears:
         m, self.state = self.models, "listening"
         threading.Thread(target=self.brain.prepare, daemon=True).start()
         hit, rang, text, waited = len(sound), False, None, 0
+        early, spoke = None, False  # the words so far, being worked out; has he said more since that started?
         while True:
             if self.pausing.is_set() or not self.st.get("ears"):
                 return
@@ -410,11 +476,18 @@ class Ears:
             sound.append(x)
             m.heard_hey(x)
             if m.speech(x):
-                still, text = 0, None
+                still, text, spoke = 0, None, True
             else:
                 still += 1
-            if text is None and (still >= 4 or len(sound) > 300):
-                raw = m.read(np.concatenate(sound))
+            if self.brain.controlling and m.heard_stop(x):
+                return self.got("stop", False)  # no waiting for the end of the sentence
+            full = len(sound) > 300
+            if text is None and early is None and (still >= 2 or full):
+                early, spoke = Early(m.read, sound), False
+            if early and early.done(wait=full):
+                raw, late, early = early.out, spoke, None
+                if late and not full:
+                    continue  # he carried on: that was only part of it
                 if wake and not rang:
                     cut = WAKE.sub("", raw, count=1)
                     if cut == raw and len(sound) > hit + 6:  # the name got lost in the noise: take what came after it
@@ -431,9 +504,11 @@ class Ears:
                 if not wake:
                     return  # a cough or a hum, not a reply
                 if not rang:
+                    if still < 5:
+                        continue  # only a short breath after its name
                     rang = True
                     self.voice.speak([self.ding])
-                    sound = []  # what he wants starts now
+                    sound = sound[-4:]  # what he wants starts now
                 waited += 1
                 if len(sound) > 10 and still > 10:
                     sound = sound[-5:]
@@ -455,6 +530,10 @@ class Ears:
             self.voice.speak(["Okay, my mic's off. Turn it back on from Noesis when you want me."])
             self.switch(False)
             return
+        if NIGHT.match(t) and not self.brain.controlling:
+            self.reply_until = 0
+            threading.Thread(target=self.brain.bedtime, args=(text,), daemon=True).start()
+            return
         if BYE.search(t):
             self.reply_until = 0
             threading.Thread(target=self.brain.goodbye, args=(text,), daemon=True).start()
@@ -469,7 +548,7 @@ class Ears:
                 out = self.brain.ask(text, reply=reply)
                 while self.voice.pending:
                     time.sleep(0.05)
-                more = [] if out.get("ignored") or self.brain.offers.open or self.voice.hearing else self.brain.wrap_up(out.get("text"))
+                more = [] if out.get("ignored") or out.get("asking") or self.brain.offers.open or self.brain.bed.open or self.brain.controlling or self.voice.hearing else self.brain.wrap_up(out.get("text"))
                 if more:
                     self.voice.speak(more, wait=True)
             except Exception as e:
@@ -478,6 +557,7 @@ class Ears:
                 self.answering -= 1
                 if not self.answering:
                     # talk that wasn't meant for Apollo doesn't buy another 30 seconds
-                    self.reply_until = before if out.get("ignored") else time.time() + REPLY_TIME
+                    # and while it's working the PC, sound from the PC mustn't count as him: he says "Apollo" first
+                    self.reply_until = before if out.get("ignored") else 0 if self.brain.controlling and not out.get("asking") else time.time() + REPLY_TIME
 
         threading.Thread(target=go, daemon=True).start()

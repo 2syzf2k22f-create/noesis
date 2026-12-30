@@ -885,6 +885,7 @@ export const DEFAULT_SPECS: Record<string, PageSpec> = {
     blocks: [
       { type: "spotify", title: "Music", span: 6 },
       { type: "pc_rules", title: "PC permissions", span: 6 },
+      { type: "pc_control", title: "Apollo using your PC", span: 12 },
       { type: "recurringreminders", title: "Recurring reminders (workouts, study hours)", span: 12 },
       { type: "srsettings", title: "Spaced repetition", span: 12 },
       { type: "desksettings", title: "Phone notifications, scheduled PC tasks and watched folders", span: 12 },

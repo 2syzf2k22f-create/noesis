@@ -1,7 +1,7 @@
 // Storage behind Apollo. Supabase in production; a JSON file for local development
 // (both the site and the relay can share it, so the whole loop runs without a database).
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync, rmdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -81,6 +81,12 @@ export class FileStore implements Store {
     writeFileSync(tmp, JSON.stringify(db));
     renameSync(tmp, this.path);
   }
+  /** One change at a time, even with the site and two relays sharing the file (tests). */
+  private alone<T>(f: () => T): T {
+    const lock = `${this.path}.lock`, until = Date.now() + 2000;
+    for (;;) { try { mkdirSync(lock); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() > until) break; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3); } }
+    try { return f(); } finally { try { rmdirSync(lock); } catch { /* already gone */ } }
+  }
 
   async get(table: string, id: string) {
     return this.read()[table]?.find((r) => r.id === id) ?? null;
@@ -92,31 +98,38 @@ export class FileStore implements Store {
     return (this.read()[table] ?? []).filter((r) => matches(r, o)).length;
   }
   async insert(table: string, row: Partial<Row>) {
-    const db = this.read();
-    const r = withDefaults(table, row);
-    db[table] = [...(db[table] ?? []).filter((x) => x.id !== r.id), r];
-    this.write(db);
-    return r;
+    return this.alone(() => {
+      const db = this.read();
+      const r = withDefaults(table, row);
+      db[table] = [...(db[table] ?? []).filter((x) => x.id !== r.id), r];
+      this.write(db);
+      return r;
+    });
   }
   async update(table: string, id: string, patch: Partial<Row>) {
-    const db = this.read();
-    const list = db[table] ?? [];
-    const i = list.findIndex((r) => r.id === id);
-    if (i < 0) return null;
-    list[i] = { ...list[i], ...patch, id };
-    db[table] = list;
-    this.write(db);
-    return list[i];
+    return this.alone(() => {
+      const db = this.read();
+      const list = db[table] ?? [];
+      const i = list.findIndex((r) => r.id === id);
+      if (i < 0) return null;
+      list[i] = { ...list[i], ...patch, id };
+      db[table] = list;
+      this.write(db);
+      return list[i];
+    });
   }
   async updateIf(table: string, id: string, status: string, patch: Partial<Row>) {
     return this.read()[table]?.find((r) => r.id === id)?.status === status ? this.update(table, id, patch) : null;
   }
   async remove(table: string, id: string) {
-    const db = this.read();
-    db[table] = (db[table] ?? []).filter((r) => r.id !== id);
-    this.write(db);
+    this.alone(() => {
+      const db = this.read();
+      db[table] = (db[table] ?? []).filter((r) => r.id !== id);
+      this.write(db);
+    });
   }
   async claimNextJob(o: { kinds?: string[]; notKinds?: string[] } = {}) {
+    return this.alone(() => {
     const db = this.read();
     const t = nowIso();
     const job = (db.jobs ?? [])
@@ -127,5 +140,6 @@ export class FileStore implements Store {
     Object.assign(job, { status: "running", started_at: t, error: null });
     this.write(db);
     return job;
+    });
   }
 }

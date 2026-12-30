@@ -71,6 +71,63 @@ export function PcRulesBlock() {
   );
 }
 
+type Control = { settings: { ok: "ask" | "always" | "off"; model: "haiku" | "sonnet"; home: string[]; auto_update: boolean }; sites: { name: string; site: string; notes: string; at: string }[]; pc: { on: boolean; updated: boolean; line: boolean; host: string | null; can_wake: boolean; health: Record<string, Part> | null; updates: { behind: number; problem: string } | null } };
+type Part = { ok?: boolean; error?: string; session?: number; open?: boolean; control?: boolean; adapters?: { what?: string; wifi?: boolean; wake?: string }[] };
+/** What the PC found when it tried each part after starting, in words that say what to do about it. */
+function pcTrouble(h: Record<string, Part> | null): string[] {
+  if (!h) return [];
+  const out: string[] = [], nets = h.network?.adapters ?? [], wired = nets.filter((a) => !a.wifi);
+  if (h.hands?.ok === false) out.push(`The part that works Windows apps didn't start: ${h.hands.error ?? "no reason given"}`);
+  else if (h.hands?.session === 0) out.push("The helper is started before you sign in to Windows, so it can use your browser but not apps. In Task Scheduler, open its task and pick “Run only when user is logged on”.");
+  if (h.browser?.open && !h.browser.control) out.push("Apollo Browser needs its update before it can be controlled.");
+  if (h.claude?.ok === false) out.push(`Claude didn't answer on the PC: ${h.claude.error ?? "no reason given"}`);
+  if (h.network?.ok && nets.length > 0 && !nets.some((a) => a.wake === "Enabled")) out.push(wired.length ? "Apollo can't wake this PC yet: in Device Manager, open your network adapter, then under Power Management tick “Allow this device to wake the computer” (and Wake on Magic Packet under Advanced)." : "This PC is on Wi-Fi, and most can only be woken through a network cable.");
+  return out;
+}
+/** Apollo in control of his PC: when it may start, how it thinks, what "I'm home" opens, and what it's learnt about sites. */
+export function PcControlBlock() {
+  const [c, setC] = useState<Control | null>(null), [home, setHome] = useState<string | null>(null), [note, setNote] = useState("");
+  const load = () => fetch("/api/control").then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setC(j); }).catch(() => {});
+  useEffect(() => { void load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, []);
+  if (!c) return <div className="label">Loading…</div>;
+  const set = async (x: object) => { const j = await post("/api/control", { set: x }); if (j?.settings) setC(j); };
+  const pill = (on: boolean, label: string, x: object, title?: string) => <button className="pill" data-active={on} title={title} onClick={() => void set(x)}>{label}</button>;
+  const pc = c.pc, behind = pc.updates?.behind ?? 0;
+  const update = async () => { setNote("Updating…"); const j = await post("/api/control", { do: "update" }); setNote(j?.error ?? "Your PC helper is updating. It'll be back in a few seconds."); setTimeout(() => { void load(); setNote(""); }, 12_000); };
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <div className={u.row} style={{ alignItems: "center" }}><span className="label" style={{ minWidth: 215 }}>When I ask for something on my PC</span><span className={u.row} style={{ flexWrap: "nowrap" }}>{pill(c.settings.ok === "ask", "Ask me first", { ok: "ask" })}{pill(c.settings.ok === "always", "Just do it", { ok: "always" })}{pill(c.settings.ok === "off", "Off", { ok: "off" })}</span></div>
+      <small className="label">Whichever you pick, it still stops and asks before paying, sending or posting, deleting, installing, or signing in, and it never types passwords or card numbers. Stop it with Esc, the Stop button, &ldquo;Apollo, stop&rdquo;, or by using the page yourself.</small>
+      <div className={u.row} style={{ alignItems: "center" }}><span className="label" style={{ minWidth: 215 }}>How it works things out</span><span className={u.row} style={{ flexWrap: "nowrap" }}>{pill(c.settings.model === "haiku", "Fast", { model: "haiku" }, "Haiku: quickest. Hands over to Sonnet by itself if it gets stuck.")}{pill(c.settings.model === "sonnet", "Careful", { model: "sonnet" }, "Sonnet from the start: slower, better at fiddly jobs.")}</span></div>
+      <div className={u.row} style={{ alignItems: "center" }}><span className="label" style={{ minWidth: 215 }}>&ldquo;I&rsquo;m home&rdquo; opens</span>
+        <input value={home ?? c.settings.home.join(", ")} onChange={(e) => setHome(e.target.value)} aria-label="What I'm home opens" style={{ flex: 1, minWidth: 180, height: 30, padding: "0 10px", borderRadius: 8, background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)" }} />
+        {home !== null && <button className="pill" data-active onClick={() => { void set({ home: home.split(",") }); setHome(null); }}>Save</button>}
+      </div>
+      <div className={u.row} style={{ alignItems: "center" }}>
+        <span style={{ color: pc.on && pc.updated ? "var(--good)" : "var(--text-dim)" }}>● {!pc.on ? "Your PC is off or its helper isn't running" : !pc.updated ? "Your PC helper needs updating by hand once" : pc.line ? "PC connected directly to Apollo" : "PC connected through the internet (a bit slower)"}</span>
+        {pc.on && pc.updated && behind > 0 && <button className="pill" data-active onClick={() => void update()}>Update it now</button>}
+        {pc.on && pc.updated && <label className="label" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={c.settings.auto_update} onChange={(e) => void set({ auto_update: e.target.checked })} /> Keep it up to date by itself</label>}
+        <small className="label">{note || (pc.updates?.problem ? `Last update didn't work: ${pc.updates.problem}` : "")}</small>
+      </div>
+      {pc.on && !pc.updated && <small className="label">In PowerShell: <code>cd C:\noesis</code>, then <code>git pull</code>, then <code>npm install</code>, then restart the PC.</small>}
+      {pc.on && pc.updated && pcTrouble(pc.health).map((t) => <small key={t} className="label" style={{ color: "var(--warn, var(--text-dim))" }}>{t}</small>)}
+      {c.sites.length > 0 && (
+        <details>
+          <summary className="label" style={{ cursor: "pointer" }}>Sites it has learnt ({c.sites.length})</summary>
+          <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0, display: "grid", gap: 6 }}>
+            {c.sites.map((x) => (
+              <li key={x.name} className={u.row} style={{ padding: "8px 10px", borderRadius: 8, background: "var(--surface)" }}>
+                <div style={{ flex: 1, minWidth: 0 }}><b>{x.name}</b> <small className="label">{x.site.replace(/^https?:\/\//, "")}</small>{x.notes && <div className="label">{x.notes}</div>}</div>
+                <button className="pill" onClick={async () => { const j = await post("/api/control", { forget: x.name }); if (j?.settings) setC(j); }}>Forget</button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 type RRule = { id?: string; kind: string; label: string; weekday: number; start: string; end_time?: string | null; lead_minutes: number; link?: string | null; active: boolean; scheduled?: number; next?: string | null };
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /** Recurring reminders (workouts, study hours): kept 28 days ahead automatically. */

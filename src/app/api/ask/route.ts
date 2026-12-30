@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   for (const f of files) await s.insert("files", { name: f.name, mime: f.kind, size_bytes: f.text.length, content: f.text, source: "chat" }).catch(() => null);
   const job = await s.insert("jobs", {
     kind: "apollo", status: "queued", conversation_id: convId,
-    input: { conversation_id: convId, text, model_pref: model, context: typeof body.context === "string" ? body.context.slice(0, 12000) : null, message_id: msg.id, speaker: body.speaker === true, mode: isMode(body.mode) ? body.mode : "chat", images, files, screen: typeof body.screen === "string" ? body.screen.slice(0, 10000) : null },
+    input: { conversation_id: convId, text, model_pref: model, context: typeof body.context === "string" ? body.context.slice(0, 12000) : null, message_id: msg.id, ...(space ?? thread ? { room: space ?? thread } : {}), speaker: body.speaker === true, mode: isMode(body.mode) ? body.mode : "chat", images, files, screen: typeof body.screen === "string" ? body.screen.slice(0, 10000) : null },
     ui_actions: [], output: null,
   });
   await s.update("conversations", convId, { updated_at: nowIso() });

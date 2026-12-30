@@ -9,8 +9,12 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { nowIso, type Row, type Store } from "../src/core/store";
 import { getHabits } from "../src/core/learned";
+import { dayView } from "../src/core/day";
 import { isRoutine } from "../src/core/routines";
+import { todayUk } from "../src/core/schoolWeek";
 import { forget, loaded, prepare } from "./ahead.mts";
+import { noteSink } from "./control/chat.mts";
+import type { Control, Sink } from "./control/remote.mts";
 import { getVoiceStats, logVoice, type Engine } from "../src/core/voiceUsage";
 
 export const RELAY_PORT = Number(process.env.VOICE_RELAY_PORT ?? 4517);
@@ -39,7 +43,7 @@ async function voiceChat(s: Store, text: string | null) {
   return s.insert("conversations", { title: `🔊 ${text.length > 44 ? `${text.slice(0, 43)}…` : text}`, pinned: false, deleted_at: null, updated_at: nowIso() });
 }
 
-export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, log: (...a: unknown[]) => void, nextId: () => string | undefined = () => undefined, build: (s: Store, convId: string) => Promise<unknown> = async () => {}, ended: (convId: string, since: string) => void = () => {}) {
+export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, log: (...a: unknown[]) => void, nextId: () => string | undefined = () => undefined, build: (s: Store, convId: string) => Promise<unknown> = async () => {}, ended: (convId: string, since: string) => void = () => {}, control: Control | null = null, pcTool: ((b: { tool: string; args: unknown; job_id: string | null; actor: string }) => Promise<unknown>) | null = null) {
   if (token().length < 24) return null;
   const want = Buffer.from(token());
   let asking: Promise<void> = Promise.resolve(), busy = 0;
@@ -65,12 +69,30 @@ export function startVoiceLine(store: Store, run: (job: Row) => Promise<void>, l
         for (const i of (b.items ?? []).slice(0, 200)) await logVoice(store, { id: i.id, at: i.at, engine: (["hd", "neural", "backup"].includes(i.engine) ? i.engine : "neural") as Engine, voice: i.voice, chars: Number(i.chars) || 0, seconds: Number(i.seconds) || undefined, source: "pi", preview: i.preview });
         return json(200, { ok: true });
       }
-      if (req.method === "POST" && req.url === "/prepare") { getReady(); return json(200, { ok: true }); }
+      if (req.method === "GET" && req.url === "/bedtime") return json(200, await bedtime(store, control));
+      if (req.method === "POST" && req.url === "/prepare") { getReady(); control?.pc.tell({ do: "warm" }); return json(200, { ok: true }); }
+      // "Apollo, stop" while it's in control of the PC, and Apollo's own tool for starting a session
+      if (req.method === "POST" && req.url === "/control") {
+        if (!control) return json(200, { error: "PC control isn't running" });
+        if (b.do === "stop") return json(200, { stopped: control.halt() });
+        const job = b.job_id ? await store.get("jobs", String(b.job_id)).catch(() => null) : null, typed = job && job.input?.source !== "voice" ? String(job.input?.conversation_id ?? "") : "";
+        const sink = typed ? noteSink(store, typed, job!.input?.speaker === true ? aloud(store) : null) : voiceSink(store, job?.input?.conversation_id ?? (await voiceChat(store, null))?.id ?? null);
+        if (b.do === "start") return json(200, await control.fromApollo(String(b.goal ?? "").slice(0, 2000), b.here === true, sink, b.sure !== false));
+        if (b.do === "power" && ["wake", "sleep", "lock", "off", "restart"].includes(b.how)) return json(200, await control.power(b.how));
+        return json(400, { error: "bad request" });
+      }
+      // one of the PC tools, over the direct line instead of through the database
+      if (req.method === "POST" && req.url === "/pc") {
+        if (!pcTool || !control?.pc.line?.open) return json(503, { error: "no direct line" });
+        // approval cards can take minutes: a space now and then keeps the request open
+        res.writeHead(200, { "content-type": "application/json" }); const beat = setInterval(() => res.write(" "), 20_000), end = (o: object) => { clearInterval(beat); res.end(JSON.stringify(o)); };
+        try { return end({ result: (await pcTool({ tool: String(b.tool), args: b.args ?? {}, job_id: b.job_id ?? null, actor: String(b.actor ?? "apollo") })) ?? null }); } catch (e) { return end({ error: (e as Error).message }); }
+      }
       if (req.method === "POST" && req.url === "/ask") {
         const text = String(b.text ?? "").trim().slice(0, 4000);
         if (!text) return json(400, { error: "empty" });
         busy++;
-        const mine = asking.then(() => ask(store, run, text, res, log, nextId(), b.reply === true, b.leaving === true, later, { ...(isRoutine(b.routine) ? { routine: b.routine, extra: b.extra ?? null } : {}), ...(typeof b.just_said === "string" ? { just_said: b.just_said.slice(0, 600) } : {}) })); // one question at a time
+        const mine = asking.then(() => ask(store, run, text, res, log, nextId(), b.reply === true, b.leaving === true, later, control, { ...(isRoutine(b.routine) ? { routine: b.routine, extra: b.extra ?? null } : {}), ...(typeof b.just_said === "string" ? { just_said: b.just_said.slice(0, 600) } : {}) })); // one question at a time
         asking = mine.catch(() => {}).then(() => { busy--; forget(); getReady(); }); // ready for his next one, with this chat in it
         return void (await mine);
       }
@@ -112,7 +134,7 @@ export async function settleCard(s: Store, convId: string, text: string): Promis
   return "Okay, on it.";
 }
 
-async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID(), reply = false, leaving = false, later: (convId: string) => void = () => {}, more: { routine?: string; extra?: unknown; just_said?: string } = {}) {
+async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res: ServerResponse, log: (...a: unknown[]) => void, jobId: string = randomUUID(), reply = false, leaving = false, later: (convId: string) => void = () => {}, control: Control | null = null, more: { routine?: string; extra?: unknown; just_said?: string } = {}) {
   const send = (o: unknown) => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(o)}\n`); };
   res.writeHead(200, { "content-type": "application/x-ndjson" });
   const s2 = loaded(s);
@@ -123,6 +145,22 @@ async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res
   }
   const conv = (await voiceChat(s2, text))!;
   later(conv.id);
+  // something for his PC: understood here in a moment, without waiting for Claude
+  if (control && !more.routine) {
+    const h = await control.hear(text, voiceSink(s, conv.id), { context: () => justSaid(s, conv.id, text) });
+    if (h?.routine) {
+      if (h.say) send({ text: `${h.say} ` }); // heard at once, while the rest is written
+      more = { routine: h.routine, extra: { ...(more.extra as object ?? {}), ...h.extra, ...(h.say ? { already_said: h.say } : {}), ...(h.routine === "bed" ? { alarms_and_timers: await speaker("/timer", { list: true }) } : {}) } };
+    }
+    else if (h) {
+      send({ done: true, text: h.say, ...(control.asking() ? { asking: true } : {}) });
+      res.end();
+      await s.insert("messages", { conversation_id: conv.id, role: "user", content: text }).catch(() => null);
+      if (h.say) await s.insert("messages", { conversation_id: conv.id, role: "assistant", content: h.say }).catch(() => null);
+      await s.update("conversations", conv.id, { updated_at: nowIso() }).catch(() => null);
+      return;
+    }
+  }
   const settled = more.routine || more.just_said ? null : await settleCard(s, conv.id, text); // his "yes" was to something else
   if (settled) {
     await s.insert("messages", { conversation_id: conv.id, role: "user", content: text });
@@ -154,6 +192,26 @@ async function ask(s: Store, run: (job: Row) => Promise<void>, text: string, res
   if (end?.status === "done") return finish({ done: true, text: end.output?.text ?? "" });
   log("voice question failed:", end?.error);
   finish({ error: end?.output?.rate_limited ? "limit" : "failed", retry_at: end?.output?.retry_at ?? null });
+}
+/** What the speaker needs for "good night": tomorrow, anything due, and whether his PC is still on. */
+async function bedtime(s: Store, control: Control | null) {
+  const late = Number(new Date().toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit" })) < 5, day = late ? todayUk() : new Date(Date.parse(`${todayUk()}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const [habits, facts, v, pc] = await Promise.all([getHabits(s).catch(() => []), s.list("profile_facts", { limit: 60 }).catch(() => [] as Row[]), dayView(s, day).catch(() => null), control?.pc.online().catch(() => false) ?? false]);
+  const weekend = [0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay()), md = day.slice(5), holidays = v?.school_term.startsWith("no") || (v?.school_term.startsWith("unknown") && (md >= "12-20" || md <= "01-04" || (md >= "07-25" && md <= "08-31")));
+  const school = !weekend && !holidays && !!v?.timetable.length;
+  return { taught: habits.some((h) => NIGHT_HABIT.test(h.text)) || facts.some((f) => NIGHT_HABIT.test(`${f.key} ${f.value}`)), pc_on: pc, school, first: school ? { what: String(v!.timetable[0].what), at: String(v!.timetable[0].start ?? "").slice(0, 5) } : null, due: (v?.homework_due ?? []).slice(0, 4).map((h) => ({ title: String(h.title), subject: h.subject ? String(h.subject) : "" })), tests: (v?.tests ?? []).slice(0, 2).map((t) => String(t.title)) };
+}
+const NIGHT_HABIT = /\b(?:good ?night|bed ?time|(?:going|go) to (?:bed|sleep)|say(?:s|ing)? (?:good )?night)\b/i;
+/** What a control session says goes out on the speaker, and he can answer it straight back. */
+export const voiceSink = (s: Store, convId: string | null): Sink => {
+  const out = (t: string) => { if (!t) return; aloud(s, true)?.end(t); if (convId) void s.insert("messages", { conversation_id: convId, role: "assistant", content: t }).then(() => s.update("conversations", convId, { updated_at: nowIso() })).catch(() => null); };
+  return { kind: "voice", step: () => {}, say: (t) => { void speaker("/say", { text: t }); }, ask: out, end: out };
+};
+/** Only when what he said leans on what came before ("open that", "the second one"). */
+export async function justSaid(s: Store, convId: string, text: string) {
+  if (!/\b(?:it|that|those|them|there|this|these|one|ones|same|again)\b/i.test(text)) return "";
+  const m = await s.list("messages", { eq: { conversation_id: convId }, order: { col: "created_at", asc: false }, limit: 3 });
+  return m.filter((x) => String(x.content).trim() !== text.trim()).slice(0, 2).reverse().map((x) => `${x.role === "user" ? "Reg" : "You"}: ${String(x.content).slice(0, 300)}`).join(" / ");
 }
 const BYE_HABIT = /\b(?:bye|goodbye|good ?night|night|leav\w*|sign(?:ing)? off|see you|end (?:of )?(?:the|a|our) (?:chat|conversation))\b/i;
 

@@ -52,3 +52,6 @@ relay.log
 run-relay.cmd
 # hidden school browser sign-in (relay)
 .relay-browser/
+
+# python
+__pycache__/
