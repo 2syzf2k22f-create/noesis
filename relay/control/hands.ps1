@@ -182,6 +182,7 @@ function Info($e) { $c = $e.Current; $k = $kinds[$c.ControlType.Id]; @{ kind = [
 # ---- Apple Music, by the names Apple gives its own buttons. Nothing here needs the window in front or the mouse.
 function Any-Id($root, $id) { $root.FindFirst($TS::Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, $id)) }
 function Of-Type($root, $type) { $root.FindAll($TS::Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, $CT::$type)) }
+function Letters($s) { ([string]$s).ToLower() -replace '[^\p{L}\p{N}]+', '' }
 function Do-It($e) { try { $e.GetCurrentPattern($P.invoke).Invoke() } catch [System.Windows.Automation.ElementNotAvailableException] {} }
 function Am-Window { foreach ($w in @(Tops | Where-Object { $_.app -eq 'AppleMusic' })) { $h = [IntPtr][long]$w.h; try { $e = $AE::FromHandle($h); if ((Any-Id $e 'TransportBar') -or (Any-Id $e 'NavView')) { $script:amh = $h; return $e } } catch {} }; $null }
 function Am-Root { if ($script:amh -and $API::IsWindow($script:amh)) { try { return $AE::FromHandle($script:amh) } catch {} }; $e = Am-Window; if (-not $e) { throw 'AM_CLOSED' }; $e }
@@ -305,7 +306,7 @@ $cmds = @{
     if (-not $box) { $b = Any-Id $root 'Search_Button'; if (-not $b) { throw 'AM_NOBOX' }; Do-It $b; $box = Until 3000 { @(Of-Type (Am-Root) 'Edit')[0] }; if (-not $box) { throw 'AM_NOBOX' } }
     $box.GetCurrentPattern($P.value).SetValue($q); $up = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($box); $how = 'search'
     try { $up.GetCurrentPattern($P.invoke).Invoke() } catch { $how = 'enter'; if (-not (Front $script:amh)) { throw 'BEHIND' }; $box.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
-    $st = Until 9000 { $x = Any-Id $root 'SearchPageStatus'; if ($x -and $x.Current.Name -and $x.Current.Name.ToLower().Contains($q.ToLower())) { $x } }; if (-not $st) { throw 'AM_NOPAGE' }
+    $st = Until 9000 { $x = Any-Id $root 'SearchPageStatus'; if ($x -and $x.Current.Name -and (Letters $x.Current.Name).Contains((Letters $q))) { $x } }; if (-not $st) { throw 'AM_NOPAGE' }
     $lib = Any-Id $root 'SearchAppleMusic'; if ($lib) { try { $tg = $lib.GetCurrentPattern($P.toggle); if ($tg.Current.ToggleState -eq 'Off') { $tg.Toggle(); Start-Sleep -Milliseconds 400; $how += '+catalogue' } } catch {} }
     $sec = [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, 'ListViewItem'); $card = [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, 'GridViewItem')
     $found = Until 8000 { $o = New-Object System.Collections.ArrayList; foreach ($s in $root.FindAll($TS::Descendants, $sec)) { $sn = $s.Current.Name; if ($sn -match '^(Top Results|Songs|Artists|Albums|Playlists)$') { foreach ($c in $s.FindAll($TS::Descendants, $card)) { [void]$o.Add(@{ sec = $sn; e = $c; name = (Clean $c.Current.Name 200) }) } } }; if ($o.Count) { , $o } }
@@ -316,6 +317,14 @@ $cmds = @{
     if ($btn -is [string]) { return @{ notice = $true } }; if (-not $btn) { return @{ none = $true } }; $script:amPlay = $btn
     $script:amTracks = @(); if ($r.tracks) { $script:amTracks = @(Until 2500 { $l = @(Of-Type $root 'ListItem' | Where-Object { $_.Current.Name -match '^Track \d+' }); if ($l.Count) { , $l } }) | ForEach-Object { $_ } }
     @{ play = $true; tracks = @($script:amTracks | ForEach-Object { (Clean $_.Current.Name 200) }) } }
+  # a song's own menu has Play "its name" in it: pressing the row itself only chooses it
+  am_song = { param($r) $row = $null; if ($null -ne $r.track) { $row = @($script:amTracks)[[int]$r.track] } else { $row = $script:am[[int]$r.i].e }; if (-not $row) { throw 'GONE' }
+    try { $row.GetCurrentPattern($P.item).ScrollIntoView(); Start-Sleep -Milliseconds 90 } catch {}
+    $more = Until 1500 { @(Of-Type $row 'Button' | Where-Object { $_.Current.Name -eq 'More' })[0] }; if (-not $more) { return @{ none = 'more' } }; Do-It $more
+    $it = Until 2500 { foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $row.Current.ProcessId))) { foreach ($m in (Of-Type $w 'MenuItem')) { if ($m.Current.Name -match '^Play\s*["\u201c\u2018'']') { return $m } } } }
+    if (-not $it) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); return @{ none = 'menu' } }; $n = Clean $it.Current.Name 200; Do-It $it; @{ pressed = $n } }
+  am_front = { @{ h = $API::GetForegroundWindow().ToInt64() } }
+  am_back = { param($r) $h = [IntPtr][long]$r.h; if ($h -ne [IntPtr]::Zero -and $API::IsWindow($h) -and $h -ne $script:amh -and $API::GetForegroundWindow() -ne $h) { @{ back = (Front $h) } } else { @{ back = $false } } }
   am_press = { param($r) $root = Am-Root; $e = $null
     if ($null -ne $r.track) { $e = @($script:amTracks)[[int]$r.track]; try { $e.GetCurrentPattern($P.item).ScrollIntoView(); Start-Sleep -Milliseconds 60 } catch {} } elseif ($r.shuffle) { $e = Any-Id $root 'ShuffleButtonElement' }
     if (-not $e) { $e = $script:amPlay }; if (-not $e) { throw 'GONE' }; Do-It $e; @{ ok = $true } }

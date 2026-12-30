@@ -64,10 +64,10 @@ export class Music {
   private async go(w: Want): Promise<Played> {
     const t0 = Date.now(), trace: string[] = [], mark = (s: string) => trace.push(`${Date.now() - t0}ms ${s}`.slice(0, 400)), end = (o: Omit<Played, "ms" | "trace">): Played => ({ ...o, ms: Date.now() - t0, trace });
     if (!Hands.available()) return end({ ok: false, why: "That only works on your Windows PC." });
-    const h = this.hands; let hidden = false, what = "";
+    const h = this.hands; let hidden = false, what = "", front = 0;
     try {
       await h.start(); const before = await this.now().catch((e) => { mark(`now: ${(e as Error).message}`); return null; });
-      const o = await h.do<{ fresh: boolean; min: boolean }>("am_open", {}, 45_000); hidden = o.min; mark(`open${o.fresh ? " (was closed)" : ""}${o.min ? " (was minimised)" : ""}`);
+      front = (await h.do<{ h: number }>("am_front").catch(() => ({ h: 0 }))).h; const o = await h.do<{ fresh: boolean; min: boolean }>("am_open", {}, 45_000); hidden = o.min; mark(`open${o.fresh ? " (was closed)" : ""}${o.min ? " (was minimised)" : ""}`);
       let done = false;
       if (w.mine || w.kind === "playlist") {
         const { lists } = await h.do<{ lists: string[] }>("am_lists", {}, 9000), q = plain(w.q), at = lists.map(plain), i = [at.indexOf(q), at.findIndex((n) => n.startsWith(q)), at.findIndex((n) => ` ${n} `.includes(` ${q} `))].find((n) => n >= 0) ?? -1; mark(`${lists.length} playlists of his, ${i < 0 ? "none" : lists[i]}`);
@@ -78,12 +78,19 @@ export class Music {
         const ask = w.q.replace(/ by /i, " "), r = await h.do<{ how: string; items: Item[] }>("am_search", { q: ask }, 25_000); mark(`${r.how}: ${r.items.slice(0, 9).map((x) => x.name).join(" | ")}`);
         const c = choose(w, r.items); if (!c) return end({ ok: false, why: `I couldn't find ${w.q} on Apple Music.` });
         what = c.kind === "artist" || !c.by ? c.title : `${c.title} by ${c.by}`; mark(`picked ${c.kind} ${what} (${c.points})`);
+        // the same song in the Songs row can be played from there, without opening its album
+        const row = c.kind === "song" ? r.items.findIndex((x) => x.sec === "Songs" && plain(x.name.replace(/\s+Explicit(?=\s|$)/g, "")) === plain(`${c.title} ${c.by}`)) : -1;
+        const quick = row >= 0 ? await h.do<{ pressed?: string; none?: string }>("am_song", { i: row }, 9000) : null; if (row >= 0) mark(`from its row: ${quick?.pressed ?? `no ${quick?.none}`}`);
+        if (!quick?.pressed) {
         const page = await h.do<{ play?: boolean; none?: boolean; notice?: boolean; tracks?: string[] }>("am_go", { i: c.i, tracks: c.kind === "song" }, 15_000); if (page.notice) return end({ ok: false, what, why: NOTICE });
         const track = c.kind === "song" ? trackOf(c.title, page.tracks ?? []) : -1; mark(`page: ${page.play ? "play" : "no play button"}, ${page.tracks?.length ?? 0} tracks${c.kind === "song" ? `, song is ${track + 1}` : ""}`);
         if (page.none) return end({ ok: false, what, why: `I found ${what}, but couldn't open it.` });
         if (c.kind === "song" && track < 0) return end({ ok: false, what, why: `I found ${what}, but not where to press play on it.` });
-        await h.do("am_press", track >= 0 ? { track } : { shuffle: !!w.shuffle }); mark("pressed");
+        if (track >= 0) { const s = await h.do<{ pressed?: string; none?: string }>("am_song", { track }, 9000); mark(`from the album: ${s.pressed ?? `no ${s.none}`}`); if (!s.pressed) return end({ ok: false, what, why: `I found ${what}, but its play button wasn't there.` }); }
+        else { await h.do("am_press", { shuffle: !!w.shuffle }); mark("pressed"); }
+        }
       }
+      if (front) await h.do("am_back", { h: front }).catch(() => {});
       // Windows knows what's really playing
       for (const until = Date.now() + 9000; Date.now() < until;) {
         await sleep(200); const n = await this.now().catch(() => null);
@@ -93,7 +100,7 @@ export class Music {
       const s = await h.do<{ button: string; enabled: boolean }>("am_state").catch(() => null); mark(`not playing: button ${s?.button} ${s?.enabled}`);
       return end({ ok: false, what, why: `I pressed play on ${what}, but nothing started.` });
     } catch (e) { const m = (e as Error).message; mark(`stopped: ${m}`); return end({ ok: false, what, why: Object.entries(WHY).find(([k]) => m.includes(k))?.[1] ?? "Something went wrong with Apple Music." }); }
-    finally { if (hidden) await h.do("am_hide").catch(() => {}); }
+    finally { if (hidden) await h.do("am_hide").catch(() => {}); if (front) await h.do("am_back", { h: front }).catch(() => {}); }
   }
 }
 let one: Music | null = null;

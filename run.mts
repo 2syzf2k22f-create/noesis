@@ -8,8 +8,9 @@ const go = async (n: string, w: Want) => { const np = (await wins()).find((x) =>
   // Apple's pop-up: closed with its own X, nothing accepted
   for (const x of await wins()) if (x.app === "AppleMusic") console.log("    window", x.title, x.min); execFileSync("powershell.exe", ["-NoProfile", "-File", "shut.ps1"]); };
 console.log("now", JSON.stringify(await m.now().catch((e) => String(e))), JSON.stringify(await m.press("pause").catch((e) => String(e))));
-await go("artist", { q: "Katy Perry" }); await go("song", { q: "firework by katy perry" }); await go("song2", { q: "bohemian rhapsody" }); await go("album", { q: "the dark side of the moon", kind: "album" }); await go("playlist", { q: "today's hits", kind: "playlist", shuffle: true }); await go("nonsense", { q: "zxqv blorptang fnord" });
-const am = (await wins()).find((x) => x.app === "AppleMusic"); if (am) { await h.do("arrange", { h: am.h, how: "min" }); await new Promise((r) => setTimeout(r, 1500)); } await go("minimised", { q: "Roar Katy Perry" }); console.log(JSON.stringify((await wins()).map((x) => [x.app, x.min])));
+const tpl = () => wins().then((w) => w.filter((x) => x.app === "AppleMusic").sort((a, b) => Number(/popup/i.test(a.title)) - Number(/popup/i.test(b.title)))[0]);
+await go("artist", { q: "Katy Perry" }); await go("song", { q: "firework by katy perry" }); await go("song2", { q: "bohemian rhapsody" }); await go("album", { q: "the dark side of the moon", kind: "album" }); await go("playlist", { q: "today's hits", kind: "playlist", shuffle: true }); await go("rare song", { q: "pearl by katy perry" }); await go("nonsense", { q: "zxqv blorptang fnord" });
+const am = await tpl(); if (am) { await h.do("arrange", { h: am.h, how: "min" }); await new Promise((r) => setTimeout(r, 1500)); } await go("minimised", { q: "Roar Katy Perry" }); console.log(JSON.stringify((await wins()).map((x) => [x.app, x.min])));
 await go("mine", { q: "gym", kind: "playlist", mine: true });
 execFileSync("powershell.exe", ["-NoProfile", "-Command", "Stop-Process -Name AppleMusic -Force"]); await new Promise((r) => setTimeout(r, 2000)); await go("closed", { q: "Shape of You" });
 process.exit(0);
