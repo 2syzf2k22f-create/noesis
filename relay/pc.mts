@@ -222,8 +222,7 @@ $root = $AE::FromHandle($p.MainWindowHandle)
 function All($c) { $root.FindAll($TS::Descendants, $c) }
 $any = [System.Windows.Automation.Condition]::TrueCondition
 function Names { $seen=@{}; foreach ($e in (All $any)) { try { $n=$e.Current.Name; if ($n -and $n.Trim().Length -gt 1 -and -not $seen.ContainsKey($n)) { $seen[$n]=1; $n.Trim() } } catch {} } }
-function Press($e) { Act $e $true }
-}`;
+function Press($e) { Act $e $true }`;
 
 /** Search the Apple Music app and play the best match for `query`. */
 function amPlayScript(query: string, title: string) {
@@ -244,7 +243,7 @@ for ($i = 0; $i -lt 16 -and -not $hit; $i++) {
 }
 if (-not $hit) { throw 'NO_RESULT' }
 $play = $hit.FindAll($TS::Descendants, $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Play' } | Select-Object -First 1
-$how = if ($play) { Press $play } else { Press $hit }
+$how = if ($play) { Act $play $false } else { Press $hit }
 "PLAYED|" + $hit.Current.Name + "|" + $how`;
 }
 /** Open Recently Added (or another section) and read what's listed. */

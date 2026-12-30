@@ -446,21 +446,21 @@ if (-not $hit) { $pl = (All $any) | Where-Object { $_.Current.Name -match '^(All
 if (-not $hit) { throw 'NO_RESULT' }
 Press $hit | Out-Null; Start-Sleep -Seconds 2
 $play = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Play$' } | Select-Object -First 1
-if ($play) { Press $play | Out-Null }
+if ($play) { Act $play $false | Out-Null }
 "PLAYED|" + $hit.Current.Name`,
         shuffle_playlist: `$t = ${n}; $hit = (All $any) | Where-Object { $_.Current.Name -and $_.Current.Name.ToLower().Contains($t.ToLower()) } | Select-Object -First 1
 if (-not $hit) { throw 'NO_RESULT' }
 Press $hit | Out-Null; Start-Sleep -Seconds 2
 $b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Shuffle' } | Select-Object -First 1
-if ($b) { Press $b | Out-Null }
+if ($b) { Act $b $false | Out-Null }
 "PLAYED|" + $hit.Current.Name + " (shuffled)"`,
         play_next: "", play_later: "",
         show_queue: `$q = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match 'Playing Next|Up Next|Queue' } | Select-Object -First 1
 if (-not $q) { throw 'NO_SECTION' }
 Press $q | Out-Null; Start-Sleep -Milliseconds 1200
 "LIST|" + ((Names) -join [char]10)`,
-        shuffle: `$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Shuffle' } | Select-Object -First 1; if (-not $b) { throw 'NO_SECTION' }; Press $b | Out-Null; "OK|shuffle toggled"`,
-        repeat: `$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Repeat' } | Select-Object -First 1; if (-not $b) { throw 'NO_SECTION' }; Press $b | Out-Null; "OK|repeat: " + $b.Current.Name`,
+        shuffle: `$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Shuffle' } | Select-Object -First 1; if (-not $b) { throw 'NO_SECTION' }; Act $b $false | Out-Null; "OK|shuffle toggled"`,
+        repeat: `$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Repeat' } | Select-Object -First 1; if (-not $b) { throw 'NO_SECTION' }; Act $b $false | Out-Null; "OK|repeat: " + $b.Current.Name`,
       }[a.action as "shuffle"];
       let body = script;
       if (a.action === "play_next" || a.action === "play_later") {
