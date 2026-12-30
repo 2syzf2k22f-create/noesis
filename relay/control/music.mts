@@ -61,7 +61,7 @@ export class Music {
   async now() { const r = await this.hands.do<{ now: Now | null; all?: Now[] }>("playing", {}, 9000); return r.now ?? null; }
   /** pause, resume, next, previous: whatever's playing, Apple Music first. */
   async press(how: "pause" | "resume" | "next" | "previous"): Promise<{ ok: boolean; why?: string }> {
-    const r = await this.hands.do<{ ok?: boolean; none?: boolean }>("player", { how }, 9000); if (!r.none) return { ok: r.ok !== false };
+    const r = await this.hands.do<{ ok?: boolean; none?: boolean }>("player", { how }, 9000).catch(() => ({ ok: false, none: true })); if (!r.none) return { ok: r.ok !== false };
     const b = await this.hands.do<{ ok: boolean }>("am_button", { how }, 6000).catch(() => null); return b?.ok ? { ok: true } : { ok: false, why: "Nothing's playing." };
   }
   /** What a search brings up. */
