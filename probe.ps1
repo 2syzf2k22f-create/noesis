@@ -20,15 +20,20 @@ try {
 $AE=[System.Windows.Automation.AutomationElement]; $T=[System.Windows.Automation.Condition]::TrueCondition
 function Root { $p = Get-Process AppleMusic -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; $AE::FromHandle($p.MainWindowHandle) }
 $w=[System.Windows.Automation.TreeWalker]::ControlViewWalker
-function Tree($e,$d,$out) { $c=$e.Current; $pats=($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'PatternIdentifiers.Pattern','' }) -join ','; $q=$c.BoundingRectangle; $out.Add((' ' * $d)+"$($c.ControlType.ProgrammaticName -replace 'ControlType.','') | $($c.Name) | $($c.AutomationId) | $($c.ClassName) | $pats | $([int]$q.X),$([int]$q.Y),$([int]$q.Width)x$([int]$q.Height)"); if ($d -lt 30) { $k=$w.GetFirstChild($e); while ($k) { Tree $k ($d+1) $out; $k=$w.GetNextSibling($k) } } }
+function Tree($e,$d,$out) { $c=$e.Current; $pats=($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'PatternIdentifiers.Pattern','' }) -join ','; $q=$c.BoundingRectangle; $out.Add((' ' * $d)+"$($c.ControlType.ProgrammaticName -replace 'ControlType.','') | $($c.Name) | $($c.AutomationId) | $($c.ClassName) | $pats | $($q.X),$($q.Y),$($q.Width)x$($q.Height)"); if ($d -lt 30) { $k=$w.GetFirstChild($e); while ($k) { Tree $k ($d+1) $out; $k=$w.GetNextSibling($k) } } }
 function Dump($n) { Shot $n; $o=New-Object 'Collections.Generic.List[string]'; Tree (Root) 0 $o; $o | Set-Content "out/$n.txt" -Encoding UTF8; "$n : $($o.Count) things" }
 function Named($n,$ty) { (Root).FindAll('Descendants',$T) | Where-Object { $_.Current.Name -eq $n -and (-not $ty -or $_.Current.ControlType.ProgrammaticName -match $ty) } | Select-Object -First 1 }
 function Hit($n) { $e = Named $n 'Button'; if ($e) { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "pressed $n" } else { "no $n" } }
 $app = Get-StartApps | Where-Object { $_.Name -like 'Apple Music*' } | Select-Object -First 1
 Start-Process ('shell:AppsFolder\' + $app.AppID); Start-Sleep 15
-Hit 'Agree'; Start-Sleep 15; Dump 'b1'
-foreach ($n in 'Continue','Start Listening','Not Now','Get Started','OK','Close') { Hit $n; Start-Sleep 2 }
-Start-Sleep 6; Dump 'b2'
-$ed = (Root).FindAll('Descendants',$T) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit } | Select-Object -First 1
-if ($ed) { "edit: $($ed.Current.Name) $($ed.Current.AutomationId)"; $ed.SetFocus(); try { $ed.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Katy Perry') } catch { "setvalue $_" }; Start-Sleep 3; Dump 'c0'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 10; Dump 'c1' } else { 'no edit' }
+Hit 'Agree'; Start-Sleep 12; Hit 'Start Listening'; Start-Sleep 4; Dump 'b2'
+function Id($n) { (Root).FindFirst('Descendants',(New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty,$n))) }
+function Inv($e) { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+function Edit { (Root).FindFirst('Descendants',(New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit))) }
+function Now2 { try { foreach ($s in $mgr.GetSessions()) { $q = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "NOW $($s.SourceAppUserModelId) | $($q.Title) | $($q.Artist) | $($q.AlbumTitle) | $($s.GetPlaybackInfo().PlaybackStatus)" } } catch { "now fail $_" } }
+function Search($t,$n) { $e = Edit; if (-not $e) { $b = Id 'Search_Button'; if ($b) { Inv $b; Start-Sleep 2; $e = Edit } }; if (-not $e) { Dump "$n-noedit"; return }; "edit [$($e.Current.Name)] [$($e.Current.AutomationId)]"; $e.SetFocus(); try { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($t) } catch { "setvalue $_" }; Start-Sleep 2; Dump "$n-typed"; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 7; Dump "$n-found" }
+Search 'Katy Perry' 'c'
+Search 'Firework Katy Perry' 'd'
+$pb = (Root).FindAll('Descendants',$T) | Where-Object { $_.Current.Name -match '^Play' -and $_.Current.AutomationId -ne 'TransportControl_PlayPauseStop' }; foreach ($x in $pb) { "play thing: $($x.Current.ControlType.ProgrammaticName) $($x.Current.Name) $($x.Current.AutomationId)" }
+Now2
 Stop-Transcript | Out-Null
