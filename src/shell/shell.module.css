@@ -1,0 +1,1135 @@
+.shell {
+  min-height: 100dvh;
+}
+
+/* ---- the orb: centred on home, docked top-left (and still alive) on pages ---- */
+.orbStage {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  top: 44%;
+  width: min(74vh, 98vw);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  transition:
+    left 0.8s cubic-bezier(0.6, 0, 0.2, 1),
+    top 0.8s cubic-bezier(0.6, 0, 0.2, 1),
+    transform 0.8s cubic-bezier(0.6, 0, 0.2, 1);
+  pointer-events: none;
+}
+
+.orbStage[data-docked="true"] {
+  left: 46px;
+  top: 46px;
+  z-index: 20;
+  transform: translate(-50%, -50%) scale(var(--dock-scale, 0.14));
+}
+
+.orb {
+  position: absolute;
+  inset: 0;
+  /* the canvas clears to --bg; the mask hides its square edge */
+  -webkit-mask-image: radial-gradient(circle closest-side, #000 80%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side, #000 80%, transparent 100%);
+}
+
+.orb canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.orb[data-fallback="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 26%;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  background: radial-gradient(circle at 35% 30%, var(--surface-2), transparent 70%);
+}
+
+.orbHome {
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+
+/* ---- home: one message box ---- */
+.commandWrap {
+  position: fixed;
+  z-index: 10;
+  left: 50%;
+  bottom: max(7vh, calc(20px + env(safe-area-inset-bottom)));
+  transform: translateX(-50%);
+  width: min(600px, calc(100vw - 32px));
+  display: grid;
+  gap: 14px;
+}
+
+.reply {
+  margin: 0;
+  text-align: center;
+  font-size: 15.5px;
+  text-wrap: balance;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.4s, transform 0.4s;
+}
+
+.reply[data-show="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+.command {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 22px;
+  border-radius: var(--radius);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+:global(html[data-frame="chamfer"]) .command,
+:global(html[data-frame="square"]) .command,
+:global(html[data-frame="chamfer"]) .mic,
+:global(html[data-frame="square"]) .mic {
+  border-radius: 0;
+}
+
+.command:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.command input,
+.palette input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: none;
+  border: 0;
+  outline: 0;
+  font-size: 15px;
+}
+
+.command input::placeholder,
+.palette input::placeholder {
+  color: var(--text-dim);
+}
+
+.kbd {
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  opacity: 0.7;
+}
+
+.kbd:hover {
+  opacity: 1;
+  color: var(--text);
+}
+
+.mic {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  transition: color 0.2s, background-color 0.2s, box-shadow 0.2s;
+}
+
+.mic:hover {
+  color: var(--text);
+}
+
+.mic[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--glow);
+}
+
+/* ---- shared rows (panels, palette) ---- */
+.list {
+  display: grid;
+  gap: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: left;
+  text-decoration: none;
+  color: inherit;
+  font-size: 13.5px;
+  border-radius: min(var(--radius-sm), 10px);
+}
+
+.row:hover,
+.row[aria-selected="true"] {
+  background: var(--surface-2);
+}
+
+.row svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.row[aria-selected="true"] svg {
+  color: var(--accent);
+}
+
+.row small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.chip {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  display: grid;
+  grid-auto-flow: column;
+  gap: 3px;
+  place-content: center;
+}
+
+.chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pills :global(.pill) {
+  height: 30px;
+  padding: 0 12px;
+}
+
+.empty {
+  display: grid;
+  gap: 8px;
+  padding: 6px 4px;
+  color: var(--text-dim);
+}
+
+.empty :global(.display) {
+  font-size: 34px;
+}
+
+.empty p {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ---- panels around the orb ---- */
+.panel {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: slideIn 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.panel[data-slot="left"] {
+  --from: -28px, 0;
+}
+
+.panel[data-slot="right"] {
+  --from: 28px, 0;
+}
+
+.panel[data-slot="bottom"] {
+  --from: 0, 28px;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    translate: var(--from);
+  }
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 6px 16px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.panelHead:active {
+  cursor: grabbing;
+}
+
+.panelTools {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.panel:hover .panelTools,
+.panel:focus-within .panelTools {
+  opacity: 1;
+}
+
+.panelTools button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  border-radius: 6px;
+}
+
+.panelTools button:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.panelTools button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.panelBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 10px 12px;
+}
+
+.grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+/* ---- command palette ---- */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 14vh 12px 0;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: fade 0.18s both;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.scrim .palette {
+  width: min(600px, 100%);
+  max-height: 64vh;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--bg) 93%, var(--text));
+  overflow: hidden;
+}
+
+.palette input {
+  flex: none;
+  height: 56px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.paletteList {
+  overflow: auto;
+  padding: 6px 8px 10px;
+}
+
+.paletteGroup {
+  padding: 12px 10px 6px;
+}
+
+/* ---- nav: only on pages. Rail or slim top bar, per style ---- */
+.nav {
+  position: fixed;
+  z-index: 15;
+  left: 8px;
+  top: 96px;
+  bottom: 0;
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+}
+
+.navItem {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  text-decoration: none;
+  border-radius: min(var(--radius-sm), 12px);
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.navItem span {
+  display: none;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.navItem:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.navItem[aria-current="page"] {
+  color: var(--accent);
+  background: var(--surface-2);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+.content {
+  position: relative;
+  z-index: 2;
+}
+
+.shell[data-home="false"] .content {
+  padding: 0 0 0 88px;
+}
+
+:global(html[data-nav="top"]) .nav {
+  top: 8px;
+  left: 100px;
+  right: 120px;
+  bottom: auto;
+  width: auto;
+  height: 76px;
+  flex-direction: row;
+  padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:global(html[data-nav="top"]) .navItem {
+  width: auto;
+  height: 36px;
+  padding: 0 11px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+:global(html[data-nav="top"]) .shell[data-home="false"] .content {
+  padding: 88px 0 0;
+}
+
+@media (min-width: 1180px) {
+  :global(html[data-nav="top"]) .navItem span {
+    display: inline;
+  }
+}
+
+/* ---- space pages ---- */
+.space {
+  position: relative;
+  padding: clamp(28px, 6vh, 72px) clamp(20px, 4vw, 64px) clamp(28px, 6vh, 72px) clamp(20px, 4vw, 64px);
+  width: 100%;
+  max-width: 2200px;
+  margin: 0 auto;
+}
+
+.space h1 {
+  margin: 10px 0 12px;
+  font-size: clamp(34px, 4.4vw, 58px);
+  line-height: 1;
+}
+
+.spaceBlurb {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 16px;
+  max-width: 52ch;
+}
+
+.spaceEmpty {
+  margin-top: clamp(32px, 8vh, 80px);
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 24px;
+  align-items: baseline;
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+/* ---- phone ---- */
+@media (max-width: 820px) {
+  .orbStage {
+    top: 42%;
+  }
+
+  .kbd {
+    display: none;
+  }
+
+  /* nav becomes a bottom bar in every style */
+  .nav,
+  :global(html[data-nav="top"]) .nav {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: calc(60px + env(safe-area-inset-bottom));
+    padding: 0 8px env(safe-area-inset-bottom);
+    flex-direction: row;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border);
+  }
+
+  .navItem,
+  :global(html[data-nav="top"]) .navItem {
+    width: 46px;
+    padding: 0;
+    display: grid;
+  }
+
+  .shell[data-home="false"] .content,
+  :global(html[data-nav="top"]) .shell[data-home="false"] .content {
+    padding: 84px 0 76px;
+  }
+
+  /* panels become sheets above the message box */
+  .panel {
+    left: 8px !important;
+    right: 8px;
+    top: auto !important;
+    bottom: 150px;
+    width: auto !important;
+    height: auto !important;
+    max-height: 52vh;
+    --from: 0, 28px !important;
+  }
+
+  .grip {
+    display: none;
+  }
+
+  .panelTools {
+    opacity: 1;
+  }
+}
+
+/* ---- phase 4: reply meta, model, status, chats ---- */
+.reply p {
+  margin: 0;
+  max-height: 30vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.reply[data-tone="error"] p {
+  color: var(--danger);
+}
+
+.reply[data-tone="info"] p {
+  color: var(--text-dim);
+}
+
+.replyMeta {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.replyMeta button {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--accent);
+}
+
+.offline {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-right: -2px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.ghost,
+.model {
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  border-radius: 8px;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.ghost {
+  width: 30px;
+}
+
+.model {
+  padding: 0 8px;
+  font-family: var(--font-mono), monospace;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.ghost:hover,
+.model:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.apollo {
+  display: grid;
+  gap: 18px;
+  padding: 2px 6px 6px;
+  font-size: 13px;
+}
+
+.apollo section {
+  display: grid;
+  gap: 7px;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.kv [data-good="true"] {
+  color: var(--good);
+}
+
+.kv [data-good="false"] {
+  color: var(--danger);
+}
+
+.meter {
+  display: grid;
+  gap: 5px;
+}
+
+.meter i {
+  display: block;
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--chart-1), var(--chart-2)) left / var(--v) 100% no-repeat, var(--surface-2);
+}
+
+.note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.note a,
+.linkBtn {
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.actions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.actions li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.actions li[data-undone="true"] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.actions small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.chats {
+  margin-top: clamp(28px, 6vh, 56px);
+  display: grid;
+  gap: 18px;
+}
+
+.chatsBar {
+  display: flex;
+  gap: 10px;
+}
+
+.search {
+  flex: 1;
+  max-width: 420px;
+  height: 38px;
+  padding: 0 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  outline: 0;
+}
+
+.search:focus {
+  border-color: var(--accent);
+}
+
+.chatsGrid {
+  display: grid;
+  grid-template-columns: minmax(240px, 360px) 1fr;
+  gap: 32px;
+  align-items: start;
+}
+
+.chatList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chatList li {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+
+.chatList li[data-active="true"] .chatOpen span {
+  color: var(--accent);
+}
+
+.chatOpen {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 4px;
+  text-align: left;
+}
+
+.chatOpen span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chatOpen small {
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.chatTool {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  opacity: 0;
+}
+
+.chatList li:hover .chatTool,
+.chatTool[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.chatTool[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.transcript header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.transcript h2 {
+  margin: 0;
+  font-weight: 500;
+  font-size: 20px;
+}
+
+.msg {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.msg p {
+  margin: 0;
+  white-space: pre-wrap;
+  max-width: 70ch;
+}
+
+.msg[data-role="user"] p {
+  color: var(--text-dim);
+}
+
+@media (max-width: 820px) {
+  .chatsGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .chatTool {
+    opacity: 1;
+  }
+
+  .model {
+    padding: 0 4px;
+  }
+}
+
+/* ---- corner menus (top-right, everywhere) ---- */
+.corner {
+  position: fixed;
+  z-index: 60;
+  top: 18px;
+  right: 18px;
+  display: flex;
+  gap: 8px;
+}
+
+.cornerBtn {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  backdrop-filter: blur(var(--blur));
+  -webkit-backdrop-filter: blur(var(--blur));
+  transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+}
+
+:global(html[data-frame="chamfer"]) .cornerBtn,
+:global(html[data-frame="square"]) .cornerBtn {
+  border-radius: 0;
+}
+
+.cornerBtn:hover,
+.cornerBtn[aria-expanded="true"] {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.cornerSwatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.cornerMenu {
+  position: absolute;
+  top: 50px;
+  right: 0;
+  width: 250px;
+  max-height: calc(100dvh - 90px);
+  overflow: auto;
+  padding: 12px 8px 8px;
+  display: grid;
+  gap: 1px;
+  background: color-mix(in srgb, var(--bg) 88%, var(--text) 3%);
+  transform-origin: top right;
+  animation: fold 0.22s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.cornerMenu > :global(.label) {
+  padding: 0 10px 6px;
+}
+
+.cornerMenu .row[aria-current="page"],
+.cornerMenu .row[aria-checked="true"] {
+  background: var(--surface-2);
+}
+
+.cornerMenu .row[aria-current="page"] svg {
+  color: var(--accent);
+}
+
+@keyframes fold {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+}
+
+/* ---- home backdrop ---- */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  --cx: 50%;
+  --cy: 44%;
+}
+
+/* fine dot field, hidden in the orb's disc and fading out towards the edges */
+.dots {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--text) 22%, transparent) 0.7px, transparent 1.2px);
+  background-size: 26px 26px;
+  background-position: center;
+  -webkit-mask-image: radial-gradient(circle at var(--cx) var(--cy), transparent 0, transparent min(30vh, 40vw), #000 min(44vh, 56vw), transparent max(80vh, 70vw));
+  mask-image: radial-gradient(circle at var(--cx) var(--cy), transparent 0, transparent min(30vh, 40vw), #000 min(44vh, 56vw), transparent max(80vh, 70vw));
+  opacity: 0.55;
+  animation: drift 60s linear infinite;
+}
+
+@keyframes drift {
+  to {
+    background-position: calc(50% + 26px) calc(50% + 26px);
+  }
+}
+
+/* faint orbit lines (a floor of ellipses) around the orb */
+.orbits {
+  position: absolute;
+  left: 0;
+  top: calc(var(--cy) - 50vh);
+  width: 100%;
+  height: 100vh;
+  fill: none;
+}
+
+.orbits ellipse {
+  stroke: var(--accent);
+  stroke-width: 0.12;
+  vector-effect: non-scaling-stroke;
+  opacity: calc(0.26 - var(--i) * 0.04);
+  transform: translateY(26px);
+}
+
+.vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 75% 70% at var(--cx) var(--cy), transparent 55%, color-mix(in srgb, var(--bg) 92%, #000) 100%);
+}
+
+:global(html[data-scheme-light]) .vignette {
+  background: radial-gradient(ellipse 75% 70% at var(--cx) var(--cy), transparent 60%, color-mix(in srgb, var(--bg) 80%, #000 6%) 100%);
+}
+
+.shell[data-home="true"] .orbStage {
+  z-index: 1;
+}
+
+@media (max-width: 820px) {
+  .corner {
+    top: 12px;
+    right: 12px;
+  }
+
+  .backdrop {
+    --cy: 42%;
+  }
+}
+
+.spaceBody {
+  margin-top: clamp(24px, 5vh, 44px);
+  padding-bottom: 60px;
+}
+
+.cornerSub {
+  padding: 12px 10px 4px;
+}
+
+.pageHead {
+  position: relative;
+}
+
+.pageHead h1 {
+  margin: 10px 0 12px;
+  font-size: clamp(34px, 4.4vw, 58px);
+  line-height: 1;
+}
+
+/* ---- subpage tabs ---- */
+.subnav {
+  display: flex;
+  gap: 4px;
+  margin: 18px 0 0;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.subnav a {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -3px;
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.subnav a:hover {
+  color: var(--text);
+}
+
+.subnav a[aria-current="page"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.autoTheme {
+  margin-top: 8px;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.autoTheme label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.autoTheme > div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  align-items: center;
+  color: var(--text-dim);
+}
+
+.autoTheme select {
+  height: 30px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 6px;
+}
+
+.editLayout {
+  display: block;
+  margin: 14px 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.editLayout:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+@media (max-width: 820px) {
+  .editLayout {
+    position: static;
+    margin-top: 12px;
+  }
+}
+
+/* room for the chatbox beside the docked orb */
+.shell[data-home="false"] .content {
+  padding-top: 56px;
+}
+
+:global(html[data-nav="top"]) .shell[data-home="false"] .content {
+  padding-top: 88px;
+}
+
+/* Top-menu themes on laptop-sized screens: the menu gets its own row under the top bar (no more running
+   under the chips on the right), scrolls sideways if it doesn't fit, and shows labels only when there's room. */
+@media (min-width: 821px) {
+  :global(html[data-nav="top"]) .nav {
+    top: 72px;
+    left: 100px;
+    right: 16px;
+    height: 44px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-radius: 12px;
+    z-index: 30;
+  }
+  :global(html[data-nav="top"]) .shell[data-home="false"] .content { padding: 124px 0 0; }
+}
+@media (min-width: 821px) and (max-width: 1599px) {
+  :global(html[data-nav="top"]) .navItem span { display: none; }
+}
+@media (min-width: 1600px) {
+  :global(html[data-nav="top"]) .navItem span { display: inline; }
+}
+
+/* ===== slim chrome: one 48px strip on top, a thin icon rail on the left, the rest is the page ===== */
+.orbStage[data-docked="true"] { left: 28px; top: 25px; }
+.shell[data-home="false"] .nav { left: 4px; top: 52px; width: 48px; gap: 2px; padding-top: 4px; }
+.shell[data-home="false"] .navItem { width: 36px; height: 36px; }
+.shell[data-home="false"] .navItem :global(svg) { width: 17px; height: 17px; }
+.shell[data-home="false"] .content { padding: 50px 0 0 56px; }
+.shell[data-home="false"] .corner { top: 7px; right: 10px; gap: 6px; }
+.shell[data-home="false"] .cornerBtn { width: 34px; height: 34px; }
+.shell[data-home="false"] .cornerMenu { top: 42px; }

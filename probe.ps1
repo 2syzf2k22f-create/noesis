@@ -33,16 +33,9 @@ function Edit { (Root).FindFirst('Descendants',(New-Object System.Windows.Automa
 function Now2 { try { foreach ($s in $mgr.GetSessions()) { $q = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "NOW $($s.SourceAppUserModelId) | $($q.Title) | $($q.Artist) | $($q.AlbumTitle) | $($s.GetPlaybackInfo().PlaybackStatus)" } } catch { "now fail $_" } }
 function Search($t,$n) { $e = Edit; if (-not $e) { $b = Id 'Search_Button'; if ($b) { Inv $b; Start-Sleep 2; $e = Edit } }; if (-not $e) { Dump "$n-noedit"; return }; "edit [$($e.Current.Name)] [$($e.Current.AutomationId)]"; $e.SetFocus(); try { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($t) } catch { "setvalue $_" }; Start-Sleep 2; Dump "$n-typed"; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 7; Dump "$n-found" }
 
-function Card($rx) { (Root).FindAll('Descendants',$T) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and $_.Current.Name -match $rx } | Select-Object -First 1 }
-function Plays { foreach ($x in ((Root).FindAll('Descendants',$T) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -match 'Play|Shuffle|Pause|Stop|Preview' })) { "  button: [$($x.Current.Name)] id=$($x.Current.AutomationId) $($x.Current.BoundingRectangle)" } }
-function State { $x = Id 'TransportControl_PlayPauseStop'; "  transport: [$($x.Current.Name)] enabled $($x.Current.IsEnabled)"; $k = Id 'TransportBar'; foreach ($y in $k.FindAll('Descendants',$T)) { if ($y.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -and $y.Current.Name) { "    $($y.Current.ControlType.ProgrammaticName) [$($y.Current.Name)] $($y.Current.AutomationId)" } }; Now2 }
-function Step($n) { "== $n"; Dump $n; Plays; State }
-Search 'Katy Perry' 'c'
-Inv (Card '^Katy Perry Artist'); Start-Sleep 6; Step 'artist'
-$b = (Root).FindAll('Descendants',$T) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^Play' -and $_.Current.AutomationId -notmatch 'Transport|Queue' } | Select-Object -First 1
-if ($b) { Inv $b; Start-Sleep 8; Step 'artist-played'; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2 }
-Search 'Firework Katy Perry' 'd'
-$c = Card '^Firework Song'; Inv $c; Start-Sleep 6; Step 'song'
-Search 'Firework Katy Perry' 'e'
-$c = Card '^Firework Song'; $c.SetFocus(); Start-Sleep 1; Step 'focus'; [System.Windows.Forms.SendKeys]::SendWait('+{F10}'); Start-Sleep 2; Step 'menu'
+
+$ErrorActionPreference='Continue'
+Start-Process notepad; Start-Sleep 3
+& npx tsx run.mts 2>&1 | ForEach-Object { "$_" }
+Shot 'end'
 Stop-Transcript | Out-Null

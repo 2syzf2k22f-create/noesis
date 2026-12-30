@@ -1,0 +1,1 @@
+Summarise this conversation history in under 120 words: facts, decisions and open threads only. Write every date as an absolute date (e.g. 'after the 13 Nov tests'), never 'tomorrow' or 'next week': each line shows the date it was said.
