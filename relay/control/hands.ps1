@@ -338,6 +338,8 @@ $cmds = @{
   am_list = { param($r) $x = $script:am[[int]$r.i]; if (-not $x) { throw 'GONE' }; $root = Am-Root; $x.e.GetCurrentPattern($P.select).Select(); Start-Sleep -Milliseconds 300
     $script:amPlay = Until 7000 { if (-not (Any-Id $root 'SearchPageStatus')) { Am-PagePlay $root } }; @{ play = [bool]$script:amPlay } }
   am_state = { $root = Am-Root; $b = Any-Id $root 'TransportControl_PlayPauseStop'; @{ notice = [bool](Am-Notice); button = $(if ($b) { [string]$b.Current.Name } else { '' }); enabled = $(if ($b) { $b.Current.IsEnabled } else { $false }) } }
+  am_button = { param($r) $e = Am-Window; if (-not $e) { return @{ ok = $false } }; $b = Any-Id $e $(switch ([string]$r.how) { 'next' { 'TransportControl_SkipForward' } 'previous' { 'TransportControl_SkipBack' } default { 'TransportControl_PlayPauseStop' } })
+    if (-not $b -or -not $b.Current.IsEnabled) { return @{ ok = $false } }; $on = $b.Current.Name -match '^(Pause|Stop)$'; if (($r.how -eq 'pause' -and -not $on) -or ($r.how -eq 'resume' -and $on)) { return @{ ok = ($r.how -eq 'resume') } }; Do-It $b; @{ ok = $true } }
   playing = { $all = @(Players); $x = The-Player $all; @{ now = $(if ($x) { @{ app = $x.app; title = $x.title; artist = $x.artist; album = $x.album; state = $x.state } } else { $null }); all = @($all | ForEach-Object { @{ app = $_.app; title = $_.title; artist = $_.artist; state = $_.state } }) } }
   player = { param($r) $x = The-Player @(Players); if (-not $x) { return @{ none = $true } }; $b = [bool]
     $ok = switch ([string]$r.how) { 'pause' { Await ($x.s.TryPauseAsync()) $b } 'resume' { Await ($x.s.TryPlayAsync()) $b } 'next' { Await ($x.s.TrySkipNextAsync()) $b } 'previous' { Await ($x.s.TrySkipPreviousAsync()) $b } default { throw 'WHAT' } }

@@ -15,10 +15,6 @@ execFileSync("powershell.exe", ["-NoProfile", "-Command", "Start-Process chrome 
 const P = async (n: string) => { const a = Date.now(); console.log("PLAYER", n, JSON.stringify(await m.now().catch((e) => String(e))), Date.now() - a, "ms"); };
 await P("start"); for (const how of ["pause", "resume", "next", "previous"] as const) { const a = Date.now(); console.log(how, JSON.stringify(await m.press(how).catch((e) => String(e))), Date.now() - a, "ms"); await new Promise((r) => setTimeout(r, 900)); await P(how); }
 shot("player"); execFileSync("powershell.exe", ["-NoProfile", "-Command", "Stop-Process -Name chrome -Force"]);
-await go("roar", { q: "Roar" });
-console.log("QUEUE", JSON.stringify(await m.queue("Firework by Katy Perry", "next")));
-const kill = async () => { execFileSync("powershell.exe", ["-NoProfile", "-Command", "Stop-Process -Name AppleMusic -Force"]); await new Promise((r) => setTimeout(r, 2000)); };
-await kill(); await go("closed", { q: "Shape of You" });
-await kill(); execFileSync("powershell.exe", ["-NoProfile", "-Command", "Set-DisplayResolution -Width 1920 -Height 1080 -Force"]); await new Promise((r) => setTimeout(r, 3000));
-await go("wide closed", { q: "Katy Perry" }); await go("wide song", { q: "mr brightside" }); await go("wide mood", { q: "chill music", kind: "playlist", loose: true }); await go("wide by", { q: "arctic monkeys", kind: "artist" }); await go("wide album", { q: "AM by arctic monkeys", kind: "album" }); await go("wide apostrophe", { q: "Don't Stop Me Now" }); await go("wide case", { q: "katy perry now" });
+console.log("BUTTON none", JSON.stringify(await m.press("next")));
+await go("roar", { q: "Roar" }); await go("case", { q: "katy perry now" }); console.log("BUTTON", JSON.stringify(await m.press("pause")), JSON.stringify(await h.do("am_state")));
 process.exit(0);

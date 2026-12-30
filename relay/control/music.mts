@@ -29,7 +29,8 @@ export function choose(want: Want, items: Item[]): Found | null {
     const t = plain(r.title), core = plain(r.title.replace(/[([].*?[)\]]/g, " ")) || t, a = plain(r.by), all = new Set(`${t} ${a}`.split(" "));
     const covered = [...qw].filter((w) => w && w !== "by" && w !== "from" && all.has(w)).length / Math.max(1, [...qw].filter((w) => w !== "by" && w !== "from").length);
     let p = 0;
-    if (r.kind === "artist") p = !artist && t === q ? 92 : artist && t === artist && /^(?:something|anything|some|music|songs?)$/.test(title) ? 120 : t === q.replace(/s$/, "") ? 100 : 0;
+    if (r.kind === "artist" && !artist && t !== q && ` ${q} `.includes(` ${t} `) && t !== q.replace(/s$/, "")) p = 45 * covered + 8;
+    else if (r.kind === "artist") p = !artist && t === q ? 92 : artist && t === artist && /^(?:something|anything|some|music|songs?)$/.test(title) ? 120 : t === q.replace(/s$/, "") ? 100 : 0;
     else if (core === title || t === title) p = artist ? (a === artist || a.includes(artist) || artist.includes(a) && !!a ? 115 : 45) : 90;
     else if (a && `${core} ${a}` === q || a && `${a} ${core}` === q) p = 115;
     else if (covered === 1) p = 75; else if (covered >= 0.6) p = 45 * covered;
@@ -60,7 +61,8 @@ export class Music {
   async now() { const r = await this.hands.do<{ now: Now | null; all?: Now[] }>("playing", {}, 9000); return r.now ?? null; }
   /** pause, resume, next, previous: whatever's playing, Apple Music first. */
   async press(how: "pause" | "resume" | "next" | "previous"): Promise<{ ok: boolean; why?: string }> {
-    const r = await this.hands.do<{ ok?: boolean; none?: boolean }>("player", { how }, 9000); return r.none ? { ok: false, why: "Nothing's playing." } : { ok: r.ok !== false };
+    const r = await this.hands.do<{ ok?: boolean; none?: boolean }>("player", { how }, 9000); if (!r.none) return { ok: r.ok !== false };
+    const b = await this.hands.do<{ ok: boolean }>("am_button", { how }, 6000).catch(() => null); return b?.ok ? { ok: true } : { ok: false, why: "Nothing's playing." };
   }
   /** What a search brings up. */
   async find(q: string) { await this.hands.start(); await this.hands.do("am_open", {}, 45_000); const go = (last: boolean) => this.hands.do<{ items: Item[] }>("am_search", { q, last }, 25_000).then((r) => r.items); const a = await go(false).catch(() => []); return a.length ? a : go(true); }
@@ -113,7 +115,12 @@ export class Music {
       for (const until = Date.now() + 9000; Date.now() < until;) {
         await sleep(200); const n = await this.now().catch(() => null);
         if (n && /applemusic/i.test(n.app) && n.state === "Playing" && n.title && (n.title !== before?.title || before?.state !== "Playing" || Date.now() > until - 5000)) { mark(`playing ${n.title} by ${n.artist}`); return end({ ok: true, what, now: n }); }
-        if (Date.now() > until - 7500 && (await h.do<{ notice: boolean }>("am_state").catch(() => null))?.notice) { mark("Apple's message came up"); hidden = false; return end({ ok: false, what, why: NOTICE }); }
+        if (Date.now() > until - 7500) {
+          const st = await h.do<{ notice: boolean; button: string; enabled: boolean }>("am_state").catch(() => null);
+          if (st?.notice) { mark("Apple's message came up"); hidden = false; return end({ ok: false, what, why: NOTICE }); }
+          // its own button says pause: it's playing, even if Windows hasn't been told
+          if (Date.now() > until - 4500 && st?.enabled && /^(?:pause|stop)$/i.test(st.button)) { mark(`its button says ${st.button}${n ? `; Windows says ${n.app} ${n.state} ${n.title}` : "; Windows says nothing"}`); return end({ ok: true, what, now: null }); }
+        }
       }
       const s = await h.do<{ button: string; enabled: boolean }>("am_state").catch(() => null); mark(`not playing: button ${s?.button} ${s?.enabled}`);
       return end({ ok: false, what, why: `I pressed play on ${what}, but nothing started.` });
