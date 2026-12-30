@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { siteNamed, controlSettings, type ControlSettings, type Step } from "../../src/core/control";
+import { theMusic } from "./music.mts";
+import { siteNamed, controlSettings, type MusicWant, type ControlSettings, type Step } from "../../src/core/control";
 import { nowIso, type Store } from "../../src/core/store";
 import { Agent } from "./agent.mts";
 import { Hands, Overlay, WindowsApps, chord } from "./hands.mts";
@@ -65,7 +66,7 @@ export class PcControl {
   warm() {
     this.spareTill = Date.now() + 30 * 60_000; this.lit = Date.now();
     if (!this.spare || !this.spare.alive()) { try { this.spare = new Agent(this.set.model, system({ windows: Hands.available() })); } catch (e) { this.o.log("control: no Claude here:", (e as Error).message); } }
-    if (Hands.available()) { void this.hands.start().then(() => this.hands.do("front")).catch((e) => { this.health.hands_error = (e as Error).message.slice(0, 200); }); void this.over.start(); }
+    if (Hands.available()) { void this.hands.start().then(() => this.hands.do("front")).then(() => theMusic().warm()).catch((e) => { this.health.hands_error = (e as Error).message.slice(0, 200); }); void this.over.start(); }
   }
   /** Lets the waiting Claude go when nobody has wanted it for a while. */
   tidy() {
@@ -182,6 +183,17 @@ export class PcControl {
     return { done: out };
   }
 
+  /** Playing something, and pause, skip and "what's this?". */
+  private async music(m: Msg) {
+    if (m.what === "play") {
+      const want = m.want as MusicWant;
+      if ((await this.o.store.get("settings", "main").catch(() => null))?.data?.music_service === "spotify") { const r = (await this.o.tool("music_play", { query: want.q }, { jobId: null, actor: "apollo" })) as { played?: boolean; why?: string; track?: string }; return { ok: !!r.played, what: r.track, why: r.why }; }
+      const r = await theMusic().play(want);
+      void this.o.store.insert("action_log", { actor: "apollo", tool: "music", table_name: null, row_id: null, before: null, after: { want, ok: r.ok, what: r.what, why: r.why, ms: r.ms, trace: r.trace } }).catch(() => null); return { ok: r.ok, what: r.what, why: r.why, now: r.now };
+    }
+    if (m.what === "now") return { ok: true, now: await theMusic().now() };
+    return theMusic().press(m.what as "pause");
+  }
   private async power(how: string) {
     if (how === "sleep") { setTimeout(() => void this.hands.do("sleep", {}, 5000).catch(() => {}), 400); return { ok: true }; }
     if (how === "lock") { await this.hands.do("lock"); return { ok: true }; }
@@ -202,6 +214,7 @@ export class PcControl {
       await t("windows", async () => ({ n: (await this.hands.do<{ windows: unknown[] }>("tops")).windows.length }));
       await t("reading", async () => { const f = await this.hands.do<{ h: number }>("front"); const r = await this.hands.do<{ rows: unknown[] }>("read", { h: f.h }, 9000); return { rows: r.rows.length }; });
       await t("glow", async () => { if (!(await this.over.start())) throw new Error(this.over.err || "didn't start"); return { startedIn: this.over.startedIn }; });
+      await t("music", async () => ({ playing: !!(await theMusic().now()) }));
       await t("network", async () => this.hands.do("network", {}, 20_000));
       await t("apps", async () => ({ n: ((await this.hello()).apps as string[]).length }));
     }
@@ -227,6 +240,7 @@ export class PcControl {
       case "answer": if (this.session?.s.asking() === "yes") { this.session.s.answer(m.yes === true); return { ok: true }; } if (this.session) { this.session.s.say(String(m.text ?? (m.yes === true ? "yes" : "no"))); return { ok: true }; } return { ok: false };
       case "stop": if (this.session) { this.session.s.stop("asked"); return { ok: true }; } await ask("drive/stop", {}, 1500).catch(() => null); return { ok: false };
       case "warm": this.warm(); return { ok: true };
+      case "music": return this.music(m);
       case "power": return this.power(String(m.how));
       case "hello": return this.hello();
       case "tool": return this.o.tool(String(m.tool), m.args, { jobId: (m.job_id as string | null) ?? null, actor: String(m.actor ?? "apollo") });
@@ -234,5 +248,5 @@ export class PcControl {
       default: throw new Error(`the PC doesn't know "${String(m.do)}"`);
     }
   }
-  quit() { this.spare?.kill(); this.hands.stop(); this.over.stop(); }
+  quit() { theMusic().stop(); this.spare?.kill(); this.hands.stop(); this.over.stop(); }
 }

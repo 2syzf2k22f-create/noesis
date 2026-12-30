@@ -1,7 +1,8 @@
 // Music on his PC: finds what he asked for in the Apple Music app, presses play, and checks with Windows that it really started.
 import { Hands } from "./hands.mts";
 
-export type Want = { q: string; /** what he said it was */ kind?: "song" | "artist" | "album" | "playlist"; mine?: boolean; shuffle?: boolean };
+import type { MusicWant as Want } from "../../src/core/control";
+export type { Want };
 export type Played = { ok: boolean; /** what was picked */ what?: string; now?: Now | null; why?: string; ms: number; trace: string[] };
 export type Now = { app: string; title: string; artist: string; album: string; state: string };
 export type Item = { sec: string; name: string };
@@ -38,7 +39,9 @@ export function choose(want: Want, items: Item[]): Found | null {
     p -= Math.min(i, 12) * 2.5;                                   // Apple puts the likeliest first
     if (!best || p > best.points) best = { i, ...r, points: Math.round(p) };
   });
-  return best && (best as Found).points >= 30 ? best : null;
+  if (best && (best as Found).points >= 30) return best;
+  if (want.loose) for (const [i, x] of items.entries()) { const r = readItem(x); if (r && r.kind === want.kind) return { ...r, i, points: 30 }; }
+  return null;
 }
 /** Which line of an album is the song. "Track 4 Firework 3 minutes, 48 seconds" */
 export function trackOf(title: string, tracks: string[]) {
@@ -58,6 +61,18 @@ export class Music {
   /** pause, resume, next, previous: whatever's playing, Apple Music first. */
   async press(how: "pause" | "resume" | "next" | "previous"): Promise<{ ok: boolean; why?: string }> {
     const r = await this.hands.do<{ ok?: boolean; none?: boolean }>("player", { how }, 9000); return r.none ? { ok: false, why: "Nothing's playing." } : { ok: r.ok !== false };
+  }
+  /** What a search brings up. */
+  async find(q: string) { await this.hands.start(); await this.hands.do("am_open", {}, 45_000); const go = (last: boolean) => this.hands.do<{ items: Item[] }>("am_search", { q, last }, 25_000).then((r) => r.items); const a = await go(false).catch(() => []); return a.length ? a : go(true); }
+  /** Lines a song up: straight after this one, or at the end. */
+  async queue(q: string, when: "next" | "later"): Promise<{ ok: boolean; what?: string; why?: string }> {
+    try {
+      const items = await this.find(q.replace(/ by /i, " ")), c = choose({ q, kind: "song" }, items); if (!c || c.kind !== "song") return { ok: false, why: `I couldn't find ${q} on Apple Music.` };
+      const row = items.findIndex((x) => x.sec === "Songs" && plain(x.name.replace(/\s+Explicit(?=\s|$)/g, "")) === plain(`${c.title} ${c.by}`)), what = `${c.title} by ${c.by}`;
+      let r = row >= 0 ? await this.hands.do<{ pressed?: string }>("am_song", { i: row, when }, 9000) : null;
+      if (!r?.pressed) { const page = await this.hands.do<{ tracks?: string[] }>("am_go", { i: c.i, tracks: true }, 15_000), track = trackOf(c.title, page.tracks ?? []); if (track >= 0) r = await this.hands.do<{ pressed?: string }>("am_song", { track, when }, 9000); }
+      return r?.pressed ? { ok: true, what } : { ok: false, what, why: `I found ${what}, but couldn't line it up.` };
+    } catch (e) { const m = (e as Error).message; return { ok: false, why: Object.entries(WHY).find(([k]) => m.includes(k))?.[1] ?? "Something went wrong with Apple Music." }; }
   }
   /** One at a time: a second request waits for the first to finish pressing things. */
   play(w: Want): Promise<Played> { const go = this.busy.then(() => this.go(w)); this.busy = go.catch(() => null); return go; }

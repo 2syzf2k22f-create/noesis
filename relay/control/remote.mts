@@ -2,7 +2,7 @@
 // gets his yes, wakes the PC if it's asleep, passes his words on while it works, and tells him how it went.
 import { randomUUID } from "node:crypto";
 import { createSocket } from "node:dgram";
-import { controlSettings, forSession, niceName, pcIntent, plainAsk, type ControlSettings } from "../../src/core/control";
+import { controlSettings, forSession, niceName, pcIntent, plainAsk, type ControlSettings, type Intent } from "../../src/core/control";
 import { nowIso, type Row, type Store } from "../../src/core/store";
 import { homeAddresses, Line, listen, type Msg } from "./line.mts";
 import type { Event, Need } from "./session.mts";
@@ -166,9 +166,10 @@ export class Control {
       } else if (l.state !== "working") { over(l); l.state = "working"; this.show(); await this.pc.ask({ do: "answer", text }, 8000).catch(() => null); return { say: pick(["Okay.", "Got it."]), more: true }; }
     }
     const recent = !!this.recent && Date.now() - this.recent.at < 3 * 60_000, set = await this.settings();
-    const intent = pcIntent(text, { busy: !!l, recent, sites: Object.keys(set.known), known: (n) => (this.pc.apps.has(n) || [...this.pc.apps].some((a) => a.startsWith(`${n} `) && n.length > 3) ? "app" : set.known[n] ? "site" : null) });
+    const intent = pcIntent(text, { busy: !!l, recent, music: Date.now() - this.musicAt < 3 * 3600_000, sites: Object.keys(set.known), known: (n) => (this.pc.apps.has(n) || [...this.pc.apps].some((a) => a.startsWith(`${n} `) && n.length > 3) ? "app" : set.known[n] ? "site" : null) });
     if (intent?.kind === "routine") return this.routine(intent.which);
     if (intent?.kind === "power") return this.power(intent.how);
+    if (intent?.kind === "music") return this.music(intent, sink);
     if (l && intent?.kind !== "quick") { if (forSession(text, { busy: true }) === "more") { over(l); void this.pc.ask({ do: "say", text }, 8000).catch(() => null); return { say: pick(["Okay.", "Got it."]), more: true }; } return null; }
     if (intent?.kind === "goal") return this.consent({ goal: intent.goal, here: intent.here, ...(o.context ? { context: await o.context().catch(() => "") } : {}) }, sink);
     if (intent?.kind === "quick") {
@@ -186,6 +187,24 @@ export class Control {
     }
     if (recent && !l && forSession(text, { busy: false }) === "more") { const r = this.recent!; return this.consent({ goal: text, here: true, context: `He asked you to: ${r.goal}. You did it and told him: ${r.text}` }, sink); }
     return null;
+  }
+
+  // ---- music
+  private musicAt = 0;
+  private async music(i: Extract<Intent, { kind: "music" }>, sink: Sink): Promise<Heard> {
+    type Got = { ok: boolean; why?: string; what?: string; now?: { title: string; artist: string; state: string } | null };
+    const ask = (body: object, ms: number) => this.pc.ask<Got>({ do: "music", ...body }, ms), on = await this.pc.online();
+    if (i.do === "play") {
+      const name = i.want.q.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/'[A-Z]\b/g, (c) => c.toLowerCase()).replace(/ (By|The|Of|And|To|In|A|On) /g, (c) => c.toLowerCase()), called = i.want.loose ? name : i.want.kind === "playlist" ? `${name} playlist` : name;
+      const go = () => ask({ what: "play", want: i.want }, 75_000).then((r) => { if (r.ok) this.musicAt = Date.now(); return r.ok ? "" : r.why ?? "That didn't play."; }, (e) => (e as Error).message);
+      if (!on) { if (!this.pc.canWake()) return { say: "Your PC's off, and that's where the music is." }; void this.pc.wake().then(async (up) => { if (!up) return sink.end("I couldn't wake your PC."); await sleep(2500); const x = await go(); if (x) sink.end(x); }).catch(() => {}); return { say: `Waking your PC up, then I'll put ${called} on.`, more: true }; }
+      if (this.pc.outdated) return { say: OLD_PC };
+      void go().then((x) => { if (x) sink.end(x); else sink.passed?.(); }); return { say: pick([`${called}, coming up.`, `Putting ${called} on.`]), more: true };
+    }
+    if (!on) return { say: "Your PC's off, so nothing's playing." };
+    if (i.do === "now") { const r = await ask({ what: "now" }, 10_000).catch(() => null), n = r?.now; if (n?.title) this.musicAt ||= Date.now(); return { say: !r ? "I can't tell, your PC isn't answering." : !n?.title ? "Nothing's playing." : `${n.title}${n.artist ? ` by ${n.artist.split(" — ")[0]}` : ""}${n.state === "Paused" ? ", but it's paused" : ""}.` }; }
+    const r = await ask({ what: i.do }, 10_000).catch((e) => ({ ok: false, why: (e as Error).message }) as Got); if (r.ok) this.musicAt = Date.now();
+    if (r.ok) return { say: "" }; return { say: i.do === "resume" && /nothing/i.test(r.why ?? "") ? "There's nothing to carry on with. Who do you want on?" : r.why ?? "That didn't work." };
   }
 
   // ---- power and routines

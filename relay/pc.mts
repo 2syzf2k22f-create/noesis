@@ -9,6 +9,7 @@
 //  - SOFT risks (Apollo itself unsure) need a click too, but Reg can "Always allow this type" for one
 //    category + one normalised target (e.g. "launch_app: opera.exe"), never a wildcard over raw commands.
 //  - Everything else runs at once. Every command is written to the action log.
+import { theMusic, type Want } from "./control/music.mts";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { nowIso, type Row, type Store } from "../src/core/store";
@@ -224,28 +225,6 @@ $any = [System.Windows.Automation.Condition]::TrueCondition
 function Names { $seen=@{}; foreach ($e in (All $any)) { try { $n=$e.Current.Name; if ($n -and $n.Trim().Length -gt 1 -and -not $seen.ContainsKey($n)) { $seen[$n]=1; $n.Trim() } } catch {} } }
 function Press($e) { Act $e $true }`;
 
-/** Search the Apple Music app and play the best match for `query`. */
-function amPlayScript(query: string, title: string) {
-  return `${AM_OPEN}
-$edit = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Edit)
-$box = (All $edit) | Where-Object { $_.Current.Name -match 'search' } | Select-Object -First 1
-if (-not $box) { $box = $root.FindFirst($TS::Descendants, $edit) }
-if (-not $box) { [System.Windows.Forms.SendKeys]::SendWait('^f'); Start-Sleep -Milliseconds 500; $box = $root.FindFirst($TS::Descendants, $edit) }
-if (-not $box) { throw 'NO_SEARCH_BOX' }
-$box.SetFocus()
-try { $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue(${ps(query)}) } catch { [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.SendKeys]::SendWait(${ps(sendKeysText(query))}) }
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-$t = ${ps(title.toLowerCase())}
-$hit = $null
-for ($i = 0; $i -lt 16 -and -not $hit; $i++) {
-  Start-Sleep -Milliseconds 500
-  $hit = (All $any) | Where-Object { $n = $_.Current.Name; $ct = $_.Current.ControlType; $n -and $n.ToLower().Contains($t) -and $ct -ne $CT::Edit -and $ct -ne $CT::Text -and $ct -ne $CT::Window } | Sort-Object { $_.Current.BoundingRectangle.Y } | Select-Object -First 1
-}
-if (-not $hit) { throw 'NO_RESULT' }
-$play = $hit.FindAll($TS::Descendants, $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Play' } | Select-Object -First 1
-$how = if ($play) { Act $play $false } else { Press $hit }
-"PLAYED|" + $hit.Current.Name + "|" + $how`;
-}
 /** Open Recently Added (or another section) and read what's listed. */
 function amSectionScript(section: string, play: boolean) {
   return `${AM_OPEN}
@@ -268,11 +247,9 @@ async function musicService(s: Store): Promise<"apple_music" | "spotify"> {
   const st = await s.get("settings", "main").catch(() => null);
   return st?.data?.music_service === "spotify" ? "spotify" : "apple_music";
 }
-async function applePlay(query: string, title?: string) {
-  if (!win) return { played: false, why: "only works on Windows" };
-  const r = await runCommand(amPlayScript(query, (title ?? query).split(/\s+-\s+|\s+by\s+/i)[0].trim()), 45_000);
-  if (r.ok && r.out.includes("PLAYED|")) { const [, name] = r.out.slice(r.out.indexOf("PLAYED|")).split("|"); return { played: true, service: "Apple Music", track: name.trim(), note: "Name the track. If Reg says it's the wrong one, take a pc_screenshot of Apple Music and click the right song." }; }
-  return { played: false, service: "Apple Music", why: amWhy(r.out), next_step: "Apple Music is open with the search: take a pc_screenshot, find the song and pc_click its play button (double-click the row)." };
+async function applePlay(want: Want) {
+  const r = await theMusic().play(want);
+  return r.ok ? { played: true, service: "Apple Music", picked: r.what, now_playing: r.now } : { played: false, service: "Apple Music", found: r.what, why: r.why, note: "Tell him why in a few words. Don't try again." };
 }
 
 const fmtTrack = (t: Track) => `${t.name} by ${t.artists}${t.album ? ` (${t.album})` : ""}`;
@@ -509,9 +486,7 @@ Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used } | ForEach-Object {
     input: { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(20).optional() },
     async run(ctx, a: { query: string; limit?: number }) {
       if ((await musicService(ctx.store)) === "apple_music") {
-        const r = await runCommand(amPlayScript(a.query, "\u0000never"), 30_000); // search only: no title will match a NUL
-        const names = await runCommand(`${AM_OPEN}\nNames`, 30_000);
-        return { service: "Apple Music", note: "Search results as listed in the Apple Music window (in order). Use music_play with the exact song title.", results: names.out.slice(0, 6000), searched: r.out.includes("NO_RESULT") || r.ok };
+        try { const items = await theMusic().find(a.query); return { service: "Apple Music", note: "What Apple Music's search shows, best first.", results: items.slice(0, a.limit ?? 12).map((x) => x.name) }; } catch (e) { return { error: amWhy((e as Error).message) }; }
       }
       try { return { tracks: (await searchTracks(ctx.store, a.query, a.limit ?? 5)).map((t) => ({ ...t, label: fmtTrack(t) })) }; }
       catch (e) { return { error: explain(e) }; }
@@ -532,9 +507,9 @@ Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used } | ForEach-Object {
   },
   {
     name: "music_play",
-    description: "Play a specific song in Reg's music app (Apple Music by default, or Spotify if settings.data.music_service = \"spotify\"). For Apple Music pass query = \"song artist\" (it searches the app and presses play on the best match). latest_liked=true plays the newest item in Recently Added. On Spotify: Give track_uri (from music_search/music_library), or query (searches and plays the best match), or latest_liked=true (newest track in Liked Songs). Opens the Spotify app if needed. Always name the track that's playing in your reply. If it can't play (not connected, not Premium), it opens a Spotify search instead and says why: tell Reg.",
-    input: { track_uri: z.string().regex(/^spotify:track:[A-Za-z0-9]+$/).optional(), query: z.string().max(200).optional(), latest_liked: z.boolean().optional() },
-    async run(ctx, a: { track_uri?: string; query?: string; latest_liked?: boolean }) {
+    description: "Play a specific song in Reg's music app (Apple Music by default, or Spotify if settings.data.music_service = \"spotify\"). For Apple Music pass query = \"song by artist\", an artist, an album or a playlist, with kind if you know it (kind=playlist also suits a mood: query \"chill\"); it says what's really playing. latest_liked=true plays the newest item in Recently Added. On Spotify: Give track_uri (from music_search/music_library), or query (searches and plays the best match), or latest_liked=true (newest track in Liked Songs). Opens the Spotify app if needed. Always name the track that's playing in your reply. If it can't play (not connected, not Premium), it opens a Spotify search instead and says why: tell Reg.",
+    input: { track_uri: z.string().regex(/^spotify:track:[A-Za-z0-9]+$/).optional(), query: z.string().max(200).optional(), latest_liked: z.boolean().optional(), kind: z.enum(["song", "artist", "album", "playlist"]).optional(), mine: z.boolean().optional().describe("one of his own playlists"), shuffle: z.boolean().optional() },
+    async run(ctx, a: { track_uri?: string; query?: string; latest_liked?: boolean; kind?: Want["kind"]; mine?: boolean; shuffle?: boolean }) {
       if ((await musicService(ctx.store)) === "apple_music") {
         if (a.latest_liked) {
           if (!win) return { played: false, why: "only works on Windows" };
@@ -543,7 +518,7 @@ Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used } | ForEach-Object {
           return { played: false, why: amWhy(r.out), next_step: "Take a pc_screenshot of Apple Music's Recently Added and double-click the newest item." };
         }
         if (!a.query) return { error: "give a query (song name and artist)" };
-        const r = await applePlay(a.query);
+        const r = await applePlay({ q: a.query, kind: a.kind, mine: a.mine, shuffle: a.shuffle, loose: a.kind === "playlist" && !a.mine });
         await logRun(ctx.store, "apollo", "music_play", { service: "apple_music", query: a.query, ok: r.played });
         return r;
       }
@@ -571,17 +546,23 @@ Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used } | ForEach-Object {
     description: "Pause Spotify playback (falls back to the media play/pause key if Spotify isn't connected).",
     input: {},
     async run(ctx) {
-      if ((await musicService(ctx.store)) === "apple_music") return mediaKey("play_pause");
+      if ((await musicService(ctx.store)) === "apple_music") return theMusic().press("pause");
       try { await pause(ctx.store); return { paused: true }; }
       catch (e) { if (win) await mediaKey("play_pause"); return { paused: "used the media key", why: explain(e) }; }
     },
+  },
+  {
+    name: "music_now",
+    description: "What's playing on Reg's PC right now, in any app: title, artist, album, and whether it's paused.",
+    input: {},
+    async run() { return { now: await theMusic().now() }; },
   },
   {
     name: "music_next",
     description: "Skip to the next track on Spotify (falls back to the media Next key).",
     input: {},
     async run(ctx) {
-      if ((await musicService(ctx.store)) === "apple_music") return mediaKey("next");
+      if ((await musicService(ctx.store)) === "apple_music") return theMusic().press("next");
       try { await nextTrack(ctx.store); return { skipped: true }; }
       catch (e) { if (win) await mediaKey("next"); return { skipped: "used the media key", why: explain(e) }; }
     },

@@ -6,6 +6,7 @@
 //
 // No compiled C#: mouse/keyboard use an in-memory P/Invoke stub built with Reflection.Emit (no csc.exe,
 // nothing written to disk), everything else is UI Automation, WinRT and WScript.Shell.
+import { theMusic } from "./control/music.mts";
 import { existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -441,20 +442,7 @@ else { try { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Patt
         list_playlists: `$pl = (All $any) | Where-Object { $_.Current.Name -eq 'Playlists' -or $_.Current.Name -eq 'All Playlists' } | Select-Object -First 1
 if ($pl) { Press $pl | Out-Null; Start-Sleep -Seconds 2 }
 "LIST|" + ((Names) -join [char]10)`,
-        play_playlist: `$t = ${n}; $hit = (All $any) | Where-Object { $_.Current.Name -eq $t } | Select-Object -First 1
-if (-not $hit) { $pl = (All $any) | Where-Object { $_.Current.Name -match '^(All )?Playlists$' } | Select-Object -First 1; if ($pl) { Press $pl | Out-Null; Start-Sleep -Seconds 2 }; $hit = (All $any) | Where-Object { $_.Current.Name -and $_.Current.Name.ToLower().Contains($t.ToLower()) } | Select-Object -First 1 }
-if (-not $hit) { throw 'NO_RESULT' }
-Press $hit | Out-Null; Start-Sleep -Seconds 2
-$play = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Play$' } | Select-Object -First 1
-if ($play) { Act $play $false | Out-Null }
-"PLAYED|" + $hit.Current.Name`,
-        shuffle_playlist: `$t = ${n}; $hit = (All $any) | Where-Object { $_.Current.Name -and $_.Current.Name.ToLower().Contains($t.ToLower()) } | Select-Object -First 1
-if (-not $hit) { throw 'NO_RESULT' }
-Press $hit | Out-Null; Start-Sleep -Seconds 2
-$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Shuffle' } | Select-Object -First 1
-if ($b) { Act $b $false | Out-Null }
-"PLAYED|" + $hit.Current.Name + " (shuffled)"`,
-        play_next: "", play_later: "",
+        play_playlist: "", shuffle_playlist: "", play_next: "", play_later: "",
         show_queue: `$q = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match 'Playing Next|Up Next|Queue' } | Select-Object -First 1
 if (-not $q) { throw 'NO_SECTION' }
 Press $q | Out-Null; Start-Sleep -Milliseconds 1200
@@ -462,29 +450,11 @@ Press $q | Out-Null; Start-Sleep -Milliseconds 1200
         shuffle: `$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Shuffle' } | Select-Object -First 1; if (-not $b) { throw 'NO_SECTION' }; Act $b $false | Out-Null; "OK|shuffle toggled"`,
         repeat: `$b = (All $any) | Where-Object { $_.Current.ControlType -eq $CT::Button -and $_.Current.Name -match '^Repeat' } | Select-Object -First 1; if (-not $b) { throw 'NO_SECTION' }; Act $b $false | Out-Null; "OK|repeat: " + $b.Current.Name`,
       }[a.action as "shuffle"];
-      let body = script;
-      if (a.action === "play_next" || a.action === "play_later") {
-        // search, select the song row, open its context menu, pick Play Next / Play Last
-        body = `$edit = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Edit)
-$box = (All $edit) | Where-Object { $_.Current.Name -match 'search' } | Select-Object -First 1
-if (-not $box) { $box = $root.FindFirst($TS::Descendants, $edit) }
-if (-not $box) { throw 'NO_SEARCH_BOX' }
-$box.SetFocus(); try { $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue(${n}) } catch { [System.Windows.Forms.SendKeys]::SendWait(${ps(sendKeysText(String(a.name ?? "")))}) }
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-$t = ${ps(String(a.name ?? "").split(/\s+-\s+|\s+by\s+/i)[0].trim().toLowerCase())}; $hit = $null
-for ($i = 0; $i -lt 16 -and -not $hit; $i++) { Start-Sleep -Milliseconds 500; $hit = (All $any) | Where-Object { $nm = $_.Current.Name; $ct = $_.Current.ControlType; $nm -and $nm.ToLower().Contains($t) -and ($ct -eq $CT::ListItem -or $ct -eq $CT::DataItem -or $ct -eq $CT::Custom -or $ct -eq $CT::Group) } | Sort-Object { $_.Current.BoundingRectangle.Y } | Select-Object -First 1 }
-if (-not $hit) { throw 'NO_RESULT' }
-try { $hit.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch {}
-$hit.SetFocus(); Start-Sleep -Milliseconds 200; [System.Windows.Forms.SendKeys]::SendWait('+{F10}'); Start-Sleep -Milliseconds 700
-$want = '${a.action === "play_next" ? "Play Next" : "Play Last|Play Later|Add to Queue"}'
-$mi = $AE::RootElement.FindAll($TS::Descendants, $any) | Where-Object { $_.Current.ControlType -eq $CT::MenuItem -and $_.Current.Name -match $want } | Select-Object -First 1
-if (-not $mi) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); throw 'NO_MENU' }
-Act $mi $false | Out-Null
-"OK|queued " + $hit.Current.Name`;
-      }
+      if (/playlist$/.test(a.action) && a.action !== "list_playlists") { const p = await theMusic().play({ q: String(a.name ?? ""), kind: "playlist", shuffle: a.action === "shuffle_playlist" }); await logRun(ctx.store, "apollo", "apple_music", { action: a.action, name: a.name ?? null, ok: p.ok, trace: p.trace }); return { ok: p.ok, playing: p.now, found: p.what, why: p.why }; }
+      if (a.action === "play_next" || a.action === "play_later") { const p = await theMusic().queue(String(a.name ?? ""), a.action === "play_next" ? "next" : "later"); await logRun(ctx.store, "apollo", "apple_music", { action: a.action, name: a.name ?? null, ok: p.ok }); return p; }
+      const body = script;
       const r = await runCommand(`${AM_OPEN}\n${body}`, 60_000);
       await logRun(ctx.store, "apollo", "apple_music", { action: a.action, name: a.name ?? null, ok: r.ok });
-      if (r.out.includes("NO_MENU")) return { ok: false, why: "Apple Music didn't show a Play Next / Play Last menu for that song", next_step: "Take a pc_screenshot, right-click the song with pc_mouse and click the menu item." };
       if (!r.ok) return { ok: false, why: amWhy(r.out) };
       const m = /(LIST|PLAYED|OK)\|([\s\S]*)/.exec(r.out);
       return { ok: true, result: m ? m[2].slice(0, 6000) : r.out.slice(0, 2000) };

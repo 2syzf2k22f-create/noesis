@@ -320,10 +320,10 @@ $cmds = @{
     $script:amTracks = @(); if ($r.tracks) { $script:amTracks = @(Until 2500 { $l = @(Of-Type $root 'ListItem' | Where-Object { $_.Current.Name -match '^Track \d+' }); if ($l.Count) { , $l } }) | ForEach-Object { $_ } }
     @{ play = $true; tracks = @($script:amTracks | ForEach-Object { (Clean $_.Current.Name 200) }) } }
   # a song's own menu has Play "its name" in it: pressing the row itself only chooses it
-  am_song = { param($r) $row = $null; if ($null -ne $r.track) { $row = @($script:amTracks)[[int]$r.track] } else { $row = $script:am[[int]$r.i].e }; if (-not $row) { throw 'GONE' }
+  am_song = { param($r) $row = $null; $rx = $(if ($r.when -eq 'next') { '^Play Next$' } elseif ($r.when -eq 'later') { '^(Play Last|Play Later|Add to Queue)$' } else { '^Play\s*["\u201c\u2018'']' }); if ($null -ne $r.track) { $row = @($script:amTracks)[[int]$r.track] } else { $row = $script:am[[int]$r.i].e }; if (-not $row) { throw 'GONE' }
     try { $row.GetCurrentPattern($P.item).ScrollIntoView(); Start-Sleep -Milliseconds 90 } catch {}
     $more = Until 1500 { @(Of-Type $row 'Button' | Where-Object { $_.Current.Name -eq 'More' })[0] }; if (-not $more) { return @{ none = 'more' } }; Do-It $more
-    $it = Until 2500 { foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $row.Current.ProcessId))) { foreach ($m in (Of-Type $w 'MenuItem')) { if ($m.Current.Name -match '^Play\s*["\u201c\u2018'']') { return $m } } } }
+    $it = Until 2500 { foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $row.Current.ProcessId))) { foreach ($m in (Of-Type $w 'MenuItem')) { if ($m.Current.Name -match $rx) { return $m } } } }
     if (-not $it) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); return @{ none = 'menu' } }; $n = Clean $it.Current.Name 200; Do-It $it; @{ pressed = $n } }
   am_front = { @{ h = $API::GetForegroundWindow().ToInt64() } }
   am_back = { param($r) $h = [IntPtr][long]$r.h; if ($h -ne [IntPtr]::Zero -and $API::IsWindow($h) -and $h -ne $script:amh -and $API::GetForegroundWindow() -ne $h) { @{ back = (Front $h) } } else { @{ back = $false } } }
