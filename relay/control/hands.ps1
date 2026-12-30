@@ -304,9 +304,11 @@ $cmds = @{
   am_search = { param($r) $root = Am-Root; $q = [string]$r.q
     $box = @(Of-Type $root 'Edit')[0]
     if (-not $box) { $b = Any-Id $root 'Search_Button'; if (-not $b) { throw 'AM_NOBOX' }; Do-It $b; $box = Until 3000 { @(Of-Type (Am-Root) 'Edit')[0] }; if (-not $box) { throw 'AM_NOBOX' } }
-    $box.GetCurrentPattern($P.value).SetValue($q); $up = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($box); $how = 'search'
+    $box.GetCurrentPattern($P.value).SetValue($q); $up = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($box); $how = 'search'; Start-Sleep -Milliseconds 120
     try { $up.GetCurrentPattern($P.invoke).Invoke() } catch { $how = 'enter'; if (-not (Front $script:amh)) { throw 'BEHIND' }; $box.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
-    $st = Until $(if ($r.last) { 9000 } else { 4000 }) { $x = Any-Id $root 'SearchPageStatus'; if ($x -and $x.Current.Name -and (Letters $x.Current.Name).Contains((Letters $q))) { $x } }; if (-not $st) { throw 'AM_NOPAGE' }
+    # the first press sometimes goes unnoticed: pressed again until the page says it's looking
+    $st = $null; for ($n = 0; $n -lt $(if ($r.last) { 9 } else { 5 }) -and -not $st; $n++) { if ($n -and $how -eq 'search') { try { $up.GetCurrentPattern($P.invoke).Invoke() } catch {}; $presses = $n + 1 }; $st = Until 900 { $x = Any-Id $root 'SearchPageStatus'; if ($x -and $x.Current.Name -and (Letters $x.Current.Name).Contains((Letters $q))) { $x } } }
+    if (-not $st) { throw 'AM_NOPAGE' }; if ($presses) { $how += " x$presses"; $presses = 0 }
     $lib = Any-Id $root 'SearchAppleMusic'; if ($lib) { try { $tg = $lib.GetCurrentPattern($P.toggle); if ($tg.Current.ToggleState -eq 'Off') { $tg.Toggle(); Start-Sleep -Milliseconds 400; $how += '+catalogue' } } catch {} }
     $sec = [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, 'ListViewItem'); $card = [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, 'GridViewItem')
     $found = Until $(if ($r.last) { 8000 } else { 4500 }) { $o = New-Object System.Collections.ArrayList; foreach ($s in $root.FindAll($TS::Descendants, $sec)) { $sn = $s.Current.Name; if ($sn -match '^(Top Results|Songs|Artists|Albums|Playlists)$') { foreach ($c in $s.FindAll($TS::Descendants, $card)) { [void]$o.Add(@{ sec = $sn; e = $c; name = (Clean $c.Current.Name 200) }) } } }; if ($o.Count) { , $o } }

@@ -28,14 +28,14 @@ export function choose(want: Want, items: Item[]): Found | null {
     const t = plain(r.title), core = plain(r.title.replace(/[([].*?[)\]]/g, " ")) || t, a = plain(r.by), all = new Set(`${t} ${a}`.split(" "));
     const covered = [...qw].filter((w) => w && w !== "by" && w !== "from" && all.has(w)).length / Math.max(1, [...qw].filter((w) => w !== "by" && w !== "from").length);
     let p = 0;
-    if (r.kind === "artist") p = !artist && t === q ? 120 : artist && t === artist && /^(?:something|anything|some|music|songs?)$/.test(title) ? 120 : t === q.replace(/s$/, "") ? 100 : 0;
+    if (r.kind === "artist") p = !artist && t === q ? 92 : artist && t === artist && /^(?:something|anything|some|music|songs?)$/.test(title) ? 120 : t === q.replace(/s$/, "") ? 100 : 0;
     else if (core === title || t === title) p = artist ? (a === artist || a.includes(artist) || artist.includes(a) && !!a ? 115 : 45) : 90;
     else if (a && `${core} ${a}` === q || a && `${a} ${core}` === q) p = 115;
     else if (covered === 1) p = 75; else if (covered >= 0.6) p = 45 * covered;
     if (!p) return;
     if (want.kind) p += r.kind === want.kind ? 60 : -50; else p += { song: 8, artist: 6, album: 3, playlist: 0, station: -10, video: -25 }[r.kind];
     if (VERSION.test(plain(r.title)) && !VERSION.test(q)) p -= 30;
-    p -= Math.min(i, 12) * 0.8;                                   // Apple puts the likeliest first
+    p -= Math.min(i, 12) * 2.5;                                   // Apple puts the likeliest first
     if (!best || p > best.points) best = { i, ...r, points: Math.round(p) };
   });
   return best && (best as Found).points >= 30 ? best : null;
