@@ -1,0 +1,55 @@
+﻿Window | Apple Music |  | WinUIDesktopWin32WindowClass | Window,Transform | -8,-8,1040x736
+ Pane | PopupHost |  | Microsoft.UI.Content.PopupWindowSiteBridge |  | -4,39,120x42
+  Pane |  |  | InputSiteWindowClass |  | 0,0,1024x720
+   Window | Popup |  | Popup | ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+    ToolTip | Click to search |  | ToolTip | ScrollItem | 0,40,112x33
+     Text | Click to search |  | TextBlock | Text,ScrollItem | 10,47,92x17
+ Pane | Non Client Input Sink Window |  | InputNonClientPointerSource |  | -1,0,1025x123
+ Pane | AppWindow Custom Title Bar |  | ReunionWindowingCaptionControls |  | 886,0,138x32
+  Button | Minimize | Minimize |  | Invoke | 886,0,46x32
+  Button | Restore | Restore |  | Invoke | 932,0,46x32
+  Button | Close | Close |  | Invoke | 978,0,46x32
+ Pane |  |  | Microsoft.UI.Content.DesktopChildSiteBridge |  | 0,0,1024x720
+  Pane |  |  | InputSiteWindowClass |  | 0,0,1024x720
+   Custom |  | NavView |  | Selection,ScrollItem | 0,0,1024x720
+    Button | Open Navigation | Hamburger_Button | Button | Invoke,ScrollItem | 4,46,40x36
+    Window |  | PaneRoot | SplitViewPane | ScrollItem | 0,0,48x720
+     Image |  |  | Image | ScrollItem | 13,10,22x22
+     Button | Click to search | Search_Button | Button | Invoke,ScrollItem | 3,85,40x36
+     Pane |  | MenuItemsScrollViewer | ScrollViewer | Scroll,ScrollItem | 0,131,47x534
+      Group |  | MenuItemsHost |  | ScrollItem | 3,133,44x156
+       ListItem | Home | Sidebar_Home | Microsoft.UI.Xaml.Controls.NavigationViewItem | SelectionItem,ScrollItem | 3,133,44x36
+        Text | Home |  | TextBlock | Text,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+       ListItem | Radio | Sidebar_Radio | Microsoft.UI.Xaml.Controls.NavigationViewItem | SelectionItem,ScrollItem | 3,173,44x36
+        Text | Radio |  | TextBlock | Text,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+       ListItem | Library | Sidebar_Header_Library | Microsoft.UI.Xaml.Controls.NavigationViewItem | ExpandCollapse,SelectionItem,ScrollItem | 3,213,44x36
+        Text | Library |  | TextBlock | Text,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+        Button | More | Sidebar_MoreButton | Button | Invoke,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+       ListItem | Playlists | Sidebar_Header_Playlists | Microsoft.UI.Xaml.Controls.NavigationViewItem | ExpandCollapse,SelectionItem,ScrollItem | 3,253,44x36
+        Text | Playlists |  | TextBlock | Text,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+        Button | New | Sidebar_PlusButton | Button | Invoke,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+     Pane |  | FooterItemsScrollViewer | ScrollViewer | Scroll,ScrollItem | 0,677,47x40
+      Group |  | FooterMenuItemsHost |  | ScrollItem | 3,679,44x36
+       ListItem | Sign in |  | Microsoft.UI.Xaml.Controls.NavigationViewItem | SelectionItem,ScrollItem | 3,679,44x36
+        Text | Sign In | bottomSignInButton | TextBlock | Text,ScrollItem | Infinity,Infinity,-Infinityx-Infinity
+    Group |  | TransportBar | LandmarkTarget | ScrollItem | 49,1,975x64
+     Button | Shuffle | ShuffleButton | ToggleButton | Toggle,ScrollItem | 86,13,40x40
+     Button | Skip Back | TransportControl_SkipBack | AppBarButton | Invoke,ScrollItem | 126,13,40x40
+     Button | Play | TransportControl_PlayPauseStop | AppBarButton | Invoke,ScrollItem | 166,13,40x40
+     Button | Skip Forward | TransportControl_SkipForward | AppBarButton | Invoke,ScrollItem | 206,13,40x40
+     Button | Do Not Repeat | RepeatButton | Button | Invoke,ScrollItem | 246,13,40x40
+     Button |  | ThumbnailHoverGrid | NamedContainerAutomationPeer | ScrollItem | 328,7,55x51
+      Image |  |  | Image | ScrollItem | 346,21,18x22
+     Image |  | Apple | Image | ScrollItem | 527,21,20x24
+     Button | Volume | VolumeButton | Button | Invoke,ScrollItem | 722,16,44x33
+     Button | Lyrics | LyricsToggleButton | ToggleButton | Toggle,ScrollItem | 770,17,44x32
+     Button | Queue | PlayQueueToggleButton | ToggleButton | Toggle,ScrollItem | 816,17,43x32
+    Group | Home |  | LandmarkTarget | ScrollItem | 49,1,975x719
+     List |  |  | ListView | Scroll,ScrollItem,ItemContainer | 49,1,975x719
+      Text | Home | TitleTextBlock | TextBlock | Text,ScrollItem | 89,98,92x41
+      ListItem | Explore 100 million songs. All ad-free. Try It Now Plan auto‑renews for $11.99/month. |  | ListViewItem | ScrollItem,VirtualizedItem | 49,146,975x397
+       Group | Explore 100 million songs. All ad-free. Try It Now Plan auto‑renews for $11.99/month. | SingleItemSectionContent | NamedContainerAutomationPeer | ScrollItem | 49,146,975x373
+        Button | Explore 100 million songs. All ad-free. Try It Now Plan auto‑renews for $11.99/month. |  | Button | Invoke,ScrollItem | 89,146,895x373
+         Text | Explore 100 million songs. All ad-free. |  | TextBlock | Text,ScrollItem | 323,171,427x348
+         Text | Try It Now | Text1 | TextBlock | Text,ScrollItem | 508,478,58x15
+         Text | Plan auto‑renews for $11.99/month. | Text2 | TextBlock | Text,ScrollItem | 441,493,191x15

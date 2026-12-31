@@ -1,0 +1,71 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261231004448
+Username: runnervm8z2it\runneradmin
+RunAs User: runnervm8z2it\runneradmin
+Configuration Name: 
+Machine: runnervm8z2it (Microsoft Windows NT 10.0.26100.0)
+Host Application: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.EXE -command . 'D:\a\_temp\e015150b-11ca-4cf4-b070-332368b44e7e.ps1'
+Process ID: 6100
+PSVersion: 5.1.26100.34029
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.34029
+BuildVersion: 10.0.26100.34029
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+PS 5.1.26100.34029 10.0.26100.0 session 2
+
+
+exit 0
+
+
+Name              : AppleInc.AppleMusicWin
+Version           : 1.1795.15106.0
+PackageFamilyName : AppleInc.AppleMusicWin_nzyj5cx40ttqa
+
+
+
+SMTC ok:  sessions
+PS>TerminatingError(): "The pipeline has been stopped."
+pressed Agree
+pressed Start Listening
+b2 : 55 things
+helper up 643
+now null {"ok":false,"why":"Nothing's playing."}
+PLAYER start {"artist":"Katy Perry","app":"Chrome","album":"x","title":"Firework","state":"Playing"} 87 ms
+pause {"ok":true} 20 ms
+PLAYER pause {"artist":"Katy Perry","app":"Chrome","album":"x","title":"Firework","state":"Paused"} 5 ms
+resume {"ok":true} 8 ms
+PLAYER resume {"artist":"Katy Perry","app":"Chrome","album":"x","title":"Firework","state":"Playing"} 4 ms
+next {"ok":true} 21 ms
+PLAYER next {"artist":"Katy Perry","app":"Chrome","album":"x","title":"Roar","state":"Playing"} 4 ms
+previous {"ok":true} 5 ms
+PLAYER previous {"artist":"Katy Perry","app":"Chrome","album":"x","title":"Firework","state":"Playing"} 4 ms
+BUTTON none {"ok":false,"why":"Nothing's playing."}
+SPEAKER first {"already":true,"ok":true,"was":["My Computer"],"all":["Vertical Small Decrease","My Computer","Vertical Large Increase","Vertical Small Increase","Apollo","Vertical Large Decrease"]} 790 ms
+SPEAKER pc again {"already":true,"ok":true,"was":["My Computer"],"all":["My Computer","Apollo"]} 646 ms
+SPEAKER missing {"was":["My Computer"],"all":["My Computer","Apollo"],"none":"name"} 915 ms
+SPEAKER apollo {"ok":false,"was":["My Computer"],"all":["My Computer","Apollo"],"pressed":true} 5200 ms
+SPEAKER pc after {"already":true,"ok":true,"was":["My Computer"],"all":["My Computer","Apollo"]} 575 ms
+## speaker: 9346ms Katy Perry | Apple Music wants you to sign in or subscribe. It's on your PC screen.
+    67ms open
+    5317ms speaker speaker: no (wouldn't connect), of My Computer, Apollo
+    6820ms search: Katy Perry Artist | Last Friday Night (T.G.I.F.) Song · Katy Perry | The One That Got Away Song · Katy Perry | Dark Horse (feat. Juicy J) Song · Katy Perry | Roar Song · Katy Perry | Teenage Dream Song · Katy Perry | Firework Song · Katy Perry | Hot n Cold Song · Katy Perry | Katy Perry
+    6822ms picked artist Katy Perry (98)
+    7426ms page: play, 0 tracks
+    7590ms pressed
+    9346ms Apple's message came up
+## pc: 3596ms Roar by Katy Perry | Apple Music wants you to sign in or subscribe. It's on your PC screen.
+    16ms open
+    209ms speaker pc: already, of My Computer, Apollo
+    1594ms search: Roar Song · Katy Perry | Katy Perry Artist | PRISM (Deluxe Version) Album · Katy Perry | I Can't Handle Change Song · Roar | Christmas Kids Song · Roar | Forever Hits Playlist · Apple Music Hits | Roar Music Video · Katy Perry | I Can't Handle Change - EP Album · Roar | Katy Perry
+    1596ms picked song Roar by Katy Perry (98)
+    2000ms from its row: Play “Roar”
+    3596ms Apple's message came up
+**********************
+Windows PowerShell transcript end
+End time: 20261231004641
+**********************

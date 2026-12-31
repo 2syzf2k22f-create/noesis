@@ -1,0 +1,3 @@
+advertised 10.1.0.9
+CONNECT ('10.1.0.9', 56131) b'OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: iTunes/12.3 (Windows 10.0.26100 x64; x64) Chromium/158.0.4370.61\r\nClient-Instance: 3933FA3682C8E5CB\r\nDACP-ID: 3933FA3682C8E5CB\r\nActive-Remote: 1830013381\r\nApple-Challenge: luxLqggEei2rMGGRcJT6Sw\r\n\r\n'
+CONNECT ('10.1.0.9', 56135) b'OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: iTunes/12.3 (Windows 10.0.26100 x64; x64) Chromium/158.0.4370.61\r\nClient-Instance: 3933FA3682C8E5CB\r\nDACP-ID: 3933FA3682C8E5CB\r\nActive-Remote: 67721689\r\nApple-Challenge: yuKh5hFOXKtojE3lHh3p6w\r\n\r\n'
