@@ -34,8 +34,16 @@ function Now2 { try { foreach ($s in $mgr.GetSessions()) { $q = Await ($s.TryGet
 function Search($t,$n) { $e = Edit; if (-not $e) { $b = Id 'Search_Button'; if ($b) { Inv $b; Start-Sleep 2; $e = Edit } }; if (-not $e) { Dump "$n-noedit"; return }; "edit [$($e.Current.Name)] [$($e.Current.AutomationId)]"; $e.SetFocus(); try { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($t) } catch { "setvalue $_" }; Start-Sleep 2; Dump "$n-typed"; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 7; Dump "$n-found" }
 
 
-$ErrorActionPreference='Continue'
-Start-Process notepad; Start-Sleep 3
-& npx tsx run.mts 2>&1 | ForEach-Object { "$_" }
-Shot 'end'
+
+Get-Service | Where-Object { $_.Name -match 'bonjour|mdns' -or $_.DisplayName -match 'bonjour|mdns' } | Format-Table Name, DisplayName, Status, StartType | Out-String
+Get-Process | Where-Object { $_.Name -match 'mdns|bonjour|apple|AMP' } | Format-Table Name, Id | Out-String
+pip install -q zeroconf 2>&1 | Out-Null
+$ad = Start-Process python 'advert.py' -PassThru -RedirectStandardOutput out/ad.txt -RedirectStandardError out/ad.err; Start-Sleep 25
+Dump 'bar'
+foreach ($b in (Id 'TransportBar').FindAll('Descendants',$T)) { if ($b.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { "BTN [$($b.Current.Name)] id=[$($b.Current.AutomationId)]" } }
+$a = (Id 'TransportBar').FindAll('Descendants',$T) | Where-Object { $_.Current.Name -match 'AirPlay' -or $_.Current.AutomationId -match 'AirPlay' } | Select-Object -First 1
+if ($a) { "AIRPLAY [$($a.Current.Name)] [$($a.Current.AutomationId)]"; try { Inv $a } catch { try { $a.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { "x $_" } }; Start-Sleep 3; Shot 'fly'
+  $o=New-Object 'Collections.Generic.List[string]'; foreach ($p in Get-Process AppleMusic) { foreach ($w in $AE::RootElement.FindAll('Children',(New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty,$p.Id)))) { Tree $w 0 $o } }; $o | Set-Content out/fly.txt -Encoding UTF8 }
+else { 'no AirPlay button'; Restart-Service *onjour* -ErrorAction SilentlyContinue; Start-Sleep 20; Dump 'bar2' }
+Get-Content out/ad.txt, out/ad.err
 Stop-Transcript | Out-Null
