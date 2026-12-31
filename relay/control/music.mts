@@ -3,7 +3,7 @@ import { Hands } from "./hands.mts";
 
 import type { MusicWant as Want } from "../../src/core/control";
 export type { Want };
-export type Played = { ok: boolean; /** what was picked */ what?: string; now?: Now | null; why?: string; ms: number; trace: string[] };
+export type Played = { ok: boolean; /** where it's coming out, if that isn't where it was meant to */ at?: "pc"; /** what was picked */ what?: string; now?: Now | null; why?: string; ms: number; trace: string[] };
 export type Now = { app: string; title: string; artist: string; album: string; state: string };
 export type Item = { sec: string; name: string };
 type Found = { i: number; kind: "song" | "artist" | "album" | "playlist" | "video" | "station"; title: string; by: string; points: number };
@@ -76,15 +76,27 @@ export class Music {
       return r?.pressed ? { ok: true, what } : { ok: false, what, why: `I found ${what}, but couldn't line it up.` };
     } catch (e) { const m = (e as Error).message; return { ok: false, why: Object.entries(WHY).find(([k]) => m.includes(k))?.[1] ?? "Something went wrong with Apple Music." }; }
   }
+  /** Apple Music's own speaker list: "Apollo" is the one in his room (voice/airplay.py). */
+  private expect = false;
+  private async speaker(on: "pc" | "speaker", sure: boolean, mark: (s: string) => void): Promise<boolean> {
+    if (sure) this.expect = true;
+    const r = await this.hands.do<{ ok?: boolean; already?: boolean; none?: string; all?: string[]; was?: string[] }>("am_speaker", { name: on === "pc" ? "My Computer" : "Apollo", ...(this.expect && on === "speaker" ? { wait: 4000 } : {}) }, 20_000).catch((e) => ({ none: (e as Error).message, ok: false, all: [], was: [] as string[], already: false }));
+    mark(`speaker ${on}: ${r.already ? "already" : r.ok ? "chosen" : `no (${r.none ?? "wouldn't connect"})`}${r.all?.length ? `, of ${r.all.join(", ")}` : ""}`); return !!r.ok || (on === "pc" && r.none === "button");
+  }
+  /** Moves what's playing to his room or back to the PC. */
+  async move(on: "pc" | "speaker") { const trace: string[] = []; await this.hands.start(); const o = await this.hands.do<{ min: boolean }>("am_open", {}, 45_000); try { return { ok: await this.speaker(on, on === "speaker", (s) => trace.push(s)), trace }; } finally { if (o.min) await this.hands.do("am_hide").catch(() => {}); } }
   /** One at a time: a second request waits for the first to finish pressing things. */
-  play(w: Want): Promise<Played> { const go = this.busy.then(() => this.go(w)); this.busy = go.catch(() => null); return go; }
-  private async go(w: Want): Promise<Played> {
+  play(w: Want, ready = false): Promise<Played> { const go = this.busy.then(() => this.go(w, ready)); this.busy = go.catch(() => null); return go; }
+  private async go(w: Want, ready: boolean): Promise<Played> {
     const t0 = Date.now(), trace: string[] = [], mark = (s: string) => trace.push(`${Date.now() - t0}ms ${s}`.slice(0, 400)), end = (o: Omit<Played, "ms" | "trace">): Played => ({ ...o, ms: Date.now() - t0, trace });
     if (!Hands.available()) return end({ ok: false, why: "That only works on your Windows PC." });
     const h = this.hands; let hidden = false, what = "", front = 0;
     try {
       await h.start(); const before = await this.now().catch((e) => { mark(`now: ${(e as Error).message}`); return null; });
       front = (await h.do<{ h: number }>("am_front").catch(() => ({ h: 0 }))).h; const o = await h.do<{ fresh: boolean; min: boolean }>("am_open", {}, 45_000); hidden = o.min; mark(`open${o.fresh ? " (was closed)" : ""}${o.min ? " (was minimised)" : ""}`);
+      let there = await this.speaker(w.on ?? "speaker", ready, mark), want = w.on !== "pc" && (w.on === "speaker" || ready);
+      // (it may only connect once something's playing)
+      const settle = async () => { if (!there && want) there = await this.speaker("speaker", false, mark); return !there && want ? { at: "pc" as const } : {}; };
       let done = false;
       if (w.mine || w.kind === "playlist") {
         const { lists } = await h.do<{ lists: string[] }>("am_lists", {}, 9000), q = plain(w.q), at = lists.map(plain), i = [at.indexOf(q), at.findIndex((n) => n.startsWith(q)), at.findIndex((n) => ` ${n} `.includes(` ${q} `))].find((n) => n >= 0) ?? -1; mark(`${lists.length} playlists of his, ${i < 0 ? "none" : lists[i]}`);
@@ -114,12 +126,12 @@ export class Music {
       // Windows knows what's really playing
       for (const until = Date.now() + 9000; Date.now() < until;) {
         await sleep(200); const n = await this.now().catch(() => null);
-        if (n && /applemusic/i.test(n.app) && n.state === "Playing" && n.title && (n.title !== before?.title || before?.state !== "Playing" || Date.now() > until - 5000)) { mark(`playing ${n.title} by ${n.artist}`); return end({ ok: true, what, now: n }); }
+        if (n && /applemusic/i.test(n.app) && n.state === "Playing" && n.title && (n.title !== before?.title || before?.state !== "Playing" || Date.now() > until - 5000)) { mark(`playing ${n.title} by ${n.artist}`); return end({ ok: true, what, now: n, ...(await settle()) }); }
         if (Date.now() > until - 7500) {
           const st = await h.do<{ notice: boolean; button: string; enabled: boolean }>("am_state").catch(() => null);
           if (st?.notice) { mark("Apple's message came up"); hidden = false; return end({ ok: false, what, why: NOTICE }); }
           // its own button says pause: it's playing, even if Windows hasn't been told
-          if (Date.now() > until - 4500 && st?.enabled && /^(?:pause|stop)$/i.test(st.button)) { mark(`its button says ${st.button}${n ? `; Windows says ${n.app} ${n.state} ${n.title}` : "; Windows says nothing"}`); return end({ ok: true, what, now: null }); }
+          if (Date.now() > until - 4500 && st?.enabled && /^(?:pause|stop)$/i.test(st.button)) { mark(`its button says ${st.button}${n ? `; Windows says ${n.app} ${n.state} ${n.title}` : "; Windows says nothing"}`); return end({ ok: true, what, now: null, ...(await settle()) }); }
         }
       }
       const s = await h.do<{ button: string; enabled: boolean }>("am_state").catch(() => null); mark(`not playing: button ${s?.button} ${s?.enabled}`);

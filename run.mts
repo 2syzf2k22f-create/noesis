@@ -16,5 +16,8 @@ const P = async (n: string) => { const a = Date.now(); console.log("PLAYER", n, 
 await P("start"); for (const how of ["pause", "resume", "next", "previous"] as const) { const a = Date.now(); console.log(how, JSON.stringify(await m.press(how).catch((e) => String(e))), Date.now() - a, "ms"); await new Promise((r) => setTimeout(r, 900)); await P(how); }
 shot("player"); execFileSync("powershell.exe", ["-NoProfile", "-Command", "Stop-Process -Name chrome -Force"]);
 console.log("BUTTON none", JSON.stringify(await m.press("next")));
-await go("roar", { q: "Roar" }); await go("case", { q: "katy perry now" }); console.log("BUTTON", JSON.stringify(await m.press("pause")), JSON.stringify(await h.do("am_state")));
+const sp = async (n: string, b: object) => { const t = Date.now(); console.log("SPEAKER", n, JSON.stringify(await h.do("am_speaker", b, 20000).catch((e) => String(e))), Date.now() - t, "ms"); shot("sp-" + n); };
+await h.do("am_open", {}, 45000); await sp("first", { name: "My Computer", wait: 8000 }); await sp("pc again", { name: "My Computer" }); await sp("missing", { name: "Kitchen" }); await sp("apollo", { name: "Apollo" }); await sp("pc after", { name: "My Computer" });
+const go2 = async (n: string, w: Want, ready: boolean) => { const r = await m.play(w, ready); console.log(`## ${n}: ${r.ms}ms ${r.what} | ${r.why ?? ""} ${r.at ?? ""}`); for (const x of r.trace) console.log("   ", x); shot(n); execFileSync("powershell.exe", ["-NoProfile", "-File", "shut.ps1"]); };
+await go2("speaker", { q: "Katy Perry" }, true); await go2("pc", { q: "Roar", on: "pc" }, true);
 process.exit(0);
