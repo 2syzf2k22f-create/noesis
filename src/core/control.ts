@@ -17,9 +17,12 @@ export type Intent =
   | { kind: "goal"; goal: string; here: boolean }
   | { kind: "power"; how: "wake" | "sleep" | "lock" | "off" | "restart" }
   | { kind: "routine"; which: "home" | "bed" }
+  | { kind: "music"; do: "play"; want: MusicWant }
+  | { kind: "music"; do: "pause" | "resume" | "next" | "previous" | "now" }
   | null;
+export type MusicWant = { q: string; /** what he said it was */ kind?: "song" | "artist" | "album" | "playlist"; /** one of his own playlists */ mine?: boolean; shuffle?: boolean; /** a mood or style: anything close will do */ loose?: boolean };
 /** What came before: nothing, a control session that has just finished, or one that's still going. */
-export type Around = { busy?: boolean; recent?: boolean; /** app = installed on his PC, site = one he's been to */ known?: (name: string) => "app" | "site" | null; /** names of sites he's had it work on */ sites?: string[] };
+export type Around = { busy?: boolean; recent?: boolean; /** app = installed on his PC, site = one he's been to */ known?: (name: string) => "app" | "site" | null; /** names of sites he's had it work on */ sites?: string[]; /** he's had music on lately, so "skip" and "pause" mean that */ music?: boolean };
 
 const SITES: Record<string, string> = { youtube: "https://www.youtube.com/results?search_query=", google: "https://www.google.co.uk/search?q=", amazon: "https://www.amazon.co.uk/s?k=", ebay: "https://www.ebay.co.uk/sch/i.html?_nkw=", wikipedia: "https://en.wikipedia.org/w/index.php?search=", reddit: "https://www.reddit.com/search/?q=", "google images": "https://www.google.co.uk/search?udm=2&q=", "google maps": "https://www.google.com/maps/search/", spotify: "https://open.spotify.com/search/", tiktok: "https://www.tiktok.com/search?q=", ebuyer: "https://www.ebuyer.com/search?q=", twitch: "https://www.twitch.tv/search?term=", netflix: "https://www.netflix.com/search?q=", "bbc iplayer": "https://www.bbc.co.uk/iplayer/search?q=" };
 export const FAMOUS_NAMES = new Set(["youtube", "google", "gmail", "amazon", "ebay", "reddit", "twitter", "instagram", "tiktok", "facebook", "whatsapp", "netflix", "twitch", "wikipedia", "bbc", "bbc news", "bbc sport", "bbc iplayer", "iplayer", "chess com", "chess.com", "lichess", "wordle", "connections", "github", "chatgpt", "sky sports", "google maps", "google docs", "google drive", "google images", "linkedin", "pinterest", "physics and maths tutor", "save my exams", "dr frost", "krillion", "noesis", "claude"]);
@@ -65,8 +68,40 @@ function target(raw: string, a: Around): { what: string; as?: "site" | "app"; su
   return { what, as: as ?? (addr ? "site" : k ?? (what === "apple music" ? "app" : undefined)), sure: !!as || addr || !!k || FAMOUS_NAMES.has(what) || COMMON_APPS.has(what) };
 }
 
+const NOT_MUSIC = /\b(?:games?|chess|wordle|connections|quiz|videos?|clips?|youtube|netflix|twitch|iplayer|spotify|tiktok|films?|movie|episodes?|series|podcasts?|radio|stations?|news|sounds?|noises?|alarm|timer|trailer|highlights|match|level|round|streams?|against|roblox|minecraft|steam|fifa|football|cards|poker|darts|tomorrow|tonight|every|when|until|wake|latest|newest|new|liked|favou?rites?|recently|queue|playlists|then)\b|\b(?:in|at|after) (?:\d|a (?:minute|few)|an? hour|half|one|two|three|four|five|six|seven|eight|nine|ten)\b/;
+const TUNES = "(?:music|songs?|tunes?|tracks?|playlist|album)";
+/** Music, when that's clearly what he means. */
+export function musicIntent(text: string, a: Around = {}): Extract<Intent, { kind: "music" }> | null {
+  const t = plainAsk(text); if (!t || t.split(" ").length > 14) return null;
+  const is = (d: "pause" | "resume" | "next" | "previous" | "now") => ({ kind: "music" as const, do: d });
+  if (new RegExp(`^(?:pause|stop|turn off|switch off|kill|cut) (?:the |this |that |my )?${TUNES}$`).test(t) || (a.music && /^pause(?: it| that| this)?$/.test(t))) return is("pause");
+  if (new RegExp(`^(?:resume|unpause|un pause|continue|carry on with|carry on|restart|play|start|put) (?:the |my |some )?(?:music|tunes)(?: on| again| back on)?$|^(?:play|put on) (?:some )?(?:music|tunes)$|^(?:put|stick|turn) (?:the |some |my )?(?:music|tunes) (?:back )?on$`).test(t) || (a.music && /^(?:resume|unpause)(?: it)?$/.test(t))) return is("resume");
+  if (/^(?:skip|next|change)(?: to)?(?: (?:the|this|that))?(?: next)? (?:song|track|tune)$|^(?:play |put on )(?:the )?next (?:song|track|one)$/.test(t) || (a.music && /^(?:skip|next|skip (?:it|this|that|this one|that one)|next one)$/.test(t))) return is("next");
+  if (/^(?:play |go back to |go back a |back a )?(?:the )?(?:previous|last) (?:song|track|tune)(?: again)?$|^(?:go )?back a (?:song|track)$/.test(t)) return is("previous");
+  if (/^(?:what|which) (?:song|track|tune) (?:is|s) (?:this|that|playing|on)(?: now)?$|^(?:what s|what is|whats) (?:this|that|the) (?:song|track|tune)(?: called)?$|^(?:what s|what is|whats) (?:playing|on)(?: (?:right )?now)?$|^who (?:sings|sang|is singing|s singing) (?:this|that)(?: song)?$|^who (?:is|s) (?:this|that) (?:song )?by$/.test(t) && (a.music || !/^(?:what s|what is|whats) on\b/.test(t))) return is("now");
+
+  const m = /^(play|shuffle|listen to|put on|stick on|throw on|whack on|bang on) (.+)$/.exec(t); if (!m) return null;
+  const x = m[2].replace(/ (?:on|in|from|using) (?:my |the )?(?:pc|computer|apple music|laptop)$/, "").replace(/ on shuffle$| shuffled$/, "");
+  if (NOT_MUSIC.test(x.replace(/\bnew (?=order|york|jeans|kids|radicals|rules|edition|found)/, "")) || /^(?:it|that|this|them|him|her|me|us|again|back|along|with|for|around|up|one|another|dead|hard|nice|here|now|a|an|both|all|everything)\b|^the (?:next|last|previous|first|second|third|other|same)\b|^(?:something|anything|some)$/.test(x)) return null;
+  if (a.known?.(x) || FAMOUS_NAMES.has(x) || siteNamed(x, a.sites ?? [])) return null;
+  // "put on my coat": only when it's plainly something to listen to
+  if (!/^(?:play|shuffle|listen)/.test(m[1]) && !(/^some /.test(x) || / by /.test(x) || new RegExp(`\\b${TUNES}\\b`).test(x))) return null;
+  // his own words, with their apostrophes, for the search
+  const raw = new RegExp(`\\b${m[1].replace(" ", "\\s+")}\\s+(.+)$`, "i").exec(text.replace(/[’‘]/g, "'"))?.[1] ?? x;
+  let q = raw.replace(/[.!?]+\s*$/, ""); for (let i = 0; i < 4; i++) q = q.replace(/[,\s]+(?:please|for me|right now|quickly|thanks|thank you|cheers|mate|apollo|would you|will you|on shuffle|shuffled|(?:on|in|from|using) (?:my |the )?(?:pc|computer|apple music|laptop))\s*$/i, "").trim();
+  const want: MusicWant = { q, ...(m[1] === "shuffle" || / (?:on shuffle|shuffled)\b/.test(t) ? { shuffle: true } : {}) };
+  let k: RegExpExecArray | null;
+  if ((k = /^(my |the |a |our )?(.+?) playlist$/i.exec(q)) || (k = /^(my |the |a )?playlist (?:called |named )?(.+)$/i.exec(q))) return { kind: "music", do: "play", want: { ...want, q: k[2], kind: "playlist", ...(/my|our/i.test(k[1] ?? "") ? { mine: true } : {}) } };
+  if ((k = /^(?:the )?album (.+)$/i.exec(q)) || (k = /^(?:the )?(.+?) album$/i.exec(q)) || (k = /^(?:the )?(.+?) album (by .+)$/i.exec(q))) return { kind: "music", do: "play", want: { ...want, q: k[2] ? `${k[1]} ${k[2]}` : k[1], kind: "album" } };
+  if ((k = /^(?:the )?(?:song|track) (.+)$/i.exec(q))) return { kind: "music", do: "play", want: { ...want, q: k[1], kind: "song" } };
+  if ((k = /^(?:some|something|anything|any) (?:songs? |music |stuff )?(?:by|from) (.+)$/i.exec(q))) return { kind: "music", do: "play", want: { ...want, q: k[1], kind: "artist" } };
+  if ((k = /^(?:something|anything) (.+)$/i.exec(q)) || (k = /^(?:some )?(.+? (?:music|songs|tunes|beats|vibes|bangers|classics))$/i.exec(q))) return { kind: "music", do: "play", want: { ...want, q: k[1], kind: "playlist", loose: true } };
+  return { kind: "music", do: "play", want: { ...want, q: q.replace(/^some /i, "") } };
+}
+
 export function pcIntent(text: string, a: Around = {}): Intent {
   const t = plainAsk(text); if (!t || t.length > 600) return null;
+  const tune = musicIntent(text, a); if (tune) return tune;
   const onPc = ON_PC.test(t) || new RegExp(`^(?:on|in|use|using|with) (?:my |the )?(?:${PC}|browser)\\b|\\b(?:control|take over|take control of|use) (?:my |the )?(?:${PC}|browser|screen|mouse)\\b`).test(t);
   const words = t.split(" ").length;
   const one = (s: Step, say: string): Intent => ({ kind: "quick", steps: [s], say });
@@ -102,6 +137,7 @@ export function pcIntent(text: string, a: Around = {}): Intent {
   if ((m = /^(?:snap|move|put|throw|send|stick) (?:the |my )?(.+?)(?: window)? (?:on |to |onto |over to )?(?:the |my )?(left|right|other (?:screen|monitor)|second (?:screen|monitor))(?: side| half)?(?: of the screen)?$/.exec(t)) && words < 13) {
     const it = /^(?:this|that|it)$/.test(m[1]), k = it ? null : target(m[1], a); if (it || k?.sure) return one({ do: "window", how: /left|right/.test(m[2]) ? m[2] as "left" : "other", ...(it ? {} : { what: k!.what }) }, "");
   }
+  if ((m = /^turn (?:the |this |my )?(?:music|song)(?: volume)? (up|down)(?: a (?:bit|little|lot))?$|^turn (up|down) (?:the |this |my )?(?:music|song)(?: a (?:bit|little|lot))?$|^(?:the )?music (up|down)(?: a (?:bit|little|lot))?$/.exec(t))) return one({ do: "media", key: (m[1] ?? m[2] ?? m[3]) === "up" ? "volume_up" : "volume_down", times: /lot/.test(t) ? 12 : 5 }, "");
   if ((m = new RegExp(`^(?:turn |set |put )?(?:my |the )?${PC}(?: s)?(?: volume)? (up|down)(?: a (?:bit|little|lot))?$|^turn (up|down) (?:my |the )?${PC}(?: s)?(?: volume)?(?: a (?:bit|little))?$`).exec(t))) { const up = (m[1] ?? m[2]) === "up"; return one({ do: "media", key: up ? "volume_up" : "volume_down", times: /lot/.test(t) ? 12 : 5 }, up ? "PC's up a bit." : "PC's down a bit."); }
   if ((m = new RegExp(`^(?:turn |set |put )?(?:my |the )?${PC}(?: s)?(?: volume)? (?:to|at) (\\d{1,3}|${Object.keys(NUM).join("|")})(?: ?%| percent)?$`).exec(t))) { const n = Math.min(100, NUM[m[1]] ?? Number(m[1])); return one({ do: "volume", to: n }, `PC volume's at ${n}.`); }
   if (new RegExp(`^(?:un)?mute (?:my |the )?${PC}$`).test(t)) return one({ do: "media", key: "mute" }, /^un/.test(t) ? "Sound's back on." : "Muted.");

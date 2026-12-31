@@ -179,6 +179,26 @@ function Went-In($e, [string]$s) {
 function To-Front { $f = $API::GetForegroundWindow(); if ($f -eq $script:target -or (PidOf $f) -eq (PidOf $script:target)) { return }; if (-not (Front $script:target)) { throw 'BEHIND' } }
 function Info($e) { $c = $e.Current; $k = $kinds[$c.ControlType.Id]; @{ kind = [string]$k; label = (Clean $c.Name 300); help = (Clean $c.HelpText 120); aid = [string]$c.AutomationId; password = $c.IsPassword; enabled = $c.IsEnabled; app = (ProcName $c.ProcessId); class = [string]$c.ClassName } }
 
+# ---- Apple Music, by the names Apple gives its own buttons. Nothing here needs the window in front or the mouse.
+function Any-Id($root, $id) { $root.FindFirst($TS::Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, $id)) }
+function Of-Type($root, $type) { $root.FindAll($TS::Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, $CT::$type)) }
+function Letters($s) { ([string]$s).ToLower() -replace '[^\p{L}\p{N}]+', '' }
+function Do-It($e) { try { $e.GetCurrentPattern($P.invoke).Invoke() } catch [System.Windows.Automation.ElementNotAvailableException] {} }
+function Am-Window { foreach ($w in @(Tops | Where-Object { $_.app -eq 'AppleMusic' })) { $h = [IntPtr][long]$w.h; try { $e = $AE::FromHandle($h); if ((Any-Id $e 'TransportBar') -or (Any-Id $e 'NavView')) { $script:amh = $h; return $e } } catch {} }; $null }
+function Am-Root { if ($script:amh -and $API::IsWindow($script:amh)) { try { return $AE::FromHandle($script:amh) } catch {} }; $e = Am-Window; if (-not $e) { throw 'AM_CLOSED' }; $e }
+# Apple's own message over the top: sign in, or subscribe
+function Am-Notice { foreach ($w in @(Tops | Where-Object { $_.app -eq 'AppleMusic' })) { try { if (Any-Id ($AE::FromHandle([IntPtr][long]$w.h)) 'WebView2') { return $true } } catch {} }; $false }
+function Until($ms, $what) { $end = [DateTime]::UtcNow.AddMilliseconds($ms); do { $v = & $what; if ($v) { return $v }; Start-Sleep -Milliseconds 70 } while ([DateTime]::UtcNow -lt $end); $null }
+function Am-PagePlay($root) { $b = Any-Id $root 'PlayButtonElement'; if ($b) { return $b }; foreach ($x in (Of-Type $root 'Button')) { try { if ($x.Current.Name -eq 'Play' -and -not $x.Current.AutomationId) { return $x } } catch {} }; $null }
+# ---- what Windows says is playing, in any app
+function Await($op, $type) { if (-not $script:asTask) { Add-Type -AssemblyName System.Runtime.WindowsRuntime; $script:asTask = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0] }; $k = $script:asTask.MakeGenericMethod($type).Invoke($null, @($op)); if (-not $k.Wait(4000)) { throw 'SLOW' }; $k.Result }
+function Players {
+  if (-not $script:mgr) { $t = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]; $script:mgr = Await ($t::RequestAsync()) $t }
+  $cur = $script:mgr.GetCurrentSession(); $ct = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
+  foreach ($s in @($script:mgr.GetSessions() | Where-Object { $_ })) { $q = $null; try { $q = Await ($s.TryGetMediaPropertiesAsync()) $ct } catch {}; [pscustomobject]@{ s = $s; app = [string]$s.SourceAppUserModelId; title = [string]$q.Title; artist = [string]$q.Artist; album = [string]$q.AlbumTitle; state = [string]$s.GetPlaybackInfo().PlaybackStatus; current = ($cur -and $cur.SourceAppUserModelId -eq $s.SourceAppUserModelId) } }
+}
+function The-Player($all) { $m = @($all | Where-Object { $_.state -eq 'Playing' } | Sort-Object { $_.app -notmatch 'AppleMusic' }) + @($all | Where-Object { $_.app -match 'AppleMusic' }) + @($all | Where-Object { $_.current }) + @($all); if ($m.Count) { $m[0] } }
+
 $cmds = @{
   ping = { @{ up = $true; dpi = $dpi; old = [string]$script:noOld; session = [Diagnostics.Process]::GetCurrentProcess().SessionId; desktop = [Environment]::UserInteractive } }       # (session 0 has no desktop: started by a task that runs signed out)
   tops = { @{ windows = @(Tops) } }
@@ -271,6 +291,59 @@ $cmds = @{
   sleep = { $out.WriteLine('{"id":' + $script:rid + ',"ok":true,"r":{}}'); Start-Sleep -Milliseconds 300; [void][System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false); $null }
   exe = { param($r) try { @{ path = [Diagnostics.Process]::GetProcessById([int]$r.pid).MainModule.FileName } } catch { @{ path = '' } } }
   network = { @{ adapters = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $a = $_; $m = ''; try { $m = [string](Get-NetAdapterPowerManagement -Name $a.Name -ErrorAction Stop).WakeOnMagicPacket } catch {}; @{ name = $a.Name; what = $a.InterfaceDescription; mac = $a.MacAddress; wifi = ($a.PhysicalMediaType -match '802.11|Wireless'); wake = $m } }) } }
+  # ---- music
+  am_open = { param($r) $w0 = Am-Window; $fg = $API::GetForegroundWindow(); $fresh = $false
+    if (-not $w0) { $fresh = $true; if (-not $script:apps) { $script:apps = @(Get-StartApps | ForEach-Object { [pscustomobject]@{ name = $_.Name; id = $_.AppID } }) }; $a = @($script:apps | Where-Object { $_.name -like 'Apple Music*' })[0]; if (-not $a) { throw 'AM_MISSING' }
+      Start-Process ('shell:AppsFolder\' + $a.id); $w0 = Until 25000 { Am-Window }; if (-not $w0) { throw $(if (@(Tops | Where-Object { $_.app -eq 'AppleMusic' }).Count) { 'AM_SETUP' } else { 'AM_CLOSED' }) }
+      [void](Until 6000 { (Any-Id $w0 'Search_Button') -or @(Of-Type $w0 'Edit').Count })
+      if (-not $r.show -and $fg -ne [IntPtr]::Zero -and $API::IsWindow($fg)) { [void](Front $fg) } }
+    # hidden away: brought back without taking over from whatever he's doing
+    $min = $API::IsIconic($script:amh); if ($min) { [void]$API::ShowWindowAsync($script:amh, 4); Start-Sleep -Milliseconds 350 }
+    @{ fresh = $fresh; min = $min } }
+  am_hide = { if ($script:amh) { [void]$API::ShowWindowAsync($script:amh, 7) }; @{ ok = $true } }
+  am_search = { param($r) $root = Am-Root; $q = [string]$r.q
+    $box = @(Of-Type $root 'Edit')[0]
+    if (-not $box) { $b = Any-Id $root 'Search_Button'; if (-not $b) { throw 'AM_NOBOX' }; Do-It $b; $box = Until 3000 { @(Of-Type (Am-Root) 'Edit')[0] }; if (-not $box) { throw 'AM_NOBOX' } }
+    $box.GetCurrentPattern($P.value).SetValue($q); $up = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($box); $how = 'search'; Start-Sleep -Milliseconds 120
+    try { $up.GetCurrentPattern($P.invoke).Invoke() } catch { $how = 'enter'; if (-not (Front $script:amh)) { throw 'BEHIND' }; $box.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
+    # the first press sometimes goes unnoticed: pressed again until the page says it's looking
+    $st = $null; for ($n = 0; $n -lt $(if ($r.last) { 9 } else { 5 }) -and -not $st; $n++) { if ($n -and $how -eq 'search') { try { $up.GetCurrentPattern($P.invoke).Invoke() } catch {}; $presses = $n + 1 }; $st = Until 900 { $x = Any-Id $root 'SearchPageStatus'; if ($x -and $x.Current.Name -and (Letters $x.Current.Name).Contains((Letters $q))) { $x } } }
+    if (-not $st) { throw 'AM_NOPAGE' }; if ($presses) { $how += " x$presses"; $presses = 0 }
+    $lib = Any-Id $root 'SearchAppleMusic'; if ($lib) { try { $tg = $lib.GetCurrentPattern($P.toggle); if ($tg.Current.ToggleState -eq 'Off') { $tg.Toggle(); Start-Sleep -Milliseconds 400; $how += '+catalogue' } } catch {} }
+    $sec = [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, 'ListViewItem'); $card = [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, 'GridViewItem')
+    $found = Until $(if ($r.last) { 8000 } else { 4500 }) { $o = New-Object System.Collections.ArrayList; foreach ($s in $root.FindAll($TS::Descendants, $sec)) { $sn = $s.Current.Name; if ($sn -match '^(Top Results|Songs|Artists|Albums|Playlists)$') { foreach ($c in $s.FindAll($TS::Descendants, $card)) { [void]$o.Add(@{ sec = $sn; e = $c; name = (Clean $c.Current.Name 200) }) } } }; if ($o.Count) { , $o } }
+    $script:am = @($found | Where-Object { $_ }); @{ how = $how; items = @($script:am | ForEach-Object { @{ sec = $_.sec; name = $_.name } }); status = (Clean $st.Current.Name 200) } }
+  # opens one of the results, and says what's on its page
+  am_go = { param($r) $x = $script:am[[int]$r.i]; if (-not $x) { throw 'GONE' }; $root = Am-Root; try { $x.e.GetCurrentPattern($P.item).ScrollIntoView() } catch {}; Do-It $x.e
+    $btn = Until 9000 { if (Am-Notice) { return 'notice' }; if (-not (Any-Id $root 'SearchPageStatus')) { Am-PagePlay $root } }
+    if ($btn -is [string]) { return @{ notice = $true } }; if (-not $btn) { return @{ none = $true } }; $script:amPlay = $btn
+    $script:amTracks = @(); if ($r.tracks) { $script:amTracks = @(Until 2500 { $l = @(Of-Type $root 'ListItem' | Where-Object { $_.Current.Name -match '^Track \d+' }); if ($l.Count) { , $l } }) | ForEach-Object { $_ } }
+    @{ play = $true; tracks = @($script:amTracks | ForEach-Object { (Clean $_.Current.Name 200) }) } }
+  # a song's own menu has Play "its name" in it: pressing the row itself only chooses it
+  am_song = { param($r) $row = $null; $rx = $(if ($r.when -eq 'next') { '^Play Next$' } elseif ($r.when -eq 'later') { '^(Play Last|Play Later|Add to Queue)$' } else { '^Play\s*["\u201c\u2018'']' }); if ($null -ne $r.track) { $row = @($script:amTracks)[[int]$r.track] } else { $row = $script:am[[int]$r.i].e }; if (-not $row) { throw 'GONE' }
+    try { $row.GetCurrentPattern($P.item).ScrollIntoView(); Start-Sleep -Milliseconds 90 } catch {}
+    $more = Until 1500 { @(Of-Type $row 'Button' | Where-Object { $_.Current.Name -eq 'More' })[0] }; if (-not $more) { return @{ none = 'more' } }; Do-It $more
+    $it = Until 2500 { foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $row.Current.ProcessId))) { foreach ($m in (Of-Type $w 'MenuItem')) { if ($m.Current.Name -match $rx) { return $m } } } }
+    if (-not $it) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); return @{ none = 'menu' } }; $n = Clean $it.Current.Name 200; Do-It $it; @{ pressed = $n } }
+  am_front = { @{ h = $API::GetForegroundWindow().ToInt64() } }
+  am_back = { param($r) $h = [IntPtr][long]$r.h; if ($h -ne [IntPtr]::Zero -and $API::IsWindow($h) -and $h -ne $script:amh -and $API::GetForegroundWindow() -ne $h) { @{ back = (Front $h) } } else { @{ back = $false } } }
+  am_press = { param($r) $root = Am-Root; $e = $null
+    if ($null -ne $r.track) { $e = @($script:amTracks)[[int]$r.track]; try { $e.GetCurrentPattern($P.item).ScrollIntoView(); Start-Sleep -Milliseconds 60 } catch {} } elseif ($r.shuffle) { $e = Any-Id $root 'ShuffleButtonElement' }
+    if (-not $e) { $e = $script:amPlay }; if (-not $e) { throw 'GONE' }; Do-It $e; @{ ok = $true } }
+  # his own playlists, listed down the side
+  am_lists = { param($r) $root = Am-Root; $hd = Any-Id $root 'Sidebar_Header_Playlists'; if (-not $hd) { return @{ lists = @() } }; $shut = $false
+    if (-not @(Of-Type $root 'Edit').Count) { $b = Any-Id $root 'Hamburger_Button'; if ($b) { Do-It $b; $shut = $true; Start-Sleep -Milliseconds 400; $hd = Any-Id $root 'Sidebar_Header_Playlists' } }
+    try { $x = $hd.GetCurrentPattern($P.expand); if ($x.Current.ExpandCollapseState -ne 'Expanded') { $x.Expand(); Start-Sleep -Milliseconds 400 } } catch {}
+    $script:am = @(Of-Type $hd 'ListItem' | Where-Object { $_.Current.AutomationId -ne 'Sidebar_AllPlaylists' -and $_.Current.Name } | ForEach-Object { @{ sec = 'Mine'; e = $_; name = (Clean $_.Current.Name 200) } }); if ($shut -and -not $script:am.Count) { Do-It (Any-Id $root 'Hamburger_Button'); Start-Sleep -Milliseconds 350 }; @{ lists = @($script:am | ForEach-Object { $_.name }); opened = $shut } }
+  am_list = { param($r) $x = $script:am[[int]$r.i]; if (-not $x) { throw 'GONE' }; $root = Am-Root; $x.e.GetCurrentPattern($P.select).Select(); Start-Sleep -Milliseconds 300
+    $script:amPlay = Until 7000 { if (-not (Any-Id $root 'SearchPageStatus')) { Am-PagePlay $root } }; @{ play = [bool]$script:amPlay } }
+  am_state = { $root = Am-Root; $b = Any-Id $root 'TransportControl_PlayPauseStop'; @{ notice = [bool](Am-Notice); button = $(if ($b) { [string]$b.Current.Name } else { '' }); enabled = $(if ($b) { $b.Current.IsEnabled } else { $false }) } }
+  am_button = { param($r) $e = Am-Window; if (-not $e) { return @{ ok = $false } }; $b = Any-Id $e $(switch ([string]$r.how) { 'next' { 'TransportControl_SkipForward' } 'previous' { 'TransportControl_SkipBack' } default { 'TransportControl_PlayPauseStop' } })
+    if (-not $b -or -not $b.Current.IsEnabled) { return @{ ok = $false } }; $on = $b.Current.Name -match '^(Pause|Stop)$'; if (($r.how -eq 'pause' -and -not $on) -or ($r.how -eq 'resume' -and $on)) { return @{ ok = ($r.how -eq 'resume') } }; Do-It $b; @{ ok = $true } }
+  playing = { $all = @(); try { $all = @(Players) } catch { $script:mgr = $null; $all = @(Players) }; $x = The-Player $all; @{ now = $(if ($x) { @{ app = $x.app; title = $x.title; artist = $x.artist; album = $x.album; state = $x.state } } else { $null }); all = @($all | ForEach-Object { @{ app = $_.app; title = $_.title; artist = $_.artist; state = $_.state } }) } }
+  player = { param($r) $x = The-Player @(Players); if (-not $x) { return @{ none = $true } }; $b = [bool]
+    try { $ok = switch ([string]$r.how) { 'pause' { Await ($x.s.TryPauseAsync()) $b } 'resume' { Await ($x.s.TryPlayAsync()) $b } 'next' { Await ($x.s.TrySkipNextAsync()) $b } 'previous' { Await ($x.s.TrySkipPreviousAsync()) $b } default { throw 'WHAT' } } } catch { $script:mgr = $null; return @{ none = $true } }      # (a player that has just been closed)
+    @{ ok = [bool]$ok; app = $x.app; state = $x.state } }
   screens = { @{ screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{ x = $_.Bounds.X; y = $_.Bounds.Y; w = $_.Bounds.Width; h = $_.Bounds.Height; primary = $_.Primary } }) } }
 }
 
