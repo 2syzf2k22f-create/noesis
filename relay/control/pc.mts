@@ -188,9 +188,10 @@ export class PcControl {
     if (m.what === "play") {
       const want = m.want as MusicWant;
       if ((await this.o.store.get("settings", "main").catch(() => null))?.data?.music_service === "spotify") { const r = (await this.o.tool("music_play", { query: want.q }, { jobId: null, actor: "apollo" })) as { played?: boolean; why?: string; track?: string }; return { ok: !!r.played, what: r.track, why: r.why }; }
-      const r = await theMusic().play(want);
-      void this.o.store.insert("action_log", { actor: "apollo", tool: "music", table_name: null, row_id: null, before: null, after: { want, ok: r.ok, what: r.what, why: r.why, ms: r.ms, trace: r.trace } }).catch(() => null); return { ok: r.ok, what: r.what, why: r.why, now: r.now };
+      const r = await theMusic().play(want, m.speaker === true);
+      void this.o.store.insert("action_log", { actor: "apollo", tool: "music", table_name: null, row_id: null, before: null, after: { want, ok: r.ok, what: r.what, why: r.why, ms: r.ms, trace: r.trace } }).catch(() => null); return { ok: r.ok, what: r.what, why: r.why, now: r.now, at: r.at };
     }
+    if (m.what === "move") { const r = await theMusic().move(m.on === "pc" ? "pc" : "speaker"); void this.o.store.insert("action_log", { actor: "apollo", tool: "music", table_name: null, row_id: null, before: null, after: { move: m.on, ...r } }).catch(() => null); return { ok: r.ok, why: r.ok ? undefined : m.on === "pc" ? "I couldn't switch it back to your PC." : "Apple Music can't see my speaker at the moment." }; }
     if (m.what === "now") return { ok: true, now: await theMusic().now() };
     return theMusic().press(m.what as "pause");
   }

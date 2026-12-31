@@ -15,7 +15,8 @@ sudo test -f "$RELAY/.env.relay" || { echo "Apollo isn't set up on this Pi yet: 
 
 say "1 of 6: Packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq git curl python3-venv alsa-utils bluez bluez-alsa-utils >/dev/null
+sudo apt-get install -y -qq git curl python3-venv alsa-utils bluez bluez-alsa-utils shairport-sync >/dev/null
+sudo systemctl disable --now shairport-sync >/dev/null 2>&1 || true   # Apollo runs its own copy, so it can talk over the music
 
 say "2 of 6: A separate user for the voice (no password, no admin rights)"
 id apollo-voice >/dev/null 2>&1 || sudo useradd --system --create-home --home-dir "$VHOME" --shell /usr/sbin/nologin apollo-voice

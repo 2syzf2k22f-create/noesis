@@ -508,8 +508,8 @@ Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used } | ForEach-Object {
   {
     name: "music_play",
     description: "Play a specific song in Reg's music app (Apple Music by default, or Spotify if settings.data.music_service = \"spotify\"). For Apple Music pass query = \"song by artist\", an artist, an album or a playlist, with kind if you know it (kind=playlist also suits a mood: query \"chill\"); it says what's really playing. latest_liked=true plays the newest item in Recently Added. On Spotify: Give track_uri (from music_search/music_library), or query (searches and plays the best match), or latest_liked=true (newest track in Liked Songs). Opens the Spotify app if needed. Always name the track that's playing in your reply. If it can't play (not connected, not Premium), it opens a Spotify search instead and says why: tell Reg.",
-    input: { track_uri: z.string().regex(/^spotify:track:[A-Za-z0-9]+$/).optional(), query: z.string().max(200).optional(), latest_liked: z.boolean().optional(), kind: z.enum(["song", "artist", "album", "playlist"]).optional(), mine: z.boolean().optional().describe("one of his own playlists"), shuffle: z.boolean().optional() },
-    async run(ctx, a: { track_uri?: string; query?: string; latest_liked?: boolean; kind?: Want["kind"]; mine?: boolean; shuffle?: boolean }) {
+    input: { track_uri: z.string().regex(/^spotify:track:[A-Za-z0-9]+$/).optional(), query: z.string().max(200).optional(), latest_liked: z.boolean().optional(), kind: z.enum(["song", "artist", "album", "playlist"]).optional(), mine: z.boolean().optional().describe("one of his own playlists"), shuffle: z.boolean().optional(), on: z.enum(["speaker", "pc"]).optional().describe("where it comes out: Apollo's speaker in his room (the usual), or the PC") },
+    async run(ctx, a: { track_uri?: string; query?: string; latest_liked?: boolean; kind?: Want["kind"]; mine?: boolean; shuffle?: boolean; on?: Want["on"] }) {
       if ((await musicService(ctx.store)) === "apple_music") {
         if (a.latest_liked) {
           if (!win) return { played: false, why: "only works on Windows" };
@@ -518,7 +518,7 @@ Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used } | ForEach-Object {
           return { played: false, why: amWhy(r.out), next_step: "Take a pc_screenshot of Apple Music's Recently Added and double-click the newest item." };
         }
         if (!a.query) return { error: "give a query (song name and artist)" };
-        const r = await applePlay({ q: a.query, kind: a.kind, mine: a.mine, shuffle: a.shuffle, loose: a.kind === "playlist" && !a.mine });
+        const r = await applePlay({ q: a.query, kind: a.kind, mine: a.mine, shuffle: a.shuffle, on: a.on, loose: a.kind === "playlist" && !a.mine });
         await logRun(ctx.store, "apollo", "music_play", { service: "apple_music", query: a.query, ok: r.played });
         return r;
       }

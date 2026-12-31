@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 from daily import BUILT_IN, NIGHT, Bedtime, Focus, Nudges, Offers, night
 from ears import Ears
+from airplay import Music
 
 HOME = os.environ.get("APOLLO_VOICE_HOME", "/var/lib/apollo-voice")
 RATE = 48000
@@ -403,6 +404,8 @@ class Speaker:
         self.proc = None
         self.problem = None
         self.until = 0  # when the sound sent so far will have finished playing
+        self.turn, self.using = threading.Lock(), False  # who has the speaker: Apollo by itself...
+        self.music, self.mixed = None, False  # ...or the music, with Apollo talking over it (airplay.py)
         self.gaps = 0  # times the sound ran dry since starting: our fault if it's above 0, the Bluetooth link's if it isn't
 
     def cmd(self):
@@ -416,6 +419,16 @@ class Speaker:
             return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", str(self.wide), "-B", "500000", "-R", "200000", "-D", f"plughw:CARD={wire},DEV=0"]
         return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1", "-B", "1000000", "-R", "300000", "-D", f"bluealsa:DEV={self.addr},PROFILE=a2dp"]
 
+    def music_cmd(self):
+        """The same speaker, for music: the command, its channels, and whether left and right are different."""
+        cmd = self.cmd()
+        if os.environ.get("APOLLO_PLAYER"):
+            return cmd, 1, False
+        if self.wide == 1 and self.st.get("output", "bluetooth") == "bluetooth":
+            cmd[cmd.index("-c") + 1] = "2"
+            return cmd, 2, True
+        return cmd, self.wide, self.wide > 1
+
     def connect(self):
         if os.environ.get("APOLLO_PLAYER"):
             return
@@ -426,6 +439,11 @@ class Speaker:
             pass
 
     def open(self):
+        with self.turn:
+            if self.music and self.music.running:
+                self.mixed, self.problem, self.until = True, None, max(time.time(), self.music.until)
+                return True
+            self.using = True
         for attempt in range(3):
             p = subprocess.Popen(self.cmd(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             threading.Thread(target=self.watch, args=(p,), daemon=True).start()
@@ -441,6 +459,7 @@ class Speaker:
                 return True
             if attempt < 2 and self.wide == 1:
                 self.connect()
+        self.using = False
         self.problem = "The speaker isn't connected. Is it switched on?"
         log(self.problem)
         return False
@@ -457,6 +476,10 @@ class Speaker:
 
     def play(self, pcm):
         s = np.frombuffer(pcm, dtype="<i2").astype(np.float32) * self.gain()
+        if self.mixed:
+            self.music.say(s)
+            self.until = max(self.until, self.music.until) + len(s) / RATE
+            return
         s = s.astype("<i2")
         self.played.append((max(self.until, time.time()), s))
         if self.wide > 1:  # left and right only: on a PS5 controller, channels 3 and 4 are its vibration motors
@@ -474,15 +497,28 @@ class Speaker:
 
     def finish(self):
         """Let what's queued play out."""
+        if self.mixed:
+            while self.music.running and self.music.left > 0:
+                time.sleep(0.03)
+            while self.music.running and time.time() < self.until:
+                time.sleep(0.03)
+            self.mixed = False
+            return
         p, self.proc = self.proc, None
-        if p:
-            try:
+        try:
+            if p:
                 p.stdin.close()
                 p.wait(timeout=20)
-            except (OSError, subprocess.TimeoutExpired):
-                p.kill()
+        except (OSError, subprocess.TimeoutExpired):
+            p.kill()
+        finally:
+            self.using = False
 
     def cut(self):
+        if self.mixed:
+            self.music.hush()
+            self.until = time.time()
+            return
         p = self.proc
         if p and p.poll() is None:
             p.kill()
@@ -533,6 +569,7 @@ class Voice:
         self.coming = False  # speech is being fetched right now
         self.slow = 0  # times the internet fell behind while talking
         self.cut_short = 0  # times Azure's sound stopped early and had to be fetched again
+        self.interrupted = 0  # when he last cut it off mid-sentence
         self.began = 0  # when the current or last reply started to be heard
         threading.Thread(target=self.loop, daemon=True).start()
 
@@ -1191,6 +1228,21 @@ class Brain:
         if not t and re.search(r"\bthank|\bcheers", text.lower()):
             return random.choice(["No worries.", "Anytime.", "No problem.", "You're welcome."])
         v = self.st.get("volume", 60)
+        music = self.voice.speaker.music
+        if music and music.playing:
+            if re.fullmatch(r"(?:stop|enough|that s enough|turn it off)(?: it)?", t) and time.time() - self.voice.interrupted > 8:
+                return None  # it isn't talking, so he means the music
+            q = music.volume()
+            m = re.fullmatch(rf"(?:(?:set|put|turn|change) )?(?:(?:the|this|my) )?(?:it|music|song|volume)(?: volume)?(?: (?:up|down))?(?: (?:to|at))? {N}(?: ?%| percent)?", t)
+            if m:
+                music.volume(number(m[1]))
+                return ""
+            m = re.fullmatch(r"(?:(?:turn|turned|put) )?(?:(?:it|(?:the |this |my )?(?:music|song|volume))(?: volume)? )?(up|down)(?: (?:the |this |my )?(?:music|song|volume))?( a lot| loads)?(?: a bit| a little)?", t)
+            louder = bool(re.fullmatch(r"(?:make it |(?:a bit |a little |much )?)?louder(?: a bit)?", t)) or bool(m and m[1] == "up")
+            if louder or (m and m[1] == "down") or re.fullmatch(r"(?:make it )?(?:a bit |a little |much )?quieter(?: a bit)?", t):
+                far = 30 if (m and m[2]) or "much" in t else 12
+                music.volume(q + far if louder else max(q - far, 5 if q > 5 else 0))
+                return ""
         if re.fullmatch(r"(?:stop|shut up|be quiet|quiet|enough|stop talking|that s enough|cancel|never ?mind)(?: it| now)?", t):
             return ""
         if re.fullmatch(r"what(?: s| is)?(?: the| today s| todays)? date(?: is it)?(?: today)?|what day is it(?: today)?", t):
@@ -1489,7 +1541,7 @@ def serve(st, voice, brain, ears):
             return False
 
         def status(self):
-            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "output": st.get("output", "bluetooth"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps, "internet_waits": voice.slow, "cut_short": voice.cut_short,
+            return {"volume": st.get("volume", 60), "talking": voice.talking, "voice": st.get("voice"), "output": st.get("output", "bluetooth"), "timers": len(brain.timers.list), "sound_gaps": voice.speaker.gaps, "internet_waits": voice.slow, "cut_short": voice.cut_short, "music": voice.speaker.music.status() if voice.speaker.music else None,
                     "ears": ears.status(), "voice_used": voice.usage.base, "voice_limit": voice.usage.limit, **({"problem": voice.speaker.problem} if voice.speaker.problem else {})}
 
         def do_GET(self):
@@ -1512,6 +1564,11 @@ def serve(st, voice, brain, ears):
                 if self.path == "/volume":
                     v = brain.volume(float(b["set"]) if "set" in b else st.get("volume", 60) + float(b.get("change", 0)))
                     return self.reply(200, {"volume": v})
+                if self.path == "/music":
+                    music = voice.speaker.music
+                    if "set" in b or "change" in b:
+                        music.volume(float(b["set"]) if "set" in b else music.volume() + float(b.get("change", 0)))
+                    return self.reply(200, music.status())
                 if self.path == "/output":
                     cards = [x for x in sound_cards() if x["out"]]
                     want = str(b.get("to", "")).strip().lower()
@@ -1636,10 +1693,12 @@ def main():
     brain = Brain(st, voice, relay)
     ears = Ears(st, voice, brain, sound_cards, set_levels, Clip, RATE)
     brain.nudges.busy = lambda: ears.answering > 0 or time.time() < ears.reply_until or bool(brain.timers.ringing) or brain.controlling
+    music = voice.speaker.music = Music(st, voice.speaker, HOME, log)
+    music.quiet = lambda: voice.talking or voice.hearing or ears.answering > 0 or time.time() < ears.reply_until or bool(brain.timers.ringing)
     srv = serve(st, voice, brain, ears)
     if os.environ.get("APOLLO_AUTO_UPDATE") == "1":
         threading.Thread(target=self_update, args=(voice, ears), daemon=True).start()
-    signal.signal(signal.SIGTERM, lambda *_: (voice.speaker.cut(), os._exit(0)))
+    signal.signal(signal.SIGTERM, lambda *_: (voice.speaker.cut(), music.close(), os._exit(0)))
     log(f"Apollo's voice is ready: {st.get('voice')}, volume {st.get('volume', 60)}")
     srv.serve_forever()
 

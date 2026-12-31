@@ -337,6 +337,19 @@ $cmds = @{
     $script:am = @(Of-Type $hd 'ListItem' | Where-Object { $_.Current.AutomationId -ne 'Sidebar_AllPlaylists' -and $_.Current.Name } | ForEach-Object { @{ sec = 'Mine'; e = $_; name = (Clean $_.Current.Name 200) } }); if ($shut -and -not $script:am.Count) { Do-It (Any-Id $root 'Hamburger_Button'); Start-Sleep -Milliseconds 350 }; @{ lists = @($script:am | ForEach-Object { $_.name }); opened = $shut } }
   am_list = { param($r) $x = $script:am[[int]$r.i]; if (-not $x) { throw 'GONE' }; $root = Am-Root; $x.e.GetCurrentPattern($P.select).Select(); Start-Sleep -Milliseconds 300
     $script:amPlay = Until 7000 { if (-not (Any-Id $root 'SearchPageStatus')) { Am-PagePlay $root } }; @{ play = [bool]$script:amPlay } }
+  # where the sound comes out: this PC, or a speaker on the network. Pressing its name uses that one alone.
+  am_speaker = { param($r) $root = Am-Root; $name = [string]$r.name; $b = Until $(if ($r.wait) { [int]$r.wait } else { 300 }) { Any-Id $root 'AirPlayButton' }; if (-not $b) { return @{ none = 'button' } }
+    $all = [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $root.Current.ProcessId)
+    $fly = { foreach ($w in $AE::RootElement.FindAll($TS::Children, $all)) { $x = Any-Id $w 'AirPlayFlyout'; if ($x) { return $x } } }
+    $look = { $f = & $fly; if ($f) { $cur = $null; $o = @{}; foreach ($e in $f.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $k = $kinds[$e.Current.ControlType.Id]; if ($k -eq 'Button' -and $e.Current.Name) { $cur = $e.Current.Name; $o[$cur] = @{ e = $e; on = $false } } elseif ($k -eq 'CheckBox' -and $cur) { try { $o[$cur].on = ($e.GetCurrentPattern($P.toggle).Current.ToggleState -eq 'On') } catch {} } }; if ($o.Count) { $o } } }
+    Do-It $b; $o = Until 2500 $look; if (-not $o) { return @{ none = 'list' } }
+    if (-not $o[$name]) { $o2 = Until $(if ($r.wait) { 2500 } else { 200 }) { $q = & $look; if ($q -and $q[$name]) { $q } }; if ($o2) { $o = $o2 } }
+    $was = @($o.Keys | Where-Object { $o[$_].on }); $res = @{ all = @($o.Keys); was = $was }
+    if (-not $o[$name]) { $res.none = 'name' }
+    elseif ($was.Count -eq 1 -and $was[0] -eq $name) { $res.ok = $true; $res.already = $true }
+    else { Do-It $o[$name].e; $res.ok = [bool](Until 4500 { $q = & $look; $q -and $q[$name] -and $q[$name].on }); $res.pressed = $true }
+    $f = & $fly; if ($f) { try { $f.GetCurrentPattern($P.invoke).Invoke() } catch { Do-It $b }; if (Until 500 { if (-not (& $fly)) { $true } }) {} else { Do-It $b } }
+    $res }
   am_state = { $root = Am-Root; $b = Any-Id $root 'TransportControl_PlayPauseStop'; @{ notice = [bool](Am-Notice); button = $(if ($b) { [string]$b.Current.Name } else { '' }); enabled = $(if ($b) { $b.Current.IsEnabled } else { $false }) } }
   am_button = { param($r) $e = Am-Window; if (-not $e) { return @{ ok = $false } }; $b = Any-Id $e $(switch ([string]$r.how) { 'next' { 'TransportControl_SkipForward' } 'previous' { 'TransportControl_SkipBack' } default { 'TransportControl_PlayPauseStop' } })
     if (-not $b -or -not $b.Current.IsEnabled) { return @{ ok = $false } }; $on = $b.Current.Name -match '^(Pause|Stop)$'; if (($r.how -eq 'pause' -and -not $on) -or ($r.how -eq 'resume' -and $on)) { return @{ ok = ($r.how -eq 'resume') } }; Do-It $b; @{ ok = $true } }

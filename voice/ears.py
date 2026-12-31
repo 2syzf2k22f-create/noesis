@@ -290,8 +290,13 @@ class Ears:
         finally:
             self.pausing.clear()
 
+    def reply_time(self):
+        # with music on, half a minute of listening would mean half a minute of quiet music (and lyrics can sound like him)
+        music = getattr(self.voice.speaker, "music", None)
+        return 6 if music and music.playing and not self.voice.said.rstrip().endswith("?") else REPLY_TIME
+
     def expect_reply(self):
-        self.reply_until = time.time() + REPLY_TIME
+        self.reply_until = time.time() + self.reply_time()
 
     # ---- the listening loop
     def run(self):
@@ -387,7 +392,8 @@ class Ears:
                 ring.clear()
                 run, run_checked, still = [], False, 9
                 continue
-            if hey == "name" and not (self.voice.talking or ringing or echo or working):
+            tunes = getattr(self.voice.speaker, "music", None)
+            if hey == "name" and not (self.voice.talking or ringing or echo or working or (tunes and tunes.playing)):
                 hey = None  # just being talked about
             if hey and not (self.voice.talking and "apollo" in self.voice.said.lower()):  # it isn't itself saying the name
                 recent = np.concatenate(ring)[-int(2.2 * SR):]
@@ -451,6 +457,7 @@ class Ears:
     def woken(self, mic, sound):
         self.wakes += 1
         if self.voice.talking:
+            self.voice.interrupted = time.time()
             self.voice.stop()
         self.utterance(mic, sound, 0, wake=True)
 
@@ -558,6 +565,6 @@ class Ears:
                 if not self.answering:
                     # talk that wasn't meant for Apollo doesn't buy another 30 seconds
                     # and while it's working the PC, sound from the PC mustn't count as him: he says "Apollo" first
-                    self.reply_until = before if out.get("ignored") else 0 if self.brain.controlling and not out.get("asking") else time.time() + REPLY_TIME
+                    self.reply_until = before if out.get("ignored") else 0 if self.brain.controlling and not out.get("asking") else time.time() + (REPLY_TIME if out.get("asking") else self.reply_time())
 
         threading.Thread(target=go, daemon=True).start()

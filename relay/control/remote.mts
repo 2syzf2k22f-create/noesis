@@ -192,17 +192,19 @@ export class Control {
   // ---- music
   private musicAt = 0;
   private async music(i: Extract<Intent, { kind: "music" }>, sink: Sink): Promise<Heard> {
-    type Got = { ok: boolean; why?: string; what?: string; now?: { title: string; artist: string; state: string } | null };
+    type Got = { ok: boolean; why?: string; what?: string; at?: string; now?: { title: string; artist: string; state: string } | null };
+    const room = async () => ((await this.o.speaker?.("/status").catch(() => null)) as { music?: { ready?: boolean; playing?: boolean } } | null | undefined)?.music, here = async () => (await room())?.ready === true, arrives = async () => { for (let n = 0; n < 12; n++) { if ((await room())?.playing) return true; await sleep(500); } return false; };      // is the speaker in his room ready for music?
     const ask = (body: object, ms: number) => this.pc.ask<Got>({ do: "music", ...body }, ms), on = await this.pc.online();
     if (i.do === "play") {
       const name = i.want.q.replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/'[A-Z]\b/g, (c) => c.toLowerCase()).replace(/ (By|The|Of|And|To|In|A|On) /g, (c) => c.toLowerCase()), called = i.want.loose ? name : i.want.kind === "playlist" ? `${name} playlist` : name;
-      const go = () => ask({ what: "play", want: i.want }, 75_000).then((r) => { if (r.ok) this.musicAt = Date.now(); return r.ok ? "" : r.why ?? "That didn't play."; }, (e) => (e as Error).message);
+      const go = async () => ask({ what: "play", want: i.want, speaker: await here() }, 75_000).then(async (r) => { if (r.ok) this.musicAt = Date.now(); return r.ok ? r.at === "pc" && !(await arrives()) ? "It's on your PC. Apple Music can't see my speaker at the moment." : "" : r.why ?? "That didn't play."; }, (e) => (e as Error).message);
       if (!on) { if (!this.pc.canWake()) return { say: "Your PC's off, and that's where the music is." }; void this.pc.wake().then(async (up) => { if (!up) return sink.end("I couldn't wake your PC."); await sleep(2500); const x = await go(); if (x) sink.end(x); }).catch(() => {}); return { say: `Waking your PC up, then I'll put ${called} on.`, more: true }; }
       if (this.pc.outdated) return { say: OLD_PC };
       void go().then((x) => { if (x) sink.end(x); else sink.passed?.(); }); return { say: pick([`${called}, coming up.`, `Putting ${called} on.`]), more: true };
     }
     if (!on) return { say: "Your PC's off, so nothing's playing." };
     if (i.do === "now") { const r = await ask({ what: "now" }, 10_000).catch(() => null), n = r?.now; if (n?.title) this.musicAt ||= Date.now(); return { say: !r ? "I can't tell, your PC isn't answering." : !n?.title ? "Nothing's playing." : `${n.title}${n.artist ? ` by ${n.artist.split(" — ")[0]}` : ""}${n.state === "Paused" ? ", but it's paused" : ""}.` }; }
+    if (i.do === "move") { if (i.on === "speaker" && !(await here())) return { say: "My speaker isn't set up for music yet." }; void ask({ what: "move", on: i.on }, 30_000).then(async (r) => { if (!r.ok && !(i.on === "speaker" && await arrives())) sink.end(r.why ?? "That didn't work."); }, (e) => sink.end((e as Error).message)); return { say: i.on === "pc" ? "Moving it to your PC." : "Bringing it over here." }; }
     const r = await ask({ what: i.do }, 10_000).catch((e) => ({ ok: false, why: (e as Error).message }) as Got); if (r.ok) this.musicAt = Date.now();
     if (r.ok) return { say: "" }; return { say: i.do === "resume" && /nothing/i.test(r.why ?? "") ? "There's nothing to carry on with. Who do you want on?" : r.why ?? "That didn't work." };
   }
